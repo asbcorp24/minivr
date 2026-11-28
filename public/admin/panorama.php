@@ -77,7 +77,7 @@ $rawLamps=json_decode((string)($_POST['effectLamps']??'[]'),true);if(is_array($r
 <?php endif;?>
 <input type="hidden" name="parallaxFoliageMask" value="<?=htmlspecialchars((string)($savedEffects['parallaxFoliageMask']??''),ENT_QUOTES)?>">
 
-<label class="check"><input type="checkbox" name="parallaxMicroMotion" <?=!array_key_exists('parallaxMicroMotion',$savedEffects)||!empty($savedEffects['parallaxMicroMotion'])?'checked':''?>> Включить микродвижение</label>
+<label class="check"><input type="checkbox" name="parallaxMicroMotion" <?=!empty($savedEffects['parallaxMicroMotion'])?'checked':''?>> Включить микродвижение</label>
 <label>Сила, % <input type="range" name="parallaxMicroMotionStrength" min="0" max="100" value="<?=htmlspecialchars((string)($savedEffects['parallaxMicroMotionStrength']??60))?>" oninput="this.nextElementSibling.textContent=this.value+'%'"><output><?=htmlspecialchars((string)($savedEffects['parallaxMicroMotionStrength']??60))?>%</output></label>
 <label>Скорость <input type="number" name="parallaxMicroMotionSpeed" min="0.1" max="5" step="0.1" value="<?=htmlspecialchars((string)($savedEffects['parallaxMicroMotionSpeed']??1))?>"></label>
 <small>Работает и с тайловыми панорамами: ручная маска используется целиком, без неё листву программа определяет отдельно на каждом тайле. В гибридном режиме автоматическая анимация действует только на два ближних слоя. Проверка усиленного движения: <code>micro_motion_preview=1</code>. Показать выделенную растительность розовым: <code>micro_motion_mask=1</code>. Отключить для сравнения: <code>micro_motion=0</code>.</small>
