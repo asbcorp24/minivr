@@ -170,6 +170,49 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 .gallery-dot.active{background:#50eaff;box-shadow:0 0 10px #50eaff88}
 .gallery-notice{padding:12px 15px;margin-bottom:16px;border:1px solid #28745d;background:#0b261f;color:#a6f5d8}
 .gallery-error{padding:12px 15px;margin-bottom:16px;border:1px solid #8e3946;background:#32151c;color:#ffc2cb}
+/* Desktop: keep the carousel and all editing controls within one viewport. */
+@media(min-width:1000px) and (min-height:700px){
+ main{padding-top:14px;padding-bottom:12px}
+ .gallery-wrap{max-width:1600px}
+ .gallery-head{margin-bottom:10px;min-height:42px}
+ .gallery-head h1{font-size:22px}
+ .stage{height:27vh;min-height:185px;max-height:290px}
+ .carousel-meta{padding:6px 12px}
+ .gallery-dots{padding:5px;max-height:22px;overflow:hidden}
+ .gallery-editor{grid-template-columns:minmax(560px,1.8fr) minmax(250px,.82fr);gap:10px;margin-top:10px}
+ .gallery-form{grid-template-columns:minmax(220px,.75fr) minmax(0,1.65fr);gap:7px 12px;padding:10px;align-content:start}
+ .gallery-form>div:first-of-type{grid-column:1/-1}
+ .gallery-form>label,.gallery-form>.gallery-count{grid-column:1}
+ .gallery-form>label{gap:4px;font-size:12px}
+ .gallery-form input:not([type=checkbox]),.gallery-form textarea{font-size:13px;padding:6px 8px;min-height:32px}
+ .gallery-form textarea{min-height:52px;height:52px;resize:vertical;line-height:1.3}
+ #gallery-edit-tags{min-height:32px}
+ .gallery-form>.gallery-count{font-size:10px}
+ .gallery-parallax{grid-column:2;grid-row:2 / span 6;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 10px;padding:9px;align-content:start}
+ .gallery-parallax legend{font-size:13px}
+ .gallery-parallax label{font-size:11px;gap:3px}
+ .gallery-parallax input:not([type=checkbox]),.gallery-parallax select{min-height:29px;padding:4px 6px;font-size:12px}
+ .gallery-parallax label.check{align-items:flex-start;line-height:1.25}
+ .gallery-depth-panel{grid-column:1;grid-row:1 / span 6;gap:5px;padding:8px}
+ .gallery-depth-panel img{max-height:72px!important}
+ .gallery-depth-panel button{min-height:32px;padding:5px;font-size:10px}
+ .gallery-depth-panel small,.gallery-parallax>small{font-size:9px;line-height:1.25}
+ .gallery-depth-state{font-size:10px;line-height:1.2}
+ .gallery-parallax hr{grid-column:2/-1;margin:0}
+ .gallery-parallax>small:last-child{grid-column:2/-1}
+ .gallery-form>.gallery-actions{grid-column:1/-1;grid-row:auto;gap:8px}
+ .gallery-form>.gallery-actions button,.gallery-form>.gallery-actions .btn{min-height:32px;padding:6px 12px;font-size:11px}
+ .gallery-side{padding:12px;font-size:12px;line-height:1.35}
+ .gallery-side h3{margin:5px 0}
+ .gallery-side p{margin:6px 0}
+ .gallery-side button{min-height:34px;padding:6px 10px;font-size:11px}
+}
+@media(min-width:1000px) and (max-height:820px){
+ .stage{height:23vh;min-height:150px}
+ .gallery-editor{margin-top:7px}
+ .gallery-parallax{gap:5px 8px}
+ .gallery-depth-panel img{max-height:55px!important}
+}
 @media(max-width:850px){.gallery-editor{grid-template-columns:1fr}.stage{height:48vh;min-height:240px}}
 @media(max-width:560px){main{padding:22px 4vw}.nav-arrow{width:40px;height:54px}.gallery-form{padding:16px}.gallery-actions>*{flex:1}.gallery-actions button{min-height:46px}}
 </style>
