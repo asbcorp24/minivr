@@ -17,7 +17,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
     $id=(int)($_POST['id'] ?? 0);
     $action=(string)($_POST['action'] ?? '');
-    $find=$db->prepare('SELECT id,title,description,image FROM panoramas WHERE id=?');
+    $find=$db->prepare('SELECT id,title,description,image,effects,projection,stereo FROM panoramas WHERE id=?');
     $find->execute([$id]);
     $current=$find->fetch();
     if (!$current) { http_response_code(404); exit('Панорама не найдена'); }
@@ -44,8 +44,21 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         } else {
             try {
                 $db->beginTransaction();
-                $q=$db->prepare('UPDATE panoramas SET title=?, description=? WHERE id=?');
-                $q->execute([$title,$description,$id]);
+                $effects=json_decode((string)($current['effects']??'{}'),true);
+                if(!is_array($effects))$effects=[];
+                if(($current['projection']??'')==='360'&&($current['stereo']??'')==='mono'){
+                    $effects['parallaxEnabled']=isset($_POST['parallaxEnabled']);
+                    $effects['parallaxStrength']=max(0,min(100,(int)($_POST['parallaxStrength']??75)));
+                    $effects['parallaxMode']=in_array($_POST['parallaxMode']??'hybrid',['hybrid','mesh'],true)?$_POST['parallaxMode']:'hybrid';
+                    $effects['parallaxGroups']=max(2,min(10,(int)($_POST['parallaxGroups']??5)));
+                    $effects['parallaxNonlinear']=isset($_POST['parallaxNonlinear']);
+                    $effects['parallaxNonlinearStrength']=max(0,min(100,(int)($_POST['parallaxNonlinearStrength']??50)));
+                    $effects['rotation']=isset($_POST['rotation']);
+                    $effects['rotationSpeed']=max(0,min(10,(float)($_POST['rotationSpeed']??1)));
+                    $effects['hideSeamDuringRotation']=isset($_POST['hideSeamDuringRotation']);
+                }
+                $q=$db->prepare('UPDATE panoramas SET title=?, description=?, effects=? WHERE id=?');
+                $q->execute([$title,$description,json_encode($effects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$id]);
                 $db->prepare('DELETE FROM panorama_tag_map WHERE panorama_id=?')->execute([$id]);
                 $insertTag=$db->prepare('INSERT OR IGNORE INTO panorama_tags(name) VALUES(?)');
                 $findTag=$db->prepare('SELECT id FROM panorama_tags WHERE name=? COLLATE NOCASE');
@@ -97,11 +110,17 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
 
 if (isset($_GET['saved'])) $message='Изменения сохранены.';
 if (isset($_GET['deleted'])) $message='Панорама удалена.';
-$panos=$db->query('SELECT id,title,description,image,preview,published,projection,stereo FROM panoramas ORDER BY id DESC')->fetchAll();
+$panos=$db->query('SELECT id,title,description,image,preview,published,projection,stereo,effects FROM panoramas ORDER BY id DESC')->fetchAll();
 $tagRows=$db->query('SELECT m.panorama_id,t.name FROM panorama_tag_map m JOIN panorama_tags t ON t.id=m.tag_id ORDER BY t.name COLLATE NOCASE')->fetchAll();
 $tagsByPanorama=[];
 foreach($tagRows as $tagRow)$tagsByPanorama[(int)$tagRow['panorama_id']][]=(string)$tagRow['name'];
-foreach($panos as &$panorama)$panorama['tags']=$tagsByPanorama[(int)$panorama['id']]??[];
+foreach($panos as &$panorama){
+    $panorama['tags']=$tagsByPanorama[(int)$panorama['id']]??[];
+    $panorama['effectSettings']=json_decode((string)($panorama['effects']??'{}'),true)?:[];
+    $depthUrl=(string)($panorama['effectSettings']['parallaxDepth']??'');
+    $panorama['depthUrl']=$depthUrl;
+    $panorama['depthExists']=$depthUrl!==''&&is_file(__DIR__.'/..'.$depthUrl);
+}
 unset($panorama);
 $count=count($panos);
 $selectedId=(int)($_GET['id'] ?? ($panos[0]['id'] ?? 0));
@@ -134,6 +153,16 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 .gallery-form textarea{min-height:170px;resize:vertical;line-height:1.5}
 .gallery-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .gallery-delete{background:#521f2a;border-color:#a94b5c}
+.gallery-parallax{display:grid;gap:13px;border:1px solid #28718a;border-radius:10px;padding:18px;background:#061722}
+.gallery-parallax legend{padding:0 8px;color:#8cecff;font-weight:700}
+.gallery-parallax label{display:grid;gap:7px;color:#a9c3cd}
+.gallery-parallax label.check{display:flex;align-items:center;gap:10px}
+.gallery-parallax input:not([type=checkbox]),.gallery-parallax select{width:100%;min-height:40px;padding:8px;border:1px solid #315667;border-radius:6px;background:#0b1e2a;color:#e5f7ff}
+.gallery-parallax input[type=range]{padding:0}
+.gallery-depth-panel{display:grid;gap:10px;padding:14px;border:1px solid #284a5b;border-radius:8px;background:#0a1b25}
+.gallery-depth-panel button{width:100%;min-height:44px}
+.gallery-depth-state{margin:0;color:#a6d2df}
+.gallery-parallax hr{width:100%;border:0;border-top:1px solid #234454}
 .gallery-side{padding:20px;border:1px solid #163344;background:#07121c;border-radius:10px;color:#819eaa;line-height:1.6}
 .gallery-side a{color:#65eaff;text-decoration:none}
 .gallery-dots{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;padding:12px}
@@ -177,6 +206,35 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <label>Описание<textarea id="gallery-edit-description" name="description" maxlength="4000" placeholder="Описание изображения..."><?=galleryH((string)$selected['description'])?></textarea></label>
 <label>Теги <input id="gallery-edit-tags" name="tags" maxlength="1000" value="<?=galleryH(implode(', ',$selected['tags']??[]))?>" placeholder="зима, лес, ночь"></label>
 <small class="gallery-count">Разделяй теги запятыми или точкой с запятой. До 20 тегов, каждый до 40 символов.</small>
+<?php $selectedEffects=$selected['effectSettings']??[]; $selectedDepth=(string)($selected['depthUrl']??''); ?>
+<fieldset class="gallery-parallax" id="gallery-parallax-fieldset">
+<legend>Параллакс и движение</legend>
+<div class="gallery-depth-panel" data-depth-panel data-id="<?=(int)$selected['id']?>" data-image="<?=galleryH((string)$selected['image'])?>">
+<strong>Карта глубины</strong>
+<p class="gallery-depth-state" data-depth-status><?=!empty($selected['depthExists'])?'Карта глубины уже сохранена.':'Карта глубины ещё не создана.'?></p>
+<img data-depth-saved <?=!empty($selected['depthExists'])?'src="'.galleryH($selectedDepth).'"':'hidden'?> alt="Сохранённая карта глубины" style="display:block;width:100%;max-height:180px;object-fit:contain;background:#111;border-radius:6px">
+<a data-depth-download href="<?=galleryH($selectedDepth)?>" target="_blank" rel="noopener" <?=empty($selected['depthExists'])?'hidden':''?>>Открыть карту глубины</a>
+<img data-depth-preview alt="Предпросмотр новой карты глубины" hidden style="width:100%;max-height:180px;object-fit:contain;background:#111;border-radius:6px">
+<button type="button" data-depth-generate>СГЕНЕРИРОВАТЬ КАРТУ ГЛУБИНЫ ИИ</button>
+<small>Нейросеть Depth Anything V2 создаст карту 2:1 и сохранит её на сервере. Первый запуск может загрузить модель в браузер.</small>
+</div>
+<label class="check"><input type="checkbox" name="parallaxEnabled" <?=!empty($selectedEffects['parallaxEnabled'])?'checked':''?>> Включить параллакс</label>
+<label>Сила параллакса, % <input type="range" name="parallaxStrength" min="0" max="100" value="<?=galleryH((string)($selectedEffects['parallaxStrength']??75))?>" oninput="this.nextElementSibling.textContent=this.value+'%'"><output><?=galleryH((string)($selectedEffects['parallaxStrength']??75))?>%</output></label>
+<label>Режим параллакса
+<select name="parallaxMode">
+<option value="hybrid" <?=($selectedEffects['parallaxMode']??'hybrid')==='hybrid'?'selected':''?>>Гибридный — слои и плавная глубина</option>
+<option value="mesh" <?=($selectedEffects['parallaxMode']??'hybrid')==='mesh'?'selected':''?>>Одна 3D-сетка</option>
+</select></label>
+<label>Количество групп глубины <input type="number" name="parallaxGroups" min="2" max="10" value="<?=galleryH((string)($selectedEffects['parallaxGroups']??5))?>"></label>
+<label class="check"><input type="checkbox" name="parallaxNonlinear" <?=!empty($selectedEffects['parallaxNonlinear'])?'checked':''?>> Усилить объём ближних объектов (нелинейный параллакс)</label>
+<label>Сила нелинейности, % <input type="range" name="parallaxNonlinearStrength" min="0" max="100" value="<?=galleryH((string)($selectedEffects['parallaxNonlinearStrength']??50))?>" oninput="this.nextElementSibling.textContent=this.value+'%'"><output><?=galleryH((string)($selectedEffects['parallaxNonlinearStrength']??50))?>%</output></label>
+<hr>
+<label class="check"><input type="checkbox" name="rotation" <?=!empty($selectedEffects['rotation'])?'checked':''?>> Автоматическое вращение</label>
+<label>Скорость вращения, градусов/сек <input type="number" name="rotationSpeed" min="0" max="10" step="0.1" value="<?=galleryH((string)($selectedEffects['rotationSpeed']??1))?>"></label>
+<label class="check"><input type="checkbox" name="hideSeamDuringRotation" <?=!empty($selectedEffects['hideSeamDuringRotation'])?'checked':''?>> Не показывать шов при автоматическом вращении</label>
+<small>При включении просмотрщик разворачивает направление автоповорота у безопасной границы шва. Ручное управление сохраняется.</small>
+</fieldset>
+<div class="gallery-side" id="gallery-parallax-unavailable" hidden>Настройки параллакса доступны только для панорам 360° mono.</div>
 <div class="gallery-actions"><button type="submit">СОХРАНИТЬ ИЗМЕНЕНИЯ</button><a class="btn" id="gallery-view-link" href="/viewer.php?id=<?=(int)$selected['id']?>" target="_blank" rel="noopener">ОТКРЫТЬ ПРОСМОТР</a></div>
 </form>
 <div class="gallery-side"><small>ДЕЙСТВИЯ С ИЗОБРАЖЕНИЕМ</small><h3 id="gallery-delete-title"><?=galleryH((string)$selected['title'])?></h3>
@@ -197,16 +255,41 @@ const galleryItems=<?=json_encode(array_map(static fn($p)=>[
  'tags'=>$p['tags']??[],
  'projection'=>(string)$p['projection'],
  'stereo'=>(string)$p['stereo'],
+ 'image'=>(string)$p['image'],
+ 'effects'=>$p['effectSettings']??[],
+ 'depthUrl'=>(string)($p['depthUrl']??''),
+ 'depthExists'=>(bool)($p['depthExists']??false),
  'src'=>panoramaThumbnailUrl((string)$p['image'],'card') ?: (string)$p['image'],
  'published'=>(int)$p['published']===1
 ],$panos),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
 let galleryIndex=<?=$selectedIndex?>;
 const image=document.getElementById('gallery-image'),title=document.getElementById('gallery-title'),editTitle=document.getElementById('gallery-edit-title'),editDescription=document.getElementById('gallery-edit-description'),editTags=document.getElementById('gallery-edit-tags'),deleteTitle=document.getElementById('gallery-delete-title'),format=document.getElementById('gallery-format'),viewLink=document.getElementById('gallery-view-link'),deleteForm=document.getElementById('gallery-delete-form'),position=document.getElementById('gallery-position'),prev=document.getElementById('gallery-prev'),next=document.getElementById('gallery-next'),dots=document.getElementById('gallery-dots');
+const parallaxFieldset=document.getElementById('gallery-parallax-fieldset'),parallaxUnavailable=document.getElementById('gallery-parallax-unavailable'),depthPanel=document.querySelector('[data-depth-panel]'),depthStatus=depthPanel?.querySelector('[data-depth-status]'),depthSaved=depthPanel?.querySelector('[data-depth-saved]'),depthPreview=depthPanel?.querySelector('[data-depth-preview]'),depthDownload=depthPanel?.querySelector('[data-depth-download]');
+const form=document.querySelector('.gallery-form');
+function setField(name,value){const el=form?.elements.namedItem(name);if(!el)return;if(el.type==='checkbox')el.checked=!!value;else el.value=value??'';if(el.type==='range'&&el.nextElementSibling?.tagName==='OUTPUT')el.nextElementSibling.textContent=el.value+'%';}
+function updateParallaxPanel(item){
+ const supported=item.projection==='360'&&item.stereo==='mono';
+ parallaxFieldset.hidden=!supported;parallaxUnavailable.hidden=supported;
+ if(!supported)return;
+ const fx=item.effects||{};
+ for(const [name,fallback] of Object.entries({parallaxEnabled:false,parallaxStrength:75,parallaxMode:'hybrid',parallaxGroups:5,parallaxNonlinear:false,parallaxNonlinearStrength:50,rotation:false,rotationSpeed:1,hideSeamDuringRotation:false}))setField(name,fx[name]??fallback);
+ depthPanel.dataset.id=item.id;depthPanel.dataset.image=item.image;
+ depthPreview.hidden=true;depthPreview.removeAttribute('src');
+ if(item.depthExists&&item.depthUrl){
+  depthSaved.src=item.depthUrl+'?v='+encodeURIComponent(item.depthUrl);
+  depthSaved.hidden=false;depthDownload.href=item.depthUrl;depthDownload.hidden=false;
+  depthStatus.textContent='Карта глубины сохранена на сервере.';
+ }else{
+  depthSaved.hidden=true;depthSaved.removeAttribute('src');depthDownload.hidden=true;
+  depthStatus.textContent='Карта глубины ещё не создана.';
+ }
+}
 function showGalleryItem(index,updateUrl=true){
  if(!galleryItems.length)return;
  galleryIndex=(index+galleryItems.length)%galleryItems.length;
  const item=galleryItems[galleryIndex];
  image.src=item.src;image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;editTags.value=(item.tags||[]).join(', ');deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
+ updateParallaxPanel(item);
  position.textContent=(galleryIndex+1)+' / '+galleryItems.length;
  prev.disabled=galleryItems.length<2;next.disabled=galleryItems.length<2;
  [...dots.children].forEach((dot,i)=>dot.classList.toggle('active',i===galleryIndex));
@@ -217,6 +300,15 @@ prev.addEventListener('click',()=>showGalleryItem(galleryIndex-1));next.addEvent
 document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,button'))return;if(e.key==='ArrowLeft')showGalleryItem(galleryIndex-1);if(e.key==='ArrowRight')showGalleryItem(galleryIndex+1);});
 let touchX=null;image.addEventListener('touchstart',e=>{touchX=e.changedTouches[0].clientX},{passive:true});image.addEventListener('touchend',e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;if(Math.abs(dx)>45)showGalleryItem(galleryIndex+(dx<0?1:-1));touchX=null},{passive:true});
 showGalleryItem(galleryIndex,false);
+document.addEventListener('minivr:depth-saved',event=>{
+ const detail=event.detail||{},item=galleryItems[galleryIndex];
+ if(!item||Number(detail.id)!==Number(item.id))return;
+ item.depthUrl=detail.url;item.depthExists=true;
+ item.effects={...(item.effects||{}),parallaxEnabled:true,parallaxStrength:Number(detail.strength)||75};
+ updateParallaxPanel(item);
+ depthStatus.textContent='Карта глубины создана и сохранена на сервере. Параллакс включён.';
+});
 </script>
+<script type="module" src="/assets/depth-generator.js?v=gallery-1"></script>
 <?php endif;?>
 </div></main></body></html>
