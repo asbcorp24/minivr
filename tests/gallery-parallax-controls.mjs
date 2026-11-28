@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+const gallery=readFileSync(new URL('../public/admin/gallery.php',import.meta.url),'utf8');
+const generator=readFileSync(new URL('../public/assets/depth-generator.js',import.meta.url),'utf8');
+
+for(const name of ['parallaxEnabled','parallaxStrength','parallaxMode','parallaxGroups','parallaxNonlinear','parallaxNonlinearStrength','rotation','rotationSpeed','hideSeamDuringRotation']){
+ assert.ok(gallery.includes('name="'+name+'"'), 'Gallery must expose '+name);
+}
+assert.ok(gallery.includes('SELECT id,title,description,image,preview,published,projection,stereo,effects FROM panoramas'),
+ 'Gallery must load per-panorama effect settings');
+assert.ok(gallery.includes('UPDATE panoramas SET title=?, description=?, effects=? WHERE id=?'),
+ 'Gallery must persist effect settings without replacing unrelated effects');
+assert.ok(gallery.includes('data-depth-panel')&&gallery.includes('data-depth-generate'),
+ 'Gallery must provide the depth generation panel');
+assert.ok(gallery.includes('/assets/depth-generator.js?v=gallery-1'),
+ 'Gallery must reuse the existing depth estimation workflow');
+assert.ok(gallery.includes("depthPanel.dataset.image=item.image"),
+ 'Depth generator source must follow carousel selection');
+assert.ok(gallery.includes("item.projection==='360'&&item.stereo==='mono'"),
+ 'Parallax controls must be limited to mono 360 panoramas');
+assert.ok(generator.includes("minivr:depth-saved"),
+ 'Depth generator must notify gallery when a map is uploaded');
+assert.ok(generator.includes('saved.hidden=false'),
+ 'Saved depth preview must become visible after generation');
+console.log('Gallery parallax controls regression tests passed');
