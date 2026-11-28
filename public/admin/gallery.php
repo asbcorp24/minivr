@@ -153,6 +153,16 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 .gallery-form textarea{min-height:170px;resize:vertical;line-height:1.5}
 .gallery-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .gallery-delete{background:#521f2a;border-color:#a94b5c}
+.gallery-parallax{display:grid;gap:13px;border:1px solid #28718a;border-radius:10px;padding:18px;background:#061722}
+.gallery-parallax legend{padding:0 8px;color:#8cecff;font-weight:700}
+.gallery-parallax label{display:grid;gap:7px;color:#a9c3cd}
+.gallery-parallax label.check{display:flex;align-items:center;gap:10px}
+.gallery-parallax input:not([type=checkbox]),.gallery-parallax select{width:100%;min-height:40px;padding:8px;border:1px solid #315667;border-radius:6px;background:#0b1e2a;color:#e5f7ff}
+.gallery-parallax input[type=range]{padding:0}
+.gallery-depth-panel{display:grid;gap:10px;padding:14px;border:1px solid #284a5b;border-radius:8px;background:#0a1b25}
+.gallery-depth-panel button{width:100%;min-height:44px}
+.gallery-depth-state{margin:0;color:#a6d2df}
+.gallery-parallax hr{width:100%;border:0;border-top:1px solid #234454}
 .gallery-side{padding:20px;border:1px solid #163344;background:#07121c;border-radius:10px;color:#819eaa;line-height:1.6}
 .gallery-side a{color:#65eaff;text-decoration:none}
 .gallery-dots{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;padding:12px}
@@ -196,8 +206,8 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <label>Описание<textarea id="gallery-edit-description" name="description" maxlength="4000" placeholder="Описание изображения..."><?=galleryH((string)$selected['description'])?></textarea></label>
 <label>Теги <input id="gallery-edit-tags" name="tags" maxlength="1000" value="<?=galleryH(implode(', ',$selected['tags']??[]))?>" placeholder="зима, лес, ночь"></label>
 <small class="gallery-count">Разделяй теги запятыми или точкой с запятой. До 20 тегов, каждый до 40 символов.</small>
-<?php if(($selected['projection']??'')==='360'&&($selected['stereo']??'')==='mono'): $selectedEffects=$selected['effectSettings']??[]; $selectedDepth=(string)($selected['depthUrl']??''); ?>
-<fieldset class="gallery-parallax">
+<?php $selectedEffects=$selected['effectSettings']??[]; $selectedDepth=(string)($selected['depthUrl']??''); ?>
+<fieldset class="gallery-parallax" id="gallery-parallax-fieldset">
 <legend>Параллакс и движение</legend>
 <div class="gallery-depth-panel" data-depth-panel data-id="<?=(int)$selected['id']?>" data-image="<?=galleryH((string)$selected['image'])?>">
 <strong>Карта глубины</strong>
@@ -226,9 +236,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <label class="check"><input type="checkbox" name="hideSeamDuringRotation" <?=!empty($selectedEffects['hideSeamDuringRotation'])?'checked':''?>> Не показывать шов при автоматическом вращении</label>
 <small>При включении просмотрщик разворачивает направление автоповорота у безопасной границы шва. Ручное управление сохраняется.</small>
 </fieldset>
-<?php else:?>
-<div class="gallery-side">Настройки параллакса доступны только для панорам 360° mono. Текущий формат: <?=galleryH((string)($selected['projection']??''))?> / <?=galleryH((string)($selected['stereo']??''))?>.</div>
-<?php endif;?>
+<div class="gallery-side" id="gallery-parallax-unavailable" hidden>Настройки параллакса доступны только для панорам 360° mono.</div>
 <div class="gallery-actions"><button type="submit">СОХРАНИТЬ ИЗМЕНЕНИЯ</button><a class="btn" id="gallery-view-link" href="/viewer.php?id=<?=(int)$selected['id']?>" target="_blank" rel="noopener">ОТКРЫТЬ ПРОСМОТР</a></div>
 </form>
 <div class="gallery-side"><small>ДЕЙСТВИЯ С ИЗОБРАЖЕНИЕМ</small><h3 id="gallery-delete-title"><?=galleryH((string)$selected['title'])?></h3>
@@ -258,11 +266,32 @@ const galleryItems=<?=json_encode(array_map(static fn($p)=>[
 ],$panos),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
 let galleryIndex=<?=$selectedIndex?>;
 const image=document.getElementById('gallery-image'),title=document.getElementById('gallery-title'),editTitle=document.getElementById('gallery-edit-title'),editDescription=document.getElementById('gallery-edit-description'),editTags=document.getElementById('gallery-edit-tags'),deleteTitle=document.getElementById('gallery-delete-title'),format=document.getElementById('gallery-format'),viewLink=document.getElementById('gallery-view-link'),deleteForm=document.getElementById('gallery-delete-form'),position=document.getElementById('gallery-position'),prev=document.getElementById('gallery-prev'),next=document.getElementById('gallery-next'),dots=document.getElementById('gallery-dots');
+const parallaxFieldset=document.getElementById('gallery-parallax-fieldset'),parallaxUnavailable=document.getElementById('gallery-parallax-unavailable'),depthPanel=document.querySelector('[data-depth-panel]'),depthStatus=depthPanel?.querySelector('[data-depth-status]'),depthSaved=depthPanel?.querySelector('[data-depth-saved]'),depthPreview=depthPanel?.querySelector('[data-depth-preview]'),depthDownload=depthPanel?.querySelector('[data-depth-download]');
+const form=document.querySelector('.gallery-form');
+function setField(name,value){const el=form?.elements.namedItem(name);if(!el)return;if(el.type==='checkbox')el.checked=!!value;else el.value=value??'';if(el.type==='range'&&el.nextElementSibling?.tagName==='OUTPUT')el.nextElementSibling.textContent=el.value+'%';}
+function updateParallaxPanel(item){
+ const supported=item.projection==='360'&&item.stereo==='mono';
+ parallaxFieldset.hidden=!supported;parallaxUnavailable.hidden=supported;
+ if(!supported)return;
+ const fx=item.effects||{};
+ for(const [name,fallback] of Object.entries({parallaxEnabled:false,parallaxStrength:75,parallaxMode:'hybrid',parallaxGroups:5,parallaxNonlinear:false,parallaxNonlinearStrength:50,rotation:false,rotationSpeed:1,hideSeamDuringRotation:false}))setField(name,fx[name]??fallback);
+ depthPanel.dataset.id=item.id;depthPanel.dataset.image=item.image;
+ depthPreview.hidden=true;depthPreview.removeAttribute('src');
+ if(item.depthExists&&item.depthUrl){
+  depthSaved.src=item.depthUrl+'?v='+encodeURIComponent(item.depthUrl);
+  depthSaved.hidden=false;depthDownload.href=item.depthUrl;depthDownload.hidden=false;
+  depthStatus.textContent='Карта глубины сохранена на сервере.';
+ }else{
+  depthSaved.hidden=true;depthSaved.removeAttribute('src');depthDownload.hidden=true;
+  depthStatus.textContent='Карта глубины ещё не создана.';
+ }
+}
 function showGalleryItem(index,updateUrl=true){
  if(!galleryItems.length)return;
  galleryIndex=(index+galleryItems.length)%galleryItems.length;
  const item=galleryItems[galleryIndex];
  image.src=item.src;image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;editTags.value=(item.tags||[]).join(', ');deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
+ updateParallaxPanel(item);
  position.textContent=(galleryIndex+1)+' / '+galleryItems.length;
  prev.disabled=galleryItems.length<2;next.disabled=galleryItems.length<2;
  [...dots.children].forEach((dot,i)=>dot.classList.toggle('active',i===galleryIndex));
@@ -273,6 +302,15 @@ prev.addEventListener('click',()=>showGalleryItem(galleryIndex-1));next.addEvent
 document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,button'))return;if(e.key==='ArrowLeft')showGalleryItem(galleryIndex-1);if(e.key==='ArrowRight')showGalleryItem(galleryIndex+1);});
 let touchX=null;image.addEventListener('touchstart',e=>{touchX=e.changedTouches[0].clientX},{passive:true});image.addEventListener('touchend',e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;if(Math.abs(dx)>45)showGalleryItem(galleryIndex+(dx<0?1:-1));touchX=null},{passive:true});
 showGalleryItem(galleryIndex,false);
+document.addEventListener('minivr:depth-saved',event=>{
+ const detail=event.detail||{},item=galleryItems[galleryIndex];
+ if(!item||Number(detail.id)!==Number(item.id))return;
+ item.depthUrl=detail.url;item.depthExists=true;
+ item.effects={...(item.effects||{}),parallaxEnabled:true,parallaxStrength:Number(detail.strength)||75};
+ updateParallaxPanel(item);
+ depthStatus.textContent='Карта глубины создана и сохранена на сервере. Параллакс включён.';
+});
 </script>
+<script type="module" src="/assets/depth-generator.js?v=gallery-1"></script>
 <?php endif;?>
 </div></main></body></html>
