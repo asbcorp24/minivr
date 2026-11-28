@@ -179,7 +179,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
  .stage{height:27vh;min-height:185px;max-height:290px}
  .carousel-meta{padding:6px 12px}
  .gallery-dots{padding:5px;max-height:22px;overflow:hidden}
- .gallery-editor{grid-template-columns:minmax(250px,.82fr) minmax(560px,1.8fr);gap:10px;margin-top:10px}
+ .gallery-editor{grid-template-columns:minmax(560px,1.8fr) minmax(250px,.82fr);gap:10px;margin-top:10px}
  .gallery-form{grid-template-columns:minmax(220px,.75fr) minmax(0,1.65fr);gap:7px 12px;padding:10px;align-content:start}
  .gallery-form>div:first-of-type{grid-column:1/-1}
  .gallery-form>label,.gallery-form>.gallery-count{grid-column:1}
