@@ -17,7 +17,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
     $id=(int)($_POST['id'] ?? 0);
     $action=(string)($_POST['action'] ?? '');
-    $find=$db->prepare('SELECT id,title,description,image FROM panoramas WHERE id=?');
+    $find=$db->prepare('SELECT id,title,description,image,effects,projection,stereo FROM panoramas WHERE id=?');
     $find->execute([$id]);
     $current=$find->fetch();
     if (!$current) { http_response_code(404); exit('Панорама не найдена'); }
@@ -44,8 +44,21 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         } else {
             try {
                 $db->beginTransaction();
-                $q=$db->prepare('UPDATE panoramas SET title=?, description=? WHERE id=?');
-                $q->execute([$title,$description,$id]);
+                $effects=json_decode((string)($current['effects']??'{}'),true);
+                if(!is_array($effects))$effects=[];
+                if(($current['projection']??'')==='360'&&($current['stereo']??'')==='mono'){
+                    $effects['parallaxEnabled']=isset($_POST['parallaxEnabled']);
+                    $effects['parallaxStrength']=max(0,min(100,(int)($_POST['parallaxStrength']??75)));
+                    $effects['parallaxMode']=in_array($_POST['parallaxMode']??'hybrid',['hybrid','mesh'],true)?$_POST['parallaxMode']:'hybrid';
+                    $effects['parallaxGroups']=max(2,min(10,(int)($_POST['parallaxGroups']??5)));
+                    $effects['parallaxNonlinear']=isset($_POST['parallaxNonlinear']);
+                    $effects['parallaxNonlinearStrength']=max(0,min(100,(int)($_POST['parallaxNonlinearStrength']??50)));
+                    $effects['rotation']=isset($_POST['rotation']);
+                    $effects['rotationSpeed']=max(0,min(10,(float)($_POST['rotationSpeed']??1)));
+                    $effects['hideSeamDuringRotation']=isset($_POST['hideSeamDuringRotation']);
+                }
+                $q=$db->prepare('UPDATE panoramas SET title=?, description=?, effects=? WHERE id=?');
+                $q->execute([$title,$description,json_encode($effects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$id]);
                 $db->prepare('DELETE FROM panorama_tag_map WHERE panorama_id=?')->execute([$id]);
                 $insertTag=$db->prepare('INSERT OR IGNORE INTO panorama_tags(name) VALUES(?)');
                 $findTag=$db->prepare('SELECT id FROM panorama_tags WHERE name=? COLLATE NOCASE');
@@ -97,11 +110,17 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
 
 if (isset($_GET['saved'])) $message='Изменения сохранены.';
 if (isset($_GET['deleted'])) $message='Панорама удалена.';
-$panos=$db->query('SELECT id,title,description,image,preview,published,projection,stereo FROM panoramas ORDER BY id DESC')->fetchAll();
+$panos=$db->query('SELECT id,title,description,image,preview,published,projection,stereo,effects FROM panoramas ORDER BY id DESC')->fetchAll();
 $tagRows=$db->query('SELECT m.panorama_id,t.name FROM panorama_tag_map m JOIN panorama_tags t ON t.id=m.tag_id ORDER BY t.name COLLATE NOCASE')->fetchAll();
 $tagsByPanorama=[];
 foreach($tagRows as $tagRow)$tagsByPanorama[(int)$tagRow['panorama_id']][]=(string)$tagRow['name'];
-foreach($panos as &$panorama)$panorama['tags']=$tagsByPanorama[(int)$panorama['id']]??[];
+foreach($panos as &$panorama){
+    $panorama['tags']=$tagsByPanorama[(int)$panorama['id']]??[];
+    $panorama['effectSettings']=json_decode((string)($panorama['effects']??'{}'),true)?:[];
+    $depthUrl=(string)($panorama['effectSettings']['parallaxDepth']??'');
+    $panorama['depthUrl']=$depthUrl;
+    $panorama['depthExists']=$depthUrl!==''&&is_file(__DIR__.'/..'.$depthUrl);
+}
 unset($panorama);
 $count=count($panos);
 $selectedId=(int)($_GET['id'] ?? ($panos[0]['id'] ?? 0));
@@ -177,6 +196,39 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <label>Описание<textarea id="gallery-edit-description" name="description" maxlength="4000" placeholder="Описание изображения..."><?=galleryH((string)$selected['description'])?></textarea></label>
 <label>Теги <input id="gallery-edit-tags" name="tags" maxlength="1000" value="<?=galleryH(implode(', ',$selected['tags']??[]))?>" placeholder="зима, лес, ночь"></label>
 <small class="gallery-count">Разделяй теги запятыми или точкой с запятой. До 20 тегов, каждый до 40 символов.</small>
+<?php if(($selected['projection']??'')==='360'&&($selected['stereo']??'')==='mono'): $selectedEffects=$selected['effectSettings']??[]; $selectedDepth=(string)($selected['depthUrl']??''); ?>
+<fieldset class="gallery-parallax">
+<legend>Параллакс и движение</legend>
+<div class="gallery-depth-panel" data-depth-panel data-id="<?=(int)$selected['id']?>" data-image="<?=galleryH((string)$selected['image'])?>">
+<strong>Карта глубины</strong>
+<p class="gallery-depth-state" data-depth-status><?=!empty($selected['depthExists'])?'Карта глубины уже сохранена.':'Карта глубины ещё не создана.'?></p>
+<?php if(!empty($selected['depthExists'])):?>
+<img data-depth-saved src="<?=galleryH($selectedDepth)?>" alt="Сохранённая карта глубины" style="display:block;width:100%;max-height:180px;object-fit:contain;background:#111;border-radius:6px">
+<a data-depth-download href="<?=galleryH($selectedDepth)?>" target="_blank" rel="noopener">Открыть карту глубины</a>
+<?php else:?><img data-depth-saved alt="Сохранённая карта глубины" hidden style="width:100%;max-height:180px;object-fit:contain"><?php endif;?>
+<img data-depth-preview alt="Предпросмотр новой карты глубины" hidden style="width:100%;max-height:180px;object-fit:contain;background:#111;border-radius:6px">
+<button type="button" data-depth-generate>СГЕНЕРИРОВАТЬ КАРТУ ГЛУБИНЫ ИИ</button>
+<small>Нейросеть Depth Anything V2 создаст карту 2:1 и сохранит её на сервере. Первый запуск может загрузить модель в браузер.</small>
+</div>
+<label class="check"><input type="checkbox" name="parallaxEnabled" <?=!empty($selectedEffects['parallaxEnabled'])?'checked':''?>> Включить параллакс</label>
+<label>Сила параллакса, % <input type="range" name="parallaxStrength" min="0" max="100" value="<?=galleryH((string)($selectedEffects['parallaxStrength']??75))?>" oninput="this.nextElementSibling.textContent=this.value+'%'"><output><?=galleryH((string)($selectedEffects['parallaxStrength']??75))?>%</output></label>
+<label>Режим параллакса
+<select name="parallaxMode">
+<option value="hybrid" <?=($selectedEffects['parallaxMode']??'hybrid')==='hybrid'?'selected':''?>>Гибридный — слои и плавная глубина</option>
+<option value="mesh" <?=($selectedEffects['parallaxMode']??'hybrid')==='mesh'?'selected':''?>>Одна 3D-сетка</option>
+</select></label>
+<label>Количество групп глубины <input type="number" name="parallaxGroups" min="2" max="10" value="<?=galleryH((string)($selectedEffects['parallaxGroups']??5))?>"></label>
+<label class="check"><input type="checkbox" name="parallaxNonlinear" <?=!empty($selectedEffects['parallaxNonlinear'])?'checked':''?>> Усилить объём ближних объектов (нелинейный параллакс)</label>
+<label>Сила нелинейности, % <input type="range" name="parallaxNonlinearStrength" min="0" max="100" value="<?=galleryH((string)($selectedEffects['parallaxNonlinearStrength']??50))?>" oninput="this.nextElementSibling.textContent=this.value+'%'"><output><?=galleryH((string)($selectedEffects['parallaxNonlinearStrength']??50))?>%</output></label>
+<hr>
+<label class="check"><input type="checkbox" name="rotation" <?=!empty($selectedEffects['rotation'])?'checked':''?>> Автоматическое вращение</label>
+<label>Скорость вращения, градусов/сек <input type="number" name="rotationSpeed" min="0" max="10" step="0.1" value="<?=galleryH((string)($selectedEffects['rotationSpeed']??1))?>"></label>
+<label class="check"><input type="checkbox" name="hideSeamDuringRotation" <?=!empty($selectedEffects['hideSeamDuringRotation'])?'checked':''?>> Не показывать шов при автоматическом вращении</label>
+<small>При включении просмотрщик разворачивает направление автоповорота у безопасной границы шва. Ручное управление сохраняется.</small>
+</fieldset>
+<?php else:?>
+<div class="gallery-side">Настройки параллакса доступны только для панорам 360° mono. Текущий формат: <?=galleryH((string)($selected['projection']??''))?> / <?=galleryH((string)($selected['stereo']??''))?>.</div>
+<?php endif;?>
 <div class="gallery-actions"><button type="submit">СОХРАНИТЬ ИЗМЕНЕНИЯ</button><a class="btn" id="gallery-view-link" href="/viewer.php?id=<?=(int)$selected['id']?>" target="_blank" rel="noopener">ОТКРЫТЬ ПРОСМОТР</a></div>
 </form>
 <div class="gallery-side"><small>ДЕЙСТВИЯ С ИЗОБРАЖЕНИЕМ</small><h3 id="gallery-delete-title"><?=galleryH((string)$selected['title'])?></h3>
@@ -197,6 +249,10 @@ const galleryItems=<?=json_encode(array_map(static fn($p)=>[
  'tags'=>$p['tags']??[],
  'projection'=>(string)$p['projection'],
  'stereo'=>(string)$p['stereo'],
+ 'image'=>(string)$p['image'],
+ 'effects'=>$p['effectSettings']??[],
+ 'depthUrl'=>(string)($p['depthUrl']??''),
+ 'depthExists'=>(bool)($p['depthExists']??false),
  'src'=>panoramaThumbnailUrl((string)$p['image'],'card') ?: (string)$p['image'],
  'published'=>(int)$p['published']===1
 ],$panos),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
