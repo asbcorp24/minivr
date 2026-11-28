@@ -212,10 +212,8 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <div class="gallery-depth-panel" data-depth-panel data-id="<?=(int)$selected['id']?>" data-image="<?=galleryH((string)$selected['image'])?>">
 <strong>Карта глубины</strong>
 <p class="gallery-depth-state" data-depth-status><?=!empty($selected['depthExists'])?'Карта глубины уже сохранена.':'Карта глубины ещё не создана.'?></p>
-<?php if(!empty($selected['depthExists'])):?>
-<img data-depth-saved src="<?=galleryH($selectedDepth)?>" alt="Сохранённая карта глубины" style="display:block;width:100%;max-height:180px;object-fit:contain;background:#111;border-radius:6px">
-<a data-depth-download href="<?=galleryH($selectedDepth)?>" target="_blank" rel="noopener">Открыть карту глубины</a>
-<?php else:?><img data-depth-saved alt="Сохранённая карта глубины" hidden style="width:100%;max-height:180px;object-fit:contain"><?php endif;?>
+<img data-depth-saved <?=!empty($selected['depthExists'])?'src="'.galleryH($selectedDepth).'"':'hidden'?> alt="Сохранённая карта глубины" style="display:block;width:100%;max-height:180px;object-fit:contain;background:#111;border-radius:6px">
+<a data-depth-download href="<?=galleryH($selectedDepth)?>" target="_blank" rel="noopener" <?=empty($selected['depthExists'])?'hidden':''?>>Открыть карту глубины</a>
 <img data-depth-preview alt="Предпросмотр новой карты глубины" hidden style="width:100%;max-height:180px;object-fit:contain;background:#111;border-radius:6px">
 <button type="button" data-depth-generate>СГЕНЕРИРОВАТЬ КАРТУ ГЛУБИНЫ ИИ</button>
 <small>Нейросеть Depth Anything V2 создаст карту 2:1 и сохранит её на сервере. Первый запуск может загрузить модель в браузер.</small>
