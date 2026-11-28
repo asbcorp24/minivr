@@ -84,6 +84,20 @@ function db(): PDO
 
         CREATE INDEX IF NOT EXISTS idx_embed_links_target
             ON embed_links(kind, target_id);
+
+        CREATE TABLE IF NOT EXISTS panorama_tags (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL COLLATE NOCASE UNIQUE
+        );
+
+        CREATE TABLE IF NOT EXISTS panorama_tag_map (
+            panorama_id INTEGER NOT NULL,
+            tag_id INTEGER NOT NULL,
+            PRIMARY KEY(panorama_id, tag_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_panorama_tag_map_tag
+            ON panorama_tag_map(tag_id);
     ");
 
     $cols = $db->query("PRAGMA table_info(panoramas)")->fetchAll();

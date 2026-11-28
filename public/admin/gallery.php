@@ -25,14 +25,45 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     if ($action==='save') {
         $title=trim((string)($_POST['title'] ?? ''));
         $description=trim((string)($_POST['description'] ?? ''));
-        if ($title==='' || (function_exists('mb_strlen') ? mb_strlen($title) : strlen($title))>600) {
+        $rawTags=preg_split('/[,;\\n\\r]+/u',(string)($_POST['tags'] ?? '')) ?: [];
+        $tags=[];
+        foreach($rawTags as $tag){
+            $tag=trim(preg_replace('/\\s+/u',' ',$tag) ?? $tag);
+            if($tag==='') continue;
+            $key=function_exists('mb_strtolower')?mb_strtolower($tag,'UTF-8'):strtolower($tag);
+            $tags[$key]=$tag;
+        }
+        $tags=array_values($tags);
+        $tagLength=static fn(string $value):int=>function_exists('mb_strlen')?mb_strlen($value,'UTF-8'):strlen($value);
+        if ($title==='' || $tagLength($title)>300) {
             $error='Название должно содержать от 1 до 300 символов.';
-        } elseif ((function_exists('mb_strlen') ? mb_strlen($description) : strlen($description))>8000) {
+        } elseif ($tagLength($description)>4000) {
             $error='Описание не должно превышать 4000 символов.';
+        } elseif (count($tags)>20 || array_filter($tags,static fn($tag)=>$tagLength($tag)>40)) {
+            $error='Можно добавить не более 20 тегов длиной до 40 символов каждый.';
         } else {
-            $q=$db->prepare('UPDATE panoramas SET title=?, description=? WHERE id=?');
-            $q->execute([$title,$description,$id]);
-            header('Location:/admin/gallery.php?id='.$id.'&saved=1'); exit;
+            try {
+                $db->beginTransaction();
+                $q=$db->prepare('UPDATE panoramas SET title=?, description=? WHERE id=?');
+                $q->execute([$title,$description,$id]);
+                $db->prepare('DELETE FROM panorama_tag_map WHERE panorama_id=?')->execute([$id]);
+                $insertTag=$db->prepare('INSERT OR IGNORE INTO panorama_tags(name) VALUES(?)');
+                $findTag=$db->prepare('SELECT id FROM panorama_tags WHERE name=? COLLATE NOCASE');
+                $mapTag=$db->prepare('INSERT OR IGNORE INTO panorama_tag_map(panorama_id,tag_id) VALUES(?,?)');
+                foreach($tags as $tag){
+                    $insertTag->execute([$tag]);
+                    $findTag->execute([$tag]);
+                    $tagId=(int)$findTag->fetchColumn();
+                    if($tagId>0)$mapTag->execute([$id,$tagId]);
+                }
+                $db->exec('DELETE FROM panorama_tags WHERE id NOT IN (SELECT tag_id FROM panorama_tag_map)');
+                $db->commit();
+                header('Location:/admin/gallery.php?id='.$id.'&saved=1'); exit;
+            } catch(Throwable $e) {
+                if($db->inTransaction())$db->rollBack();
+                error_log('MiniVR panorama tags save: '.$e->getMessage());
+                $error='Не удалось сохранить панораму и её теги.';
+            }
         }
     } elseif ($action==='delete') {
         $image=(string)$current['image'];
@@ -48,7 +79,9 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 $db->prepare("DELETE FROM tour_scenes WHERE id IN ($marks)")->execute($sceneIds);
             }
             $db->prepare("DELETE FROM embed_links WHERE kind='panorama' AND target_id=?")->execute([$id]);
+            $db->prepare('DELETE FROM panorama_tag_map WHERE panorama_id=?')->execute([$id]);
             $db->prepare('DELETE FROM panoramas WHERE id=?')->execute([$id]);
+            $db->exec('DELETE FROM panorama_tags WHERE id NOT IN (SELECT tag_id FROM panorama_tag_map)');
             $db->commit();
             panoramaRemoveUnreferenced($db,$image);
             header('Location:/admin/gallery.php?deleted=1'); exit;
@@ -65,6 +98,11 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
 if (isset($_GET['saved'])) $message='Изменения сохранены.';
 if (isset($_GET['deleted'])) $message='Панорама удалена.';
 $panos=$db->query('SELECT id,title,description,image,preview,published,projection,stereo FROM panoramas ORDER BY id DESC')->fetchAll();
+$tagRows=$db->query('SELECT m.panorama_id,t.name FROM panorama_tag_map m JOIN panorama_tags t ON t.id=m.tag_id ORDER BY t.name COLLATE NOCASE')->fetchAll();
+$tagsByPanorama=[];
+foreach($tagRows as $tagRow)$tagsByPanorama[(int)$tagRow['panorama_id']][]=(string)$tagRow['name'];
+foreach($panos as &$panorama)$panorama['tags']=$tagsByPanorama[(int)$panorama['id']]??[];
+unset($panorama);
 $count=count($panos);
 $selectedId=(int)($_GET['id'] ?? ($panos[0]['id'] ?? 0));
 $selectedIndex=0;
@@ -137,6 +175,8 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <div><small>РЕДАКТИРОВАНИЕ</small><h2 style="margin:5px 0 0">Название и описание</h2></div>
 <label>Название<input id="gallery-edit-title" name="title" maxlength="300" required value="<?=galleryH((string)$selected['title'])?>"></label>
 <label>Описание<textarea id="gallery-edit-description" name="description" maxlength="4000" placeholder="Описание изображения..."><?=galleryH((string)$selected['description'])?></textarea></label>
+<label>Теги <input id="gallery-edit-tags" name="tags" maxlength="1000" value="<?=galleryH(implode(', ',$selected['tags']??[]))?>" placeholder="зима, лес, ночь"></label>
+<small class="gallery-count">Разделяй теги запятыми или точкой с запятой. До 20 тегов, каждый до 40 символов.</small>
 <div class="gallery-actions"><button type="submit">СОХРАНИТЬ ИЗМЕНЕНИЯ</button><a class="btn" id="gallery-view-link" href="/viewer.php?id=<?=(int)$selected['id']?>" target="_blank" rel="noopener">ОТКРЫТЬ ПРОСМОТР</a></div>
 </form>
 <div class="gallery-side"><small>ДЕЙСТВИЯ С ИЗОБРАЖЕНИЕМ</small><h3 id="gallery-delete-title"><?=galleryH((string)$selected['title'])?></h3>
@@ -154,18 +194,19 @@ const galleryItems=<?=json_encode(array_map(static fn($p)=>[
  'id'=>(int)$p['id'],
  'title'=>(string)$p['title'],
  'description'=>(string)$p['description'],
+ 'tags'=>$p['tags']??[],
  'projection'=>(string)$p['projection'],
  'stereo'=>(string)$p['stereo'],
  'src'=>panoramaThumbnailUrl((string)$p['image'],'card') ?: (string)$p['image'],
  'published'=>(int)$p['published']===1
 ],$panos),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
 let galleryIndex=<?=$selectedIndex?>;
-const image=document.getElementById('gallery-image'),title=document.getElementById('gallery-title'),editTitle=document.getElementById('gallery-edit-title'),editDescription=document.getElementById('gallery-edit-description'),deleteTitle=document.getElementById('gallery-delete-title'),format=document.getElementById('gallery-format'),viewLink=document.getElementById('gallery-view-link'),deleteForm=document.getElementById('gallery-delete-form'),position=document.getElementById('gallery-position'),prev=document.getElementById('gallery-prev'),next=document.getElementById('gallery-next'),dots=document.getElementById('gallery-dots');
+const image=document.getElementById('gallery-image'),title=document.getElementById('gallery-title'),editTitle=document.getElementById('gallery-edit-title'),editDescription=document.getElementById('gallery-edit-description'),editTags=document.getElementById('gallery-edit-tags'),deleteTitle=document.getElementById('gallery-delete-title'),format=document.getElementById('gallery-format'),viewLink=document.getElementById('gallery-view-link'),deleteForm=document.getElementById('gallery-delete-form'),position=document.getElementById('gallery-position'),prev=document.getElementById('gallery-prev'),next=document.getElementById('gallery-next'),dots=document.getElementById('gallery-dots');
 function showGalleryItem(index,updateUrl=true){
  if(!galleryItems.length)return;
  galleryIndex=(index+galleryItems.length)%galleryItems.length;
  const item=galleryItems[galleryIndex];
- image.src=item.src;image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
+ image.src=item.src;image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;editTags.value=(item.tags||[]).join(', ');deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
  position.textContent=(galleryIndex+1)+' / '+galleryItems.length;
  prev.disabled=galleryItems.length<2;next.disabled=galleryItems.length<2;
  [...dots.children].forEach((dot,i)=>dot.classList.toggle('active',i===galleryIndex));
