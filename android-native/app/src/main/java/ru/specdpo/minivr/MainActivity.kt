@@ -64,6 +64,31 @@ class MainActivity : Activity(), SensorEventListener {
     private var lastTouchY = 0f
     private var guidedIndex = -1
     private var narrationPaused = false
+    private var rotationReady = false
+    private var rotationDirection = 1
+    private var rotationImageWidth = 4096
+    private var touchingPanorama = false
+    private var rotationClock = 0L
+    private val rotationTick = object : Runnable {
+        override fun run() {
+            val now = android.os.SystemClock.uptimeMillis()
+            val dt = ((now - rotationClock).coerceIn(0L, 100L)) / 1000f
+            rotationClock = now
+            val scene = current
+            if (rotationReady && scene != null && scene.projection == "360" &&
+                scene.stereo == "mono" && !gyro && !touchingPanorama) {
+                val fx = scene.effects
+                val speed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
+                if (fx.optBoolean("rotation") && speed > 0f) {
+                    val step = NativeViewOrientation.rotate(renderer.yaw, rotationDirection,
+                        speed * dt, fx.optBoolean("hideSeamDuringRotation"), rotationImageWidth)
+                    renderer.yaw = step.yaw
+                    rotationDirection = step.direction
+                }
+            }
+            ui.postDelayed(this, 16L)
+        }
+    }
     private var autoplay = false
     private val nextScene = Runnable { if (autoplay) moveScene(1) }
 
@@ -103,7 +128,8 @@ class MainActivity : Activity(), SensorEventListener {
             setOnTouchListener { _, event ->
                 scale.onTouchEvent(event)
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { lastTouchX = event.x; lastTouchY = event.y }
+                    MotionEvent.ACTION_DOWN -> { touchingPanorama = true; lastTouchX = event.x; lastTouchY = event.y }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touchingPanorama = false }
                     MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1 && !gyro && !scale.isInProgress) {
                         val dx = event.x - lastTouchX
                         val dy = event.y - lastTouchY
@@ -318,6 +344,8 @@ class MainActivity : Activity(), SensorEventListener {
         tileStreamer?.stop()
         tileStreamer = null
         audio.stop()
+        rotationReady = false
+        rotationDirection = 1
         current = scene
         renderer.native3DObjects.setModels(emptyList())
         guidedIndex = -1
@@ -353,6 +381,7 @@ class MainActivity : Activity(), SensorEventListener {
                     scene.projection, scene.stereo,
                     scene.effects.optBoolean("mirrorHorizontal", false), aspect
                 )
+                val imageWidth = bitmap.width
                 renderer.offerImage(bitmap, spec, NativeSceneEffects.from(scene.effects))
                 val nativeModels = scene.objects.mapNotNull { item ->
                     runCatching {
@@ -365,6 +394,8 @@ class MainActivity : Activity(), SensorEventListener {
                 loadDepthAndMasks(scene, token)
                 runOnUiThread {
                     if (token != generation.get()) { tiles?.stop(); return@runOnUiThread }
+                    rotationImageWidth = imageWidth
+                    rotationReady = true
                     tileStreamer = tiles
                     tiles?.start()
                     val stops = tour?.hotspots?.filter { it.sceneId == scene.id } ?: emptyList()
@@ -683,6 +714,8 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     override fun onPause() {
         ui.removeCallbacks(nextScene)
+        ui.removeCallbacks(rotationTick)
+        touchingPanorama = false
         sensors.unregisterListener(this)
         audio.pause()
         narrationPaused = true
@@ -696,11 +729,16 @@ class MainActivity : Activity(), SensorEventListener {
         music.resume()
         updateMusicButton()
         surface.onResume()
+        rotationClock = android.os.SystemClock.uptimeMillis()
+        ui.removeCallbacks(rotationTick)
+        ui.post(rotationTick)
+        if (autoplay && rotationReady) current?.let { scheduleNext(it) }
         tileStreamer?.setPaused(false)
         if (gyro) setGyro(true)
     }
     override fun onDestroy() {
         generation.incrementAndGet()
+        ui.removeCallbacks(rotationTick)
         tileStreamer?.stop()
         ui.removeCallbacks(nextScene)
         sensors.unregisterListener(this)
