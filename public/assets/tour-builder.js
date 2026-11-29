@@ -76,26 +76,15 @@
  }
 
  const picker=document.querySelector('[data-pano-picker]');
- const select=document.querySelector('[data-pano-select]');
- if(picker&&select){
-  const cards=Array.from(picker.querySelectorAll('[data-pano-id]'));
-  const search=document.querySelector('[data-pano-search]');
-  const syncSelection=()=>cards.forEach(card=>{
-   const selected=card.dataset.panoId===select.value;
-   card.classList.toggle('is-selected',selected);
-   card.setAttribute('aria-pressed',String(selected));
-  });
-  picker.addEventListener('click',event=>{
-   const card=event.target.closest('[data-pano-id]');
-   if(!card)return;
-   select.value=card.dataset.panoId;
-   syncSelection();
-  });
-  select.addEventListener('change',syncSelection);
-  search?.addEventListener('input',()=>{
-   const query=search.value.trim().toLocaleLowerCase();
-   cards.forEach(card=>{card.hidden=!card.dataset.panoTitle.toLocaleLowerCase().includes(query)});
-  });
-  syncSelection();
+ if(picker){
+  const form=picker.closest('form'),cards=Array.from(picker.querySelectorAll('[data-pano-id]'));
+  const box=card=>card.querySelector('input[type=checkbox]');
+  const sync=()=>{let count=0;cards.forEach(card=>{const checked=box(card).checked;card.classList.toggle('is-selected',checked);if(checked)count++;});form.querySelector('[data-pano-count]').textContent='Выбрано: '+count;form.querySelector('[data-pano-add]').disabled=!count;};
+  picker.addEventListener('change',sync);
+  form.querySelector('[data-pano-all]').addEventListener('click',()=>{cards.filter(card=>!card.hidden).forEach(card=>box(card).checked=true);sync();});
+  form.querySelector('[data-pano-clear]').addEventListener('click',()=>{cards.forEach(card=>box(card).checked=false);sync();});
+  const search=form.querySelector('[data-pano-search]');
+  search.addEventListener('input',()=>{const q=search.value.trim().toLocaleLowerCase();cards.forEach(card=>{card.hidden=!card.dataset.panoTitle.toLocaleLowerCase().includes(q);card.style.display=card.hidden?'none':'';});});
+  sync();
  }
 })();
