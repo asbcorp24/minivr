@@ -22,7 +22,21 @@ if($_SERVER['REQUEST_METHOD']==='POST'){if(isset($_POST['save_tour'])&&$edit){$c
   $q->execute([trim($_POST['scene_title']),($_POST['duration_seconds']??'')===''?null:max(0,min(3600,(int)$_POST['duration_seconds'])),json_encode($points,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$sceneAudio,$geoLat,$geoLng,(int)$_POST['scene_id'],$edit]);
   header('Location:?edit='.$edit);exit;
  }catch(Throwable $error){$sceneError=$error->getMessage();}
-}if(isset($_POST['create'])){$slug=preg_replace('/[^a-z0-9]+/','-',strtolower($_POST['slug']?:bin2hex(random_bytes(4))));$q=$db->prepare("INSERT INTO tours(title,slug,description,published) VALUES(?,?,?,1)");$q->execute([trim($_POST['title']),$slug,trim($_POST['description'])]);header('Location:?edit='.$db->lastInsertId());exit;}if(isset($_POST['add_scene'])){$max=(int)$db->query("SELECT COALESCE(MAX(sort_order),0) FROM tour_scenes WHERE tour_id=".$edit)->fetchColumn();$q=$db->prepare("INSERT INTO tour_scenes(tour_id,panorama_id,title,sort_order,guided_points) VALUES(?,?,?,?,'[]')");$q->execute([$edit,(int)$_POST['panorama_id'],trim($_POST['scene_title']),$max+10]);header('Location:?edit='.$edit);exit;}}
+}if(isset($_POST['create'])){$slug=preg_replace('/[^a-z0-9]+/','-',strtolower($_POST['slug']?:bin2hex(random_bytes(4))));$q=$db->prepare("INSERT INTO tours(title,slug,description,published) VALUES(?,?,?,1)");$q->execute([trim($_POST['title']),$slug,trim($_POST['description'])]);header('Location:?edit='.$db->lastInsertId());exit;}if(isset($_POST['add_scene'])){
+try{
+if(!hash_equals($_SESSION['tour_builder_csrf'],(string)($_POST['csrf_token']??'')))throw new RuntimeException('Неверный защитный токен');
+$ids=$_POST['panorama_ids']??[];if(!is_array($ids)||!$ids)throw new RuntimeException('Выберите панорамы.');
+$ids=array_unique(array_map('intval',$ids));
+$db->beginTransaction();
+$q=$db->prepare('SELECT id FROM tours WHERE id=?');$q->execute([$edit]);if(!$q->fetchColumn())throw new RuntimeException('Экскурсия не найдена.');
+$q=$db->prepare('SELECT COALESCE(MAX(sort_order),0) FROM tour_scenes WHERE tour_id=?');$q->execute([$edit]);$max=(int)$q->fetchColumn();
+$find=$db->prepare('SELECT title FROM panoramas WHERE id=?');
+$insert=$db->prepare("INSERT INTO tour_scenes(tour_id,panorama_id,title,sort_order,guided_points) VALUES(?,?,?,?,'[]')");
+foreach($ids as $id){$find->execute([$id]);$title=$find->fetchColumn();if($title===false)throw new RuntimeException('Панорама не найдена.');$max+=10;$insert->execute([$edit,$id,$title,$max]);}
+$db->commit();header('Location:?edit='.$edit.'&added='.count($ids).'#tour-add-scene');exit;
+}catch(Throwable $error){if($db->inTransaction())$db->rollBack();$addError=$error->getMessage();}
+}}
+
 $tours=$db->query("SELECT * FROM tours ORDER BY id DESC")->fetchAll();$panos=$db->query("SELECT * FROM panoramas ORDER BY title")->fetchAll();$scenes=[];$tourRow=null;if($edit){$q=$db->prepare("SELECT * FROM tours WHERE id=?");$q->execute([$edit]);$tourRow=$q->fetch();$q=$db->prepare("SELECT s.*,p.image,p.preview,p.title panorama_title,p.projection,p.stereo,(SELECT COUNT(*) FROM hotspots h WHERE h.scene_id=s.id) hotspot_count FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? ORDER BY s.sort_order,s.id");$q->execute([$edit]);$scenes=$q->fetchAll();}?>
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/assets/admin.css"><title>Экскурсии</title><?php if($edit):?><link rel="stylesheet" href="/assets/vendor/leaflet/leaflet.css?v=<?=filemtime(__DIR__.'/../assets/vendor/leaflet/leaflet.css')?>"><?php endif;?></head><body><aside><div class="logo">MINI<span>VR</span></div><a href="/admin/">◉ Материалы</a><a class="active">◇ Экскурсии</a><a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a></aside><main><header><div><small>TOUR BUILDER</small><h1><?=$tourRow?htmlspecialchars($tourRow['title']):'Экскурсии'?></h1></div><?php if($tourRow&&$scenes):?><a class="btn" target="_blank" href="/tour.php?id=<?=$edit?>">▶ ПРОСМОТРЕТЬ</a><?php endif;?></header>
 <?php if(!$edit):?><div class="tour-admin-grid"><form class="editor" method="post"><input type="hidden" name="create" value="1"><label>Название<input name="title" required></label><label>Slug<input name="slug"></label><label>Описание<textarea name="description"></textarea></label><button class="btn">＋ СОЗДАТЬ ЭКСКУРСИЮ</button></form><div class="tour-list"><?php foreach($tours as $t):?><div style="display:flex;align-items:center;gap:10px"><a class="tour-card" href="?edit=<?=$t['id']?>"><small>TOUR #<?=$t['id']?></small><b><?=htmlspecialchars($t['title'])?></b><span>/<?=htmlspecialchars($t['slug'])?> →</span><small><?=$t['published']?'ОПУБЛИКОВАНА':'СКРЫТА'?></small></a><form method="post"><input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['tour_builder_csrf'],ENT_QUOTES)?>"><button name="toggle_publish" value="<?=(int)$t['id']?>" onclick="return confirm('Изменить видимость экскурсии в каталоге? iframe останутся доступны.')"><?=$t['published']?'УБРАТЬ С ПУБЛИКАЦИИ':'ОПУБЛИКОВАТЬ'?></button></form></div><?php endforeach;?></div></div>
@@ -118,14 +132,15 @@ document.getElementById('tour-copy-link')?.addEventListener('click',async()=>{
 <small><?=$s['hotspot_count']?> HOTSPOTS<?=$tourRow['start_scene_id']==$s['id']?' · START':''?></small>
 <div class="scene-actions"><a href="?edit=<?=$edit?>&move=<?=$s['id']?>&dir=up">↑</a><a href="?edit=<?=$edit?>&move=<?=$s['id']?>&dir=down">↓</a><a href="/admin/hotspots.php?scene=<?=$s['id']?>">ТОЧКИ</a><a class="danger" onclick="return confirm('Удалить сцену?')" href="?edit=<?=$edit?>&delete_scene=<?=$s['id']?>">×</a></div>
 </div></article><?php endforeach;?></div>
-<form class="editor add-scene" method="post" id="tour-add-scene"><input type="hidden" name="add_scene" value="1"><input type="hidden" name="tour_id" value="<?=$edit?>">
-<h3>Шаг 3. Добавить панораму</h3><p class="tour-builder-hint">Выберите готовый VR-материал. Одна панорама может использоваться в нескольких экскурсиях с разными рассказами.</p>
-<label>Поиск панорамы<input type="search" data-pano-search placeholder="Название панорамы" autocomplete="off"></label>
-<div class="tour-pano-picker" data-pano-picker><?php foreach($panos as $p):?>
- <button type="button" class="tour-pano-option" data-pano-id="<?=(int)$p['id']?>" data-pano-title="<?=htmlspecialchars((string)$p['title'],ENT_QUOTES,'UTF-8')?>"><img src="<?=htmlspecialchars((string)($p['preview']?:$p['image']),ENT_QUOTES,'UTF-8')?>" alt="" loading="lazy"><span><?=htmlspecialchars((string)$p['title'],ENT_QUOTES,'UTF-8')?><small><?=htmlspecialchars(strtoupper($p['projection'].' · '.$p['stereo']),ENT_QUOTES,'UTF-8')?></small></span></button>
-<?php endforeach;?></div>
-<label>VR-материал<select name="panorama_id" data-pano-select required><?php foreach($panos as $p):?><option value="<?=$p['id']?>"><?=htmlspecialchars($p['title'])?> — <?=strtoupper($p['projection'])?> <?=strtoupper($p['stereo'])?></option><?php endforeach;?></select></label>
-<label>Название сцены<input name="scene_title" placeholder="Можно оставить пустым"></label><button class="btn" <?=$panos?'':'disabled'?>>＋ ДОБАВИТЬ СЦЕНУ</button></form>
+<form class="editor add-scene" method="post" id="tour-add-scene"><input type="hidden" name="add_scene" value="1"><input type="hidden" name="tour_id" value="<?=$edit?>"><input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['tour_builder_csrf'],ENT_QUOTES,'UTF-8')?>">
+<h3>Шаг 3. Добавить панорамы</h3><p>Отметьте панорамы. Они добавятся в конец маршрута в порядке списка.</p>
+<?php if(!empty($addError)):?><p role="alert"><?=htmlspecialchars($addError,ENT_QUOTES,'UTF-8')?></p><?php endif;?>
+<?php if(isset($_GET['added'])):?><p role="status">Добавлено сцен: <?=(int)$_GET['added']?></p><?php endif;?>
+<label>Поиск<input type="search" data-pano-search placeholder="Название панорамы"></label>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" data-pano-all>Выбрать найденные</button><button type="button" data-pano-clear>Снять все</button><output data-pano-count aria-live="polite">Выбрано: 0</output></div>
+<div class="tour-pano-picker" data-pano-picker style="max-height:420px;overflow:auto"><?php foreach($panos as $p):?>
+<label class="tour-pano-option" data-pano-id="<?=(int)$p['id']?>" data-pano-title="<?=htmlspecialchars((string)$p['title'],ENT_QUOTES,'UTF-8')?>" style="cursor:pointer;position:relative"><input type="checkbox" name="panorama_ids[]" value="<?=(int)$p['id']?>" style="position:absolute;top:8px;left:8px;width:20px;height:20px;z-index:1"><img src="<?=htmlspecialchars((string)($p['preview']?:$p['image']),ENT_QUOTES,'UTF-8')?>" alt="" loading="lazy"><span><?=htmlspecialchars((string)$p['title'],ENT_QUOTES,'UTF-8')?></span></label>
+<?php endforeach;?></div><button class="btn" data-pano-add <?=$panos?'':'disabled'?>>＋ ДОБАВИТЬ ВЫБРАННЫЕ</button></form>
 <?php endif;?></main>
 <?php if($edit):?>
 <section class="tour-geo-picker-overlay" id="tour-geo-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="tour-geo-picker-heading" hidden>
