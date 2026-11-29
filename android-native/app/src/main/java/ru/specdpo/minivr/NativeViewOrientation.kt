@@ -37,5 +37,20 @@ internal object NativeViewOrientation {
         current.elevation - start.elevation
     )
 
+    data class RotationStep(val yaw: Float, val direction: Int)
+
+    /** The equirectangular seam is at +/-180 degrees, including mirrored images. */
+    fun rotate(yaw: Float, direction: Int, distance: Float, hideSeam: Boolean, imageWidth: Int): RotationStep {
+        val angle = wrap(yaw)
+        if (!hideSeam) return RotationStep(wrap(angle + direction * distance), direction)
+        val limit = 180f - (15f * 360f / imageWidth.coerceAtLeast(64)).coerceIn(0.1f, 45f)
+        val next = angle.coerceIn(-limit, limit) + direction * distance
+        return when {
+            next >= limit -> RotationStep(limit, -1)
+            next <= -limit -> RotationStep(-limit, 1)
+            else -> RotationStep(next, direction)
+        }
+    }
+
     private fun wrap(degrees: Float): Float = ((degrees + 540f) % 360f) - 180f
 }
