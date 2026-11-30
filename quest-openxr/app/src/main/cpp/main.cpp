@@ -10,6 +10,7 @@
 #include <vector>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MiniVRQuest", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MiniVRQuest", __VA_ARGS__)
@@ -38,6 +39,7 @@ struct App {
     std::vector<EyeSwapchain> eyes;
     GLuint panoramaProgram{0};
     GLuint panoramaTexture{0};
+    GLuint panoramaVbo{0};
     bool hasPanorama{false};
     XrActionSet actionSet{XR_NULL_HANDLE};
     XrAction thumbstickAction{XR_NULL_HANDLE};
@@ -222,7 +224,12 @@ static bool initPanoramaRenderer(App& a) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    return true;
+    static const GLfloat quad[] = {-1.f,-1.f, 1.f,-1.f, -1.f,1.f, 1.f,1.f};
+    glGenBuffers(1, &a.panoramaVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    return a.panoramaVbo != 0;
 }
 
 static bool loadPanorama(App& a, int requestedIndex) {
@@ -250,10 +257,13 @@ static bool loadPanorama(App& a, int requestedIndex) {
         if(attached) vm->DetachCurrentThread();
         return false;
     }
+    jmethodID countMethod = env->GetStaticMethodID(bridge, "panoramaCount", "()I");
+    const jint count = countMethod ? env->CallStaticIntMethod(bridge, countMethod) : 0;
+    const int safeIndex = count > 0 ? ((requestedIndex % count) + count) % count : requestedIndex;
     jmethodID method = env->GetStaticMethodID(bridge, "loadPanorama",
         "(Landroid/content/Context;I)Landroid/graphics/Bitmap;");
     if (!method) { env->ExceptionClear(); env->DeleteLocalRef(bridge); if(attached) vm->DetachCurrentThread(); return false; }
-    jobject bitmap = env->CallStaticObjectMethod(bridge, method, a.android->activity->clazz, (jint)requestedIndex);
+    jobject bitmap = env->CallStaticObjectMethod(bridge, method, a.android->activity->clazz, (jint)safeIndex);
     if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
     bool success = false;
     if (bitmap) {
@@ -269,8 +279,10 @@ static bool loadPanorama(App& a, int requestedIndex) {
                 if ((int)info.width <= maxTexture && (int)info.height <= maxTexture) {
                     glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
                     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                    glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
                     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)info.width,
                         (GLsizei)info.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
                     success = glGetError() == GL_NO_ERROR;
                 } else LOGE("Panorama exceeds GPU texture limit: %u x %u (max %d)", info.width, info.height, maxTexture);
                 AndroidBitmap_unlockPixels(env, bitmap);
@@ -285,8 +297,8 @@ static bool loadPanorama(App& a, int requestedIndex) {
     env->DeleteLocalRef(activityClass);
     if (attached) vm->DetachCurrentThread();
     a.hasPanorama = success;
-    if (success) a.panoramaIndex = requestedIndex;
-    LOGI("Published panorama %d loaded: %s", requestedIndex, success ? "yes" : "no");
+    if (success) a.panoramaIndex = safeIndex;
+    LOGI("Published panorama %d loaded: %s", safeIndex, success ? "yes" : "no");
     return success;
 }
 
@@ -299,12 +311,10 @@ static void drawPanorama(App& a, const XrView& view) {
     glUniform4f(glGetUniformLocation(a.panoramaProgram, "viewQuat"), q.x, q.y, q.z, q.w);
     glUniform4f(glGetUniformLocation(a.panoramaProgram, "fovAngles"),
         view.fov.angleLeft, view.fov.angleRight, view.fov.angleUp, view.fov.angleDown);
-    static const GLfloat vertices[] = {-1.f,-1.f, 1.f,-1.f, -1.f,1.f, 1.f,1.f};
-    GLuint vbo = 0; glGenBuffers(1, &vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo); glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
     glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDisableVertexAttribArray(0); glBindBuffer(GL_ARRAY_BUFFER, 0); glDeleteBuffers(1, &vbo);
+    glDisableVertexAttribArray(0); glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
 }
 
@@ -470,6 +480,7 @@ void android_main(android_app* android) {
     }
     destroySwapchains(a);
     if (a.panoramaTexture) glDeleteTextures(1, &a.panoramaTexture);
+    if (a.panoramaVbo) glDeleteBuffers(1, &a.panoramaVbo);
     if (a.panoramaProgram) glDeleteProgram(a.panoramaProgram);
     if (a.space != XR_NULL_HANDLE) xrDestroySpace(a.space);
     if (a.session != XR_NULL_HANDLE) xrDestroySession(a.session);
