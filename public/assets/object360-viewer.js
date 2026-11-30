@@ -34,15 +34,15 @@ if(stage){
  const allAngles=[0,45,90,135,180,225,270,315];
  const objects=[];
  const vertexShader=`varying vec2 vUv;
- uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;
+ uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;uniform sampler2D depth6;uniform sampler2D depth7;
  uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;
- float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;return texture2D(depth5,uv).r;}
+ float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;if(i==5)return texture2D(depth5,uv).r;if(i==6)return texture2D(depth6,uv).r;return texture2D(depth7,uv).r;}
  void main(){vUv=uv;float da=readDepth(int(viewA),uv);float db=readDepth(int(viewB),uv);float d=mix(da,db,viewBlend);vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const fragmentShader=`varying vec2 vUv;
- uniform sampler2D photo0;uniform sampler2D photo1;uniform sampler2D photo2;uniform sampler2D photo3;uniform sampler2D photo4;uniform sampler2D photo5;
+ uniform sampler2D photo0;uniform sampler2D photo1;uniform sampler2D photo2;uniform sampler2D photo3;uniform sampler2D photo4;uniform sampler2D photo5;uniform sampler2D photo6;uniform sampler2D photo7;
  uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;
  uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;uniform vec2 parallaxOffset;
- vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);return texture2D(photo5,uv);}
+ vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);if(i==5)return texture2D(photo5,uv);if(i==6)return texture2D(photo6,uv);return texture2D(photo7,uv);}
  float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;return texture2D(depth5,uv).r;}
  void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);float depth=mix(da,db,viewBlend);vec2 uv=vUv+(depth-.5)*parallaxOffset*depthAmount*3.0;
  if(uv.x<0.001||uv.x>0.999||uv.y<0.001||uv.y>0.999)discard;
