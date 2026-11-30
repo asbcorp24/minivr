@@ -381,11 +381,15 @@ void android_main(android_app* android) {
     LOGI("MiniVR Quest OpenXR session initialized");
     while (a.running) {
         int events = 0;
-        while (ALooper_pollOnce(a.sessionRunning ? 0 : 100, nullptr, &events, nullptr) >= 0) {
+        android_poll_source* source = nullptr;
+        const int timeout = a.sessionRunning ? 0 : 100;
+        while (ALooper_pollAll(timeout, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
+            if (source) source->process(android, source);
             if (android->destroyRequested) { a.running = false; break; }
+            source = nullptr;
         }
         pollEvents(a);
-        if (a.sessionRunning) renderFrame(a);
+        if (a.sessionRunning && a.running) renderFrame(a);
     }
     destroySwapchains(a);
     if (a.panoramaTexture) glDeleteTextures(1, &a.panoramaTexture);
