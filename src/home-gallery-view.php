@@ -22,8 +22,8 @@ $materialsPage = $materialsGallery['page'];
   </div>
  <?php else:?>
   <div class="grid">
-   <?php foreach($gallery['items'] as $p):?>
-   <a class="card" href="/viewer.php?id=<?=(int)$p['id']?>"><div class="thumb" style="background-image:url('<?=htmlspecialchars(panoramaThumbnailUrl($p['image'],'card'),ENT_QUOTES,'UTF-8')?>')"><i><?=strtoupper(htmlspecialchars($p['projection']??'360',ENT_QUOTES,'UTF-8'))?></i></div><div class="meta"><div><b><?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?></b><small><?=htmlspecialchars($p['description']?:'Immersive material',ENT_QUOTES,'UTF-8')?></small></div><span><?=strtoupper(htmlspecialchars($p['stereo']??'mono',ENT_QUOTES,'UTF-8'))?> ↗</span></div></a>
+   <?php foreach($gallery['items'] as $p):$isObject360=($p['kind']??'panorama')==='object360';?>
+   <a class="card" href="<?=$isObject360?'/object360.php?id='.(int)$p['id']:'/viewer.php?id='.(int)$p['id']?>"><div class="thumb" style="background-image:url('<?=htmlspecialchars(panoramaThumbnailUrl($p['image'],'card'),ENT_QUOTES,'UTF-8')?>')"><i><?=$isObject360?'OBJECT 360°':strtoupper(htmlspecialchars($p['projection']??'360',ENT_QUOTES,'UTF-8'))?></i></div><div class="meta"><div><b><?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?></b><small><?=htmlspecialchars($p['description']?:($isObject360?'Объект с окружающей панорамой 360°':'Immersive material'),ENT_QUOTES,'UTF-8')?></small></div><span><?=$isObject360?'3D · 360°':strtoupper(htmlspecialchars($p['stereo']??'mono',ENT_QUOTES,'UTF-8'))?> ↗</span></div></a>
    <?php endforeach;?>
    <?php if(!$gallery['items']):?><div class="empty">Материалов пока нет.</div><?php endif;?>
   </div>
