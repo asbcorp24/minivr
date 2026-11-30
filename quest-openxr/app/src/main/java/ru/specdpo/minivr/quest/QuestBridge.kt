@@ -157,6 +157,16 @@ object QuestBridge {
         return downloadBitmap(context, image, "quest-tour-${selected.first}-scene-$sceneId.img")
     }
 
+    // Keep useful source resolution for the native tessellated depth renderer.
+    // Bound memory on Quest: maximum 2048x1024, preserving the original aspect ratio.
+    private fun prepareDepthBitmap(source: Bitmap): Bitmap {
+        val scale = minOf(1.0, 2048.0 / source.width, 1024.0 / source.height)
+        val width = (source.width * scale).toInt().coerceAtLeast(1)
+        val height = (source.height * scale).toInt().coerceAtLeast(1)
+        return if (width == source.width && height == source.height) source
+        else Bitmap.createScaledBitmap(source, width, height, true).also { source.recycle() }
+    }
+
     @JvmStatic
     fun loadCatalogDepthMap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
         val scene = if (isTour) tourScene(requestedIndex, sceneIndex)?.second else {
@@ -173,9 +183,7 @@ object QuestBridge {
         val cacheKey = if (isTour) "quest-tour-depth-${scene.optInt("id")}.png"
             else "quest-depth-${scene.optInt("id")}.png"
         val source = downloadBitmap(context, path, cacheKey) ?: return null
-        return Bitmap.createScaledBitmap(source, 256, 128, true).also {
-            if (it !== source) source.recycle()
-        }
+        return prepareDepthBitmap(source)
     }
 
     private fun panoramaDetail(context: Context, requestedIndex: Int): JSONObject? {
@@ -222,9 +230,7 @@ object QuestBridge {
             } finally { temp.delete() }
         }
         val source = BitmapFactory.decodeFile(cached.absolutePath) ?: return null
-        return Bitmap.createScaledBitmap(source, 256, 128, true).also {
-            if (it !== source) source.recycle()
-        }
+        return prepareDepthBitmap(source)
     }
 
     @JvmStatic
