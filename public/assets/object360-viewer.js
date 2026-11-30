@@ -112,7 +112,7 @@ if(stage){
   mesh.material.uniforms.viewB.value=b;
   mesh.material.uniforms.viewBlend.value=blend;
   // Parallax is restrained during the turn to avoid double edges/ghosting.
-  const phase=THREE.MathUtils.clamp(edge,0,1);
+  const phase=THREE.MathUtils.clamp(progress,0,1);
   mesh.material.uniforms.parallaxOffset.value.set(Math.sin(phase*Math.PI)*.035,Math.sin(phase*Math.PI)*.008);
  }
  function faceCamera(mesh){mesh.quaternion.copy(camera.quaternion);mesh.rotateY(mesh.userData.planeYaw||0);}
