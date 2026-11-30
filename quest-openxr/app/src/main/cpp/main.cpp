@@ -39,6 +39,11 @@ struct App {
     GLuint panoramaProgram{0};
     GLuint panoramaTexture{0};
     bool hasPanorama{false};
+    XrActionSet actionSet{XR_NULL_HANDLE};
+    XrAction thumbstickAction{XR_NULL_HANDLE};
+    XrPath rightHandPath{XR_NULL_PATH};
+    bool thumbstickHeld{false};
+    int panoramaIndex{0};
 };
 
 static bool initEgl(App& a) {
@@ -107,6 +112,11 @@ static bool createSession(App& a) {
     XrSessionCreateInfo sci{XR_TYPE_SESSION_CREATE_INFO};
     sci.next = &binding; sci.systemId = a.system;
     if (XR_FAILED(xrCreateSession(a.instance, &sci, &a.session))) return false;
+    if (a.actionSet != XR_NULL_HANDLE) {
+        XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        attach.countActionSets = 1; attach.actionSets = &a.actionSet;
+        if (XR_FAILED(xrAttachSessionActionSets(a.session, &attach))) LOGE("Could not attach controller actions");
+    }
     XrReferenceSpaceCreateInfo ri{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
     ri.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     ri.poseInReferenceSpace.orientation.w = 1.0f;
@@ -141,6 +151,7 @@ static bool initOpenXr(App& a) {
     XrSystemGetInfo sgi{XR_TYPE_SYSTEM_GET_INFO};
     sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     if (XR_FAILED(xrGetSystem(a.instance, &sgi, &a.system))) return false;
+    if (!createControllerActions(a)) LOGE("Touch controller action setup failed; gaze-only mode remains available");
     PFN_xrGetOpenGLESGraphicsRequirementsKHR getRequirements = nullptr;
     if (XR_FAILED(xrGetInstanceProcAddr(a.instance, "xrGetOpenGLESGraphicsRequirementsKHR",
             reinterpret_cast<PFN_xrVoidFunction*>(&getRequirements))) || !getRequirements) return false;
@@ -214,7 +225,7 @@ static bool initPanoramaRenderer(App& a) {
     return true;
 }
 
-static bool loadFirstPublishedPanorama(App& a) {
+static bool loadPanorama(App& a, int requestedIndex) {
     JavaVM* vm = a.android->activity->vm;
     JNIEnv* env = nullptr;
     bool attached = false;
@@ -239,10 +250,10 @@ static bool loadFirstPublishedPanorama(App& a) {
         if(attached) vm->DetachCurrentThread();
         return false;
     }
-    jmethodID method = env->GetStaticMethodID(bridge, "loadFirstPanorama",
-        "(Landroid/content/Context;)Landroid/graphics/Bitmap;");
+    jmethodID method = env->GetStaticMethodID(bridge, "loadPanorama",
+        "(Landroid/content/Context;I)Landroid/graphics/Bitmap;");
     if (!method) { env->ExceptionClear(); env->DeleteLocalRef(bridge); if(attached) vm->DetachCurrentThread(); return false; }
-    jobject bitmap = env->CallStaticObjectMethod(bridge, method, a.android->activity->clazz);
+    jobject bitmap = env->CallStaticObjectMethod(bridge, method, a.android->activity->clazz, (jint)requestedIndex);
     if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
     bool success = false;
     if (bitmap) {
@@ -274,7 +285,8 @@ static bool loadFirstPublishedPanorama(App& a) {
     env->DeleteLocalRef(activityClass);
     if (attached) vm->DetachCurrentThread();
     a.hasPanorama = success;
-    LOGI("Published panorama texture loaded: %s", success ? "yes" : "no");
+    if (success) a.panoramaIndex = requestedIndex;
+    LOGI("Published panorama %d loaded: %s", requestedIndex, success ? "yes" : "no");
     return success;
 }
 
@@ -296,7 +308,63 @@ static void drawPanorama(App& a, const XrView& view) {
     glUseProgram(0);
 }
 
+
+static bool createControllerActions(App& a) {
+    XrActionSetCreateInfo setInfo{XR_TYPE_ACTION_SET_CREATE_INFO};
+    std::strncpy(setInfo.actionSetName, "minivr_controls", XR_MAX_ACTION_SET_NAME_SIZE - 1);
+    std::strncpy(setInfo.localizedActionSetName, "MiniVR controls", XR_MAX_LOCALIZED_ACTION_SET_NAME_SIZE - 1);
+    setInfo.priority = 0;
+    if (XR_FAILED(xrCreateActionSet(a.instance, &setInfo, &a.actionSet))) return false;
+
+    XrPath left = XR_NULL_PATH;
+    if (XR_FAILED(xrStringToPath(a.instance, "/user/hand/left", &left)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right", &a.rightHandPath))) return false;
+    const XrPath hands[] = {left, a.rightHandPath};
+    XrActionCreateInfo actionInfo{XR_TYPE_ACTION_CREATE_INFO};
+    actionInfo.actionType = XR_ACTION_TYPE_VECTOR2F_INPUT;
+    actionInfo.countSubactionPaths = 2;
+    actionInfo.subactionPaths = hands;
+    std::strncpy(actionInfo.actionName, "panorama_browse", XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(actionInfo.localizedActionName, "Browse panoramas", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (XR_FAILED(xrCreateAction(a.actionSet, &actionInfo, &a.thumbstickAction))) return false;
+
+    XrPath profile = XR_NULL_PATH, leftStick = XR_NULL_PATH, rightStick = XR_NULL_PATH;
+    if (XR_FAILED(xrStringToPath(a.instance, "/interaction_profiles/oculus/touch_controller", &profile)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/left/input/thumbstick", &leftStick)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/thumbstick", &rightStick))) return false;
+    XrActionSuggestedBinding bindings[] = {
+        {a.thumbstickAction, leftStick}, {a.thumbstickAction, rightStick}
+    };
+    XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+    suggested.interactionProfile = profile;
+    suggested.countSuggestedBindings = 2;
+    suggested.suggestedBindings = bindings;
+    const XrResult result = xrSuggestInteractionProfileBindings(a.instance, &suggested);
+    if (XR_FAILED(result)) LOGE("Touch controller bindings unavailable: %d", result);
+    return true;
+}
+
+static void updateController(App& a) {
+    if (a.actionSet == XR_NULL_HANDLE || !a.sessionRunning) return;
+    XrActiveActionSet active{a.actionSet, XR_NULL_PATH};
+    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+    sync.countActiveActionSets = 1;
+    sync.activeActionSets = &active;
+    if (XR_FAILED(xrSyncActions(a.session, &sync))) return;
+    XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
+    get.action = a.thumbstickAction;
+    get.subactionPath = a.rightHandPath;
+    XrActionStateVector2f state{XR_TYPE_ACTION_STATE_VECTOR2F};
+    if (XR_FAILED(xrGetActionStateVector2f(a.session, &get, &state)) || !state.isActive) return;
+    const float x = state.currentState.x;
+    if (std::abs(x) < 0.25f) { a.thumbstickHeld = false; return; }
+    if (std::abs(x) < 0.72f || a.thumbstickHeld) return;
+    a.thumbstickHeld = true;
+    loadPanorama(a, a.panoramaIndex + (x > 0.f ? 1 : -1));
+}
+
 static void renderFrame(App& a) {
+    updateController(a);
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
     if (XR_FAILED(xrWaitFrame(a.session, &wi, &fs))) return;
@@ -386,7 +454,7 @@ void android_main(android_app* android) {
     if (!initOpenXr(a)) { LOGE("OpenXR initialization failed"); return; }
     if (!createSession(a)) { LOGE("OpenXR session/swapchain creation failed"); return; }
     if (!initPanoramaRenderer(a)) LOGE("Panorama renderer initialization failed");
-    loadFirstPublishedPanorama(a);
+    loadPanorama(a, 0);
     LOGI("MiniVR Quest OpenXR session initialized");
     while (a.running) {
         int events = 0;
@@ -405,6 +473,7 @@ void android_main(android_app* android) {
     if (a.panoramaProgram) glDeleteProgram(a.panoramaProgram);
     if (a.space != XR_NULL_HANDLE) xrDestroySpace(a.space);
     if (a.session != XR_NULL_HANDLE) xrDestroySession(a.session);
+    if (a.actionSet != XR_NULL_HANDLE) xrDestroyActionSet(a.actionSet);
     if (a.instance != XR_NULL_HANDLE) xrDestroyInstance(a.instance);
     if (a.display != EGL_NO_DISPLAY) {
         eglMakeCurrent(a.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
