@@ -40,10 +40,10 @@ if(stage){
  void main(){vUv=uv;float da=readDepth(int(viewA),uv);float db=readDepth(int(viewB),uv);float d=mix(da,db,viewBlend);vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const fragmentShader=`varying vec2 vUv;
  uniform sampler2D photo0;uniform sampler2D photo1;uniform sampler2D photo2;uniform sampler2D photo3;uniform sampler2D photo4;uniform sampler2D photo5;uniform sampler2D photo6;uniform sampler2D photo7;
- uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;
+ uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;uniform sampler2D depth6;uniform sampler2D depth7;
  uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;uniform vec2 parallaxOffset;
  vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);if(i==5)return texture2D(photo5,uv);if(i==6)return texture2D(photo6,uv);return texture2D(photo7,uv);}
- float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;return texture2D(depth5,uv).r;}
+ float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;if(i==5)return texture2D(depth5,uv).r;if(i==6)return texture2D(depth6,uv).r;return texture2D(depth7,uv).r;}
  void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);float depth=mix(da,db,viewBlend);vec2 uv=vUv+(depth-.5)*parallaxOffset*depthAmount*3.0;
  if(uv.x<0.001||uv.x>0.999||uv.y<0.001||uv.y>0.999)discard;
  vec4 a=readPhoto(int(viewA),uv);vec4 b=readPhoto(int(viewB),uv);vec4 color=mix(a,b,viewBlend);
@@ -93,22 +93,21 @@ if(stage){
   // Six photos are discrete turntable views. Keep one view stable for most
   // of each 60-degree interval, physically yaw the image plane toward the
   // next camera position, then perform a short crossfade at the hand-off.
+  const count=mesh.userData.viewCount||6;
+  const step=Math.PI*2/count;
   const angle=((mesh.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2);
-  const step=Math.PI*2/(mesh.userData.viewCount||6),sector=angle/step;
-  const nearest=Math.round(sector);
-  const center=nearest*step;
-  let residual=angle-center;
-  if(residual>Math.PI)residual-=Math.PI*2;
-  if(residual< -Math.PI)residual+=Math.PI*2;
-  const a=((nearest%(mesh.userData.viewCount||6))+(mesh.userData.viewCount||6))%(mesh.userData.viewCount||6);
-  const direction=residual>=0?1:-1;
-  const b=(a+direction+(mesh.userData.viewCount||6))%(mesh.userData.viewCount||6);
-  const edge=Math.abs(residual)/(step*.5);
-  // Plane turns continuously through +/-30 degrees between fixed views.
-  mesh.userData.planeYaw=residual;
-  // Only blend briefly around the instant the plane reaches the next view.
+  // Keep a stable, ordered pair: 0->90->180->270 (or 45-degree steps).
+  // The old nearest-sector logic reversed A/B at the midpoint, briefly
+  // displaying the previous side and making the object appear to swap sides.
+  const sector=angle/step;
+  const a=Math.floor(sector)%count;
+  const b=(a+1)%count;
+  const progress=sector-Math.floor(sector);
   const transitionStart=.82;
-  const blend=THREE.MathUtils.smoothstep(edge,transitionStart,1);
+  const blend=THREE.MathUtils.smoothstep(progress,transitionStart,1);
+  // The photographic plane remains camera-facing; the view sequence itself
+  // carries the turntable rotation without mirroring/reversing adjacent sides.
+  mesh.userData.planeYaw=0;
   mesh.material.uniforms.viewA.value=a;
   mesh.material.uniforms.viewB.value=b;
   mesh.material.uniforms.viewBlend.value=blend;
