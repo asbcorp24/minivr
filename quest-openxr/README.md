@@ -7,7 +7,9 @@
 - Отдельная Android NativeActivity с OpenXR immersive intent.
 - Khronos OpenXR Android Loader 1.1.53 (Meta documents loader 1.0.34+; current Meta OpenXR SDK release is 1.1.53).
 - ARM64 only.
-- OpenXR instance/session/swapchain lifecycle and stereo view rendering bootstrap.
+- OpenXR instance/session/swapchain lifecycle and stereo view rendering.
+- Initial native equirectangular 360° mono renderer: both eye views are rendered from the same published panorama texture using each eye's OpenXR pose and FOV.
+- HTTPS bridge to the existing `/api/mobile.php`: reads the first published mono 360° panorama, downloads it and caches the JPEG in the app cache. It rejects non-2:1 or unsupported projections instead of displaying them stretched.
 - CI build and APK artifact.
 
 ## Дальнейшие этапы
