@@ -81,16 +81,33 @@ if(stage){
  const sectorSize=Math.PI*2/6;
  let active=null,inertiaObject=null,dragMode='none',lastX=0,lastY=0,lastMoveTime=0,angularVelocity=0;
  function updateObjectView(mesh){
-  const sector=((mesh.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2)/sectorSize;
-  const a=Math.floor(sector)%6,b=(a+1)%6,blend=sector-Math.floor(sector);
+  // Six photos are discrete turntable views. Keep one view stable for most
+  // of each 60-degree interval, physically yaw the image plane toward the
+  // next camera position, then perform a short crossfade at the hand-off.
+  const angle=((mesh.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2);
+  const sector=angle/sectorSize;
+  const nearest=Math.round(sector);
+  const center=nearest*sectorSize;
+  let residual=angle-center;
+  if(residual>Math.PI)residual-=Math.PI*2;
+  if(residual< -Math.PI)residual+=Math.PI*2;
+  const a=((nearest%6)+6)%6;
+  const direction=residual>=0?1:-1;
+  const b=(a+direction+6)%6;
+  const edge=Math.abs(residual)/(sectorSize*.5);
+  // Plane turns continuously through +/-30 degrees between fixed views.
+  mesh.userData.planeYaw=residual;
+  // Only blend briefly around the instant the plane reaches the next view.
+  const transitionStart=.82;
+  const blend=THREE.MathUtils.smoothstep(edge,transitionStart,1);
   mesh.material.uniforms.viewA.value=a;
   mesh.material.uniforms.viewB.value=b;
-  mesh.material.uniforms.viewBlend.value=THREE.MathUtils.smoothstep(blend,0,1);
-  // Depth-based image-space displacement: nearer pixels move more than distant pixels.
-  const phase=blend*Math.PI/3;
-  mesh.material.uniforms.parallaxOffset.value.set(Math.sin(phase)*.16,Math.sin(phase*.35)*.035);
+  mesh.material.uniforms.viewBlend.value=blend;
+  // Parallax is restrained during the turn to avoid double edges/ghosting.
+  const phase=THREE.MathUtils.clamp(edge,0,1);
+  mesh.material.uniforms.parallaxOffset.value.set(Math.sin(phase*Math.PI)*.035,Math.sin(phase*Math.PI)*.008);
  }
- function faceCamera(mesh){mesh.quaternion.copy(camera.quaternion);}
+ function faceCamera(mesh){mesh.quaternion.copy(camera.quaternion);mesh.rotateY(mesh.userData.planeYaw||0);}
  function pick(e){
   const rect=renderer.domElement.getBoundingClientRect();
   pointer.x=((e.clientX-rect.left)/rect.width)*2-1;
