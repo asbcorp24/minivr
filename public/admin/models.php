@@ -5,6 +5,13 @@ require_once __DIR__.'/../../src/db.php';
 if(!($_SESSION['admin']??false)){http_response_code(403);exit('Доступ запрещён');}
 if(empty($_SESSION['models_csrf']))$_SESSION['models_csrf']=bin2hex(random_bytes(32));
 $root=__DIR__.'/../models/slimsam-77-uniform';
+$benRoot=__DIR__.'/../models/background-removal/ben2';
+$benRevision='f99f8a3044ff60ef4db8e1a5ed2ed306e422f092';
+$benFiles=[
+ 'config.json'=>['url'=>"https://huggingface.co/onnx-community/BEN2-ONNX/resolve/$benRevision/config.json",'min'=>50,'max'=>10000],
+ 'preprocessor_config.json'=>['url'=>"https://huggingface.co/onnx-community/BEN2-ONNX/resolve/$benRevision/preprocessor_config.json",'min'=>100,'max'=>10000],
+ 'onnx/model_fp16.onnx'=>['url'=>"https://huggingface.co/onnx-community/BEN2-ONNX/resolve/$benRevision/onnx/model_fp16.onnx",'min'=>100000000,'max'=>400000000],
+];
 $public='/models/slimsam-77-uniform';
 $revision='5850ab45f587c112167512ffef949107115e26a0';
 $files=[
@@ -51,6 +58,13 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
    if(!is_dir($root)&&!mkdir($root,0755,true))throw new RuntimeException('Не удалось создать папку модели');
    file_put_contents($root.'/minivr-manifest.json',json_encode($manifest,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES));
    $message='Модель успешно установлена на сервер.';
+  }elseif($action==='install_ben2'){
+   foreach($benFiles as $name=>$meta){$target=$benRoot.'/'.$name;$size=is_file($target)?(int)filesize($target):0;if($size<$meta['min']||$size>$meta['max'])modelDownload($meta['url'],$target,$meta['min'],$meta['max']);}
+   $manifest=['id'=>'background-removal/ben2','source'=>'onnx-community/BEN2-ONNX','revision'=>$benRevision,'license'=>'MIT','installed_at'=>gmdate('c'),'status'=>modelStatus($benRoot,$benFiles)];
+   if(!is_dir($benRoot)&&!mkdir($benRoot,0755,true))throw new RuntimeException('Не удалось создать папку BEN2');
+   file_put_contents($benRoot.'/minivr-manifest.json',json_encode($manifest,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES));$message='BEN2 успешно установлена на сервер.';
+  }elseif($action==='delete_ben2'){
+   if(is_dir($benRoot)){$it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($benRoot,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);foreach($it as $f){if($f->isDir()&&!$f->isLink())rmdir($f->getPathname());else unlink($f->getPathname());}rmdir($benRoot);}$message='Файлы BEN2 удалены с сервера.';
   }elseif($action==='delete'){
    $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
    foreach($it as $f){if($f->isDir()&&!$f->isLink())rmdir($f->getPathname());else unlink($f->getPathname());}
@@ -58,7 +72,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
   }else throw new RuntimeException('Неизвестная команда');
  }catch(Throwable $e){$error=$e->getMessage();}
 }
-$status=modelStatus($root,$files);$manifestPath=$root.'/minivr-manifest.json';$manifest=is_file($manifestPath)?json_decode((string)file_get_contents($manifestPath),true):null;
+$status=modelStatus($root,$files);$benStatus=modelStatus($benRoot,$benFiles);$benManifestPath=$benRoot.'/minivr-manifest.json';$benManifest=is_file($benManifestPath)?json_decode((string)file_get_contents($benManifestPath),true):null;$manifestPath=$root.'/minivr-manifest.json';$manifest=is_file($manifestPath)?json_decode((string)file_get_contents($manifestPath),true):null;
 function h($v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 ?><!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/assets/admin.css"><title>Нейросети — MiniVR</title><style>
 .models{max-width:1000px}.model-card{background:#111e2b;border:1px solid #29465a;border-radius:14px;padding:22px;margin:20px 0}.model-head{display:flex;justify-content:space-between;gap:15px;align-items:center}.model-status{padding:6px 10px;border-radius:20px;background:#4b3420;color:#ffd28b}.model-status.ready{background:#174b38;color:#a7f1c9}.model-files{width:100%;border-collapse:collapse;margin:16px 0}.model-files td{padding:10px;border-bottom:1px solid #294052}.model-actions{display:flex;gap:10px;flex-wrap:wrap}.model-actions button{padding:11px 16px;border:0;border-radius:8px;background:#087f9d;color:white;font-weight:700;cursor:pointer}.model-actions .danger{background:#733c42}.notice{padding:12px;border-radius:8px;margin:14px 0;background:#173e32;color:#a9f1ca}.error{background:#512b30;color:#ffd0d0}.muted{color:#9bb5c4}.progress{height:7px;background:#233746;border-radius:9px;overflow:hidden}.progress i{display:block;height:100%;width:0;background:#27c5dd;transition:width .2s}@media(max-width:700px){.model-head{display:block}.model-status{display:inline-block;margin-top:10px}}
@@ -71,4 +85,10 @@ function h($v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITU
 <?php if($manifest):?><p class="muted">Установлена: <?=h($manifest['installed_at']??'неизвестно')?> · Модель хранится на сервере и доступна всем администраторам.</p><?php endif;?>
 <form method="post" class="model-actions"><input type="hidden" name="csrf" value="<?=h($_SESSION['models_csrf'])?>"><button name="action" value="install"><?=$status['ready']?'Проверить / восстановить файлы':'Скачать модель на сервер'?></button><?php if(array_sum(array_column($status['files'],'size'))>0):?><button class="danger" name="action" value="delete" onclick="return confirm('Удалить файлы модели с сервера?')">Удалить модель</button><?php endif;?></form>
 <p class="muted">Загрузка выполняется сервером напрямую с Hugging Face. При повторном нажатии уже корректные файлы не скачиваются повторно.</p></section>
+<section class="model-card"><div class="model-head"><div><h2>BEN2 — удаление фона</h2><p class="muted">Фоновое удаление в редакторе Object 360 · ONNX FP16 · WebGPU / WASM · Лицензия MIT</p></div><span class="model-status <?=$benStatus['ready']?'ready':''?>"><?=$benStatus['ready']?'УСТАНОВЛЕНА':'НЕ УСТАНОВЛЕНА'?></span></div>
+<p>Размер: <?=number_format($benStatus['bytes']/1048576,1,',',' ')?> МБ · Источник onnx-community/BEN2-ONNX · Ревизия <?=h(substr($benRevision,0,12))?></p>
+<div class="progress"><i style="width:<?=$benStatus['ready']?100:0?>%"></i></div>
+<table class="model-files"><tbody><?php foreach($benStatus['files'] as $f):?><tr><td><?=h($f['name'])?></td><td><?=number_format($f['size']/1048576,2,',',' ')?> МБ</td><td><?=$f['ready']?'✓ готов':'— отсутствует'?></td></tr><?php endforeach;?></tbody></table>
+<?php if($benManifest):?><p class="muted">Установлена: <?=h($benManifest['installed_at']??'неизвестно')?> · Модель хранится локально на сервере.</p><?php endif;?>
+<form method="post" class="model-actions"><input type="hidden" name="csrf" value="<?=h($_SESSION['models_csrf'])?>"><button name="action" value="install_ben2"><?=$benStatus['ready']?'Проверить / восстановить BEN2':'Скачать BEN2 на сервер'?></button><?php if(array_sum(array_column($benStatus['files'],'size'))>0):?><button class="danger" name="action" value="delete_ben2" onclick="return confirm('Удалить BEN2 с сервера?')">Удалить BEN2</button><?php endif;?></form><p class="muted">Файлы модели обслуживаются тем же менеджером MiniVR. Если файлы уже установлены, повторная загрузка не выполняется.</p></section>
 </main></body></html>
