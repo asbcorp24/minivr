@@ -46,6 +46,8 @@ struct App {
     bool hasDepthMap{false};
     bool hasMenuTexture{false};
     bool menuVisible{false};
+    bool browsingTours{false};
+    bool leftStickHeld{false};
     bool menuDirty{true};
     bool menuToggleHeld{false};
     bool selectHeld{false};
@@ -316,13 +318,15 @@ static bool loadPanorama(App& a, int requestedIndex) {
         if(attached) vm->DetachCurrentThread();
         return false;
     }
-    jmethodID countMethod = env->GetStaticMethodID(bridge, "panoramaCount", "()I");
-    const jint count = countMethod ? env->CallStaticIntMethod(bridge, countMethod) : 0;
+    jmethodID countMethod = env->GetStaticMethodID(bridge, "catalogCount", "(Z)I");
+    const jint count = countMethod ? env->CallStaticIntMethod(bridge, countMethod,
+        (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE)) : 0;
     const int safeIndex = count > 0 ? ((requestedIndex % count) + count) % count : requestedIndex;
-    jmethodID method = env->GetStaticMethodID(bridge, "loadPanorama",
-        "(Landroid/content/Context;I)Landroid/graphics/Bitmap;");
+    jmethodID method = env->GetStaticMethodID(bridge, "loadCatalogBitmap",
+        "(Landroid/content/Context;IZ)Landroid/graphics/Bitmap;");
     if (!method) { env->ExceptionClear(); env->DeleteLocalRef(bridge); if(attached) vm->DetachCurrentThread(); return false; }
-    jobject bitmap = env->CallStaticObjectMethod(bridge, method, a.android->activity->clazz, (jint)safeIndex);
+    jobject bitmap = env->CallStaticObjectMethod(bridge, method, a.android->activity->clazz,
+        (jint)safeIndex, (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE));
     if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
     bool success = false;
     if (bitmap) {
@@ -389,10 +393,11 @@ static bool updateDepthTexture(App& a, int index) {
     jclass bridge = bridgeClass(a, env);
     bool success = false;
     if (bridge) {
-        jmethodID method = env->GetStaticMethodID(bridge, "loadDepthMap",
-            "(Landroid/content/Context;I)Landroid/graphics/Bitmap;");
+        jmethodID method = env->GetStaticMethodID(bridge, "loadCatalogDepthMap",
+            "(Landroid/content/Context;IZ)Landroid/graphics/Bitmap;");
         jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
-            a.android->activity->clazz, (jint)index) : nullptr;
+            a.android->activity->clazz, (jint)index,
+            (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE)) : nullptr;
         if (env->ExceptionCheck()) { env->ExceptionClear(); }
         if (bitmap) {
             AndroidBitmapInfo info{};
@@ -430,9 +435,11 @@ static bool updateMenuTexture(App& a) {
     bool success = false;
     if (bridge) {
         jmethodID method = env->GetStaticMethodID(bridge, "menuBitmap",
-            "(Landroid/content/Context;IZ)Landroid/graphics/Bitmap;");
+            "(Landroid/content/Context;IZZ)Landroid/graphics/Bitmap;");
         jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
-            a.android->activity->clazz, (jint)a.selectedPanoramaIndex, (jboolean)(a.menuVisible ? JNI_TRUE : JNI_FALSE)) : nullptr;
+            a.android->activity->clazz, (jint)a.selectedPanoramaIndex,
+            (jboolean)(a.menuVisible ? JNI_TRUE : JNI_FALSE),
+            (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE)) : nullptr;
         if (env->ExceptionCheck()) env->ExceptionClear();
         if (bitmap) {
             AndroidBitmapInfo info{}; void* pixels = nullptr;
@@ -573,6 +580,24 @@ static void updateController(App& a) {
         if (a.menuVisible) a.selectedPanoramaIndex = a.panoramaIndex;
         a.menuDirty = true;
         if (a.menuVisible) updateMenuTexture(a);
+    }
+
+    if (a.menuVisible) {
+        XrActionStateGetInfo leftGet{XR_TYPE_ACTION_STATE_GET_INFO};
+        leftGet.action = a.thumbstickAction;
+        leftGet.subactionPath = a.leftHandPath;
+        XrActionStateVector2f leftStick{XR_TYPE_ACTION_STATE_VECTOR2F};
+        if (XR_SUCCEEDED(xrGetActionStateVector2f(a.session, &leftGet, &leftStick)) && leftStick.isActive) {
+            const float y = leftStick.currentState.y;
+            if (std::abs(y) < 0.25f) a.leftStickHeld = false;
+            else if (std::abs(y) >= 0.72f && !a.leftStickHeld) {
+                a.leftStickHeld = true;
+                a.browsingTours = y > 0.f;
+                a.selectedPanoramaIndex = 0;
+                a.menuDirty = true;
+                updateMenuTexture(a);
+            }
+        }
     }
 
     XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
