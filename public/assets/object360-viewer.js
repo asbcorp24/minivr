@@ -64,7 +64,7 @@ if(stage){
  renderer.domElement.addEventListener('pointermove',e=>{
   if(dragMode==='none'){renderer.domElement.style.cursor=pick(e)?'grab':'default';return;}
   const dx=e.clientX-lastX,dy=e.clientY-lastY,now=performance.now(),dt=Math.max(.008,(now-lastMoveTime)/1000);lastX=e.clientX;lastY=e.clientY;lastMoveTime=now;
-  if(dragMode==='cylinder'&&active){const delta=dx*.009;active.rotation.y+=delta;active.userData.wasDragged=true;angularVelocity=THREE.MathUtils.clamp(delta/dt,-2.4,2.4);if(environmentSphere)environmentSphere.rotation.y+=delta*.42;}
+  if(dragMode==='cylinder'&&active){const delta=dx*.009;active.rotation.y+=delta;active.userData.wasDragged=true;angularVelocity=THREE.MathUtils.clamp(delta/dt,-.48,.48);if(environmentSphere)environmentSphere.rotation.y+=delta*.42;}
   else if(dragMode==='view'){camera.rotation.y-=dx*.005;camera.rotation.x=clamp(camera.rotation.x-dy*.005,-Math.PI/2+.02,Math.PI/2-.02);}
  });
  const stop=()=>{active=null;dragMode='none';renderer.domElement.style.cursor='default';};
