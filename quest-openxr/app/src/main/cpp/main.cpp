@@ -48,6 +48,8 @@ struct App {
     int panoramaIndex{0};
 };
 
+static bool createControllerActions(App& a);
+
 static bool initEgl(App& a) {
     a.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (a.display == EGL_NO_DISPLAY || !eglInitialize(a.display, nullptr, nullptr)) return false;
