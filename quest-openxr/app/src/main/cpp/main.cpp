@@ -1,5 +1,7 @@
 #include <android_native_app_glue.h>
 #include <android/log.h>
+#include <android/bitmap.h>
+#include <jni.h>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <openxr/openxr.h>
@@ -34,6 +36,9 @@ struct App {
     bool sessionRunning{false};
     std::vector<XrViewConfigurationView> viewConfig;
     std::vector<EyeSwapchain> eyes;
+    GLuint panoramaProgram{0};
+    GLuint panoramaTexture{0};
+    bool hasPanorama{false};
 };
 
 static bool initEgl(App& a) {
@@ -139,6 +144,130 @@ static bool initOpenXr(App& a) {
     return true;
 }
 
+
+static GLuint compileShader(GLenum type, const char* source) {
+    GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+    GLint ok = 0; glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[2048]{}; glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+        LOGE("Panorama shader compile failed: %s", log);
+        glDeleteShader(shader); return 0;
+    }
+    return shader;
+}
+
+static bool initPanoramaRenderer(App& a) {
+    static const char* vertex = R"(#version 300 es
+        precision highp float;
+        layout(location=0) in vec2 position;
+        out vec2 uv;
+        void main(){ uv=position*0.5+0.5; gl_Position=vec4(position,0.0,1.0); }
+    )";
+    static const char* fragment = R"(#version 300 es
+        precision highp float;
+        in vec2 uv;
+        out vec4 color;
+        uniform sampler2D panorama;
+        uniform vec4 viewQuat;
+        uniform vec4 fovAngles;
+        vec3 rotateQuat(vec4 q, vec3 v) {
+            return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+        }
+        void main() {
+            float ax = mix(fovAngles.x, fovAngles.y, uv.x);
+            float ay = mix(fovAngles.w, fovAngles.z, uv.y);
+            vec3 ray = normalize(vec3(tan(ax), tan(ay), -1.0));
+            vec3 worldRay = normalize(rotateQuat(viewQuat, ray));
+            float longitude = atan(worldRay.x, -worldRay.z);
+            float latitude = asin(clamp(worldRay.y, -1.0, 1.0));
+            vec2 panoUv = vec2(fract(0.5 + longitude / 6.28318530718),
+                               clamp(0.5 - latitude / 3.14159265359, 0.0, 1.0));
+            color = texture(panorama, panoUv);
+        }
+    )";
+    GLuint vs = compileShader(GL_VERTEX_SHADER, vertex);
+    GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragment);
+    if (!vs || !fs) return false;
+    a.panoramaProgram = glCreateProgram();
+    glAttachShader(a.panoramaProgram, vs); glAttachShader(a.panoramaProgram, fs);
+    glLinkProgram(a.panoramaProgram);
+    glDeleteShader(vs); glDeleteShader(fs);
+    GLint ok = 0; glGetProgramiv(a.panoramaProgram, GL_LINK_STATUS, &ok);
+    if (!ok) { char log[2048]{}; glGetProgramInfoLog(a.panoramaProgram, sizeof(log), nullptr, log); LOGE("Panorama program link failed: %s", log); return false; }
+    glGenTextures(1, &a.panoramaTexture);
+    glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return true;
+}
+
+static bool loadFirstPublishedPanorama(App& a) {
+    JavaVM* vm = a.android->activity->vm;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        attached = true;
+    }
+    jclass bridge = env->FindClass("ru/specdpo/minivr/quest/QuestBridge");
+    if (!bridge) { env->ExceptionClear(); if(attached) vm->DetachCurrentThread(); return false; }
+    jmethodID method = env->GetStaticMethodID(bridge, "loadFirstPanorama",
+        "(Landroid/content/Context;)Landroid/graphics/Bitmap;");
+    if (!method) { env->ExceptionClear(); env->DeleteLocalRef(bridge); if(attached) vm->DetachCurrentThread(); return false; }
+    jobject bitmap = env->CallStaticObjectMethod(bridge, method, a.android->activity->clazz);
+    if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
+    bool success = false;
+    if (bitmap) {
+        AndroidBitmapInfo info{};
+        if (AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
+            info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+            info.width >= 512 && info.height >= 256 &&
+            (float)info.width / (float)info.height > 1.8f &&
+            (float)info.width / (float)info.height < 2.2f) {
+            void* pixels = nullptr;
+            if (AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
+                GLint maxTexture = 0; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture);
+                if ((int)info.width <= maxTexture && (int)info.height <= maxTexture) {
+                    glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)info.width,
+                        (GLsizei)info.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    success = glGetError() == GL_NO_ERROR;
+                } else LOGE("Panorama exceeds GPU texture limit: %u x %u (max %d)", info.width, info.height, maxTexture);
+                AndroidBitmap_unlockPixels(env, bitmap);
+            }
+        } else LOGE("The first catalog panorama is not a supported 2:1 equirectangular image");
+        env->DeleteLocalRef(bitmap);
+    }
+    env->DeleteLocalRef(bridge);
+    if (attached) vm->DetachCurrentThread();
+    a.hasPanorama = success;
+    LOGI("Published panorama texture loaded: %s", success ? "yes" : "no");
+    return success;
+}
+
+static void drawPanorama(App& a, const XrView& view) {
+    if (!a.hasPanorama) { glClearColor(0.008f,0.018f,0.04f,1.f); glClear(GL_COLOR_BUFFER_BIT); return; }
+    glUseProgram(a.panoramaProgram);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
+    glUniform1i(glGetUniformLocation(a.panoramaProgram, "panorama"), 0);
+    const auto& q = view.pose.orientation;
+    glUniform4f(glGetUniformLocation(a.panoramaProgram, "viewQuat"), q.x, q.y, q.z, q.w);
+    glUniform4f(glGetUniformLocation(a.panoramaProgram, "fovAngles"),
+        view.fov.angleLeft, view.fov.angleRight, view.fov.angleUp, view.fov.angleDown);
+    static const GLfloat vertices[] = {-1.f,-1.f, 1.f,-1.f, -1.f,1.f, 1.f,1.f};
+    GLuint vbo = 0; glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo); glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(0); glBindBuffer(GL_ARRAY_BUFFER, 0); glDeleteBuffers(1, &vbo);
+    glUseProgram(0);
+}
+
 static void renderFrame(App& a) {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
@@ -170,9 +299,8 @@ static void renderFrame(App& a) {
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                 eye.images[index].image, 0);
             glViewport(0, 0, (GLsizei)eye.width, (GLsizei)eye.height);
-            const float tint = i == 0 ? 0.025f : 0.035f;
-            glClearColor(0.005f, tint, 0.065f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
+            drawPanorama(a, views[i]);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             xrReleaseSwapchainImage(eye.handle, &release);
@@ -229,6 +357,8 @@ void android_main(android_app* android) {
     android->userData = &a; android->onAppCmd = handleCmd;
     if (!initOpenXr(a)) { LOGE("OpenXR initialization failed"); return; }
     if (!createSession(a)) { LOGE("OpenXR session/swapchain creation failed"); return; }
+    if (!initPanoramaRenderer(a)) LOGE("Panorama renderer initialization failed");
+    loadFirstPublishedPanorama(a);
     LOGI("MiniVR Quest OpenXR session initialized");
     while (a.running) {
         int events = 0;
@@ -239,6 +369,8 @@ void android_main(android_app* android) {
         if (a.sessionRunning) renderFrame(a);
     }
     destroySwapchains(a);
+    if (a.panoramaTexture) glDeleteTextures(1, &a.panoramaTexture);
+    if (a.panoramaProgram) glDeleteProgram(a.panoramaProgram);
     if (a.space != XR_NULL_HANDLE) xrDestroySpace(a.space);
     if (a.session != XR_NULL_HANDLE) xrDestroySession(a.session);
     if (a.instance != XR_NULL_HANDLE) xrDestroyInstance(a.instance);
