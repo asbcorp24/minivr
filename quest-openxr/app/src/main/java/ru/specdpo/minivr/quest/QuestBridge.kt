@@ -3,6 +3,11 @@ package ru.specdpo.minivr.quest
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -61,6 +66,96 @@ object QuestBridge {
 
     @JvmStatic
     fun panoramaCount(): Int = runCatching { panoramaIds().size }.getOrDefault(0)
+
+    private fun panoramaDetail(context: Context, requestedIndex: Int): JSONObject? {
+        val ids = panoramaIds()
+        if (ids.isEmpty()) return null
+        val index = ((requestedIndex % ids.size) + ids.size) % ids.size
+        val id = ids[index]
+        val detail = JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
+        return detail.optJSONObject("panorama")
+    }
+
+    @JvmStatic
+    fun panoramaTitle(index: Int): String {
+        return runCatching {
+            val ids = panoramaIds()
+            if (ids.isEmpty()) "Нет опубликованных панорам"
+            else {
+                val id = ids[((index % ids.size) + ids.size) % ids.size]
+                val row = JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
+                    .getJSONObject("panorama")
+                row.optString("title", "Панорама $id")
+            }
+        }.getOrDefault("MiniVR")
+    }
+
+    @JvmStatic
+    fun loadDepthMap(context: Context, requestedIndex: Int): Bitmap? {
+        val ids = panoramaIds()
+        if (ids.isEmpty()) return null
+        val index = ((requestedIndex % ids.size) + ids.size) % ids.size
+        val id = ids[index]
+        val detail = panoramaDetail(context, index) ?: return null
+        val effects = detail.optJSONObject("effects") ?: return null
+        if (!effects.optBoolean("parallaxEnabled", false)) return null
+        val path = effects.optString("parallaxDepth")
+        if (path.isBlank() || path == "null") return null
+        val cached = File(context.cacheDir, "quest-depth-$id.png")
+        if (!cached.exists() || cached.length() == 0L) {
+            val bytes = get(URL(URL(BASE), path))
+            val temp = File.createTempFile("quest-depth-", ".part", context.cacheDir)
+            try {
+                temp.writeBytes(bytes)
+                if (!temp.renameTo(cached)) {
+                    cached.delete()
+                    check(temp.renameTo(cached)) { "Cannot cache depth map" }
+                }
+            } finally { temp.delete() }
+        }
+        val source = BitmapFactory.decodeFile(cached.absolutePath) ?: return null
+        return Bitmap.createScaledBitmap(source, 256, 128, true).also {
+            if (it !== source) source.recycle()
+        }
+    }
+
+    @JvmStatic
+    fun menuBitmap(context: Context, selectedIndex: Int, visible: Boolean): Bitmap {
+        val bitmap = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888)
+        if (!visible) return bitmap
+        val canvas = Canvas(bitmap)
+        val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(226, 9, 20, 32) }
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 65, 205, 226); style = Paint.Style.STROKE; strokeWidth = 4f
+        }
+        canvas.drawRoundRect(RectF(72f, 42f, 952f, 470f), 32f, 32f, panel)
+        canvas.drawRoundRect(RectF(72f, 42f, 952f, 470f), 32f, 32f, border)
+        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 52f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(192, 222, 235); textSize = 30f; typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(88, 225, 239); textSize = 34f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        val ids = runCatching { panoramaIds() }.getOrDefault(emptyList())
+        val safeIndex = if (ids.isEmpty()) 0 else ((selectedIndex % ids.size) + ids.size) % ids.size
+        val panoramaTitle = runCatching {
+            if (ids.isEmpty()) "Нет опубликованных панорам"
+            else {
+                val id = ids[safeIndex]
+                JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
+                    .optJSONObject("panorama")?.optString("title", "Панорама $id") ?: "Панорама $id"
+            }
+        }.getOrDefault("Панорама")
+        canvas.drawText("MINIVR  /  QUEST 3", 118f, 120f, accent)
+        canvas.drawText("Выбор панорамы", 118f, 190f, title)
+        canvas.drawText(panoramaTitle.take(38), 118f, 268f, body)
+        canvas.drawText(if (ids.isEmpty()) "Каталог пока пуст" else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
+        canvas.drawText("Стик ← / →  — листать     Trigger — открыть     B — закрыть", 118f, 414f, body)
+        return bitmap
+    }
 
     @JvmStatic
     fun loadPanorama(context: Context, requestedIndex: Int): Bitmap? {
