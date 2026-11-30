@@ -141,6 +141,15 @@ static bool initOpenXr(App& a) {
     XrSystemGetInfo sgi{XR_TYPE_SYSTEM_GET_INFO};
     sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     if (XR_FAILED(xrGetSystem(a.instance, &sgi, &a.system))) return false;
+    PFN_xrGetOpenGLESGraphicsRequirementsKHR getRequirements = nullptr;
+    if (XR_FAILED(xrGetInstanceProcAddr(a.instance, "xrGetOpenGLESGraphicsRequirementsKHR",
+            reinterpret_cast<PFN_xrVoidFunction*>(&getRequirements))) || !getRequirements) return false;
+    XrGraphicsRequirementsOpenGLESKHR requirements{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
+    if (XR_FAILED(getRequirements(a.instance, a.system, &requirements))) return false;
+    if (requirements.minApiVersionSupported > XR_MAKE_VERSION(3, 0, 0)) {
+        LOGE("Runtime requires OpenGL ES newer than 3.0");
+        return false;
+    }
     return true;
 }
 
