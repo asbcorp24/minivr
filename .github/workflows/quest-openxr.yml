@@ -9,6 +9,9 @@ on:
     paths:
       - 'quest-openxr/**'
       - '.github/workflows/quest-openxr.yml'
+concurrency:
+  group: quest-openxr-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
