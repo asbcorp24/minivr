@@ -5,7 +5,7 @@ on:
       - 'quest-openxr/**'
       - '.github/workflows/quest-openxr.yml'
   push:
-    branches: [main, feat/quest3-openxr-native]
+    branches: [main]
     paths:
       - 'quest-openxr/**'
       - '.github/workflows/quest-openxr.yml'
