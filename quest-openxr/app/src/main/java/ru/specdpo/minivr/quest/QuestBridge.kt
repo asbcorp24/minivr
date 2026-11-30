@@ -67,6 +67,103 @@ object QuestBridge {
     @JvmStatic
     fun panoramaCount(): Int = runCatching { panoramaIds().size }.getOrDefault(0)
 
+    @Volatile private var cachedTourIds: List<Int>? = null
+
+    private fun tourIds(): List<Int> {
+        cachedTourIds?.let { return it }
+        val catalog = JSONObject(get(URL(BASE + "api/mobile.php?action=catalog")).toString(Charsets.UTF_8))
+        val rows = catalog.optJSONArray("tours") ?: return emptyList()
+        val ids = (0 until rows.length()).mapNotNull { i ->
+            rows.optJSONObject(i)?.optInt("id")?.takeIf { it > 0 }
+        }
+        cachedTourIds = ids
+        return ids
+    }
+
+    @JvmStatic
+    fun catalogCount(isTour: Boolean): Int =
+        runCatching { if (isTour) tourIds().size else panoramaIds().size }.getOrDefault(0)
+
+    private fun tourScene(index: Int): Pair<Int, JSONObject>? {
+        val ids = tourIds()
+        if (ids.isEmpty()) return null
+        val tourId = ids[((index % ids.size) + ids.size) % ids.size]
+        val data = JSONObject(get(URL(BASE + "api/mobile.php?action=tour&id=$tourId")).toString(Charsets.UTF_8))
+        val scenes = data.optJSONArray("scenes") ?: return null
+        if (scenes.length() == 0) return null
+        val tour = data.optJSONObject("tour")
+        val startId = tour?.optInt("start_scene_id", 0) ?: 0
+        val selected = (0 until scenes.length()).map { scenes.getJSONObject(it) }
+            .firstOrNull { it.optInt("id") == startId } ?: scenes.getJSONObject(0)
+        return Pair(tourId, selected)
+    }
+
+    private fun downloadBitmap(context: Context, path: String, cacheName: String): Bitmap? {
+        val cached = File(context.cacheDir, cacheName)
+        if (!cached.exists() || cached.length() == 0L) {
+            val bytes = get(URL(URL(BASE), path))
+            val temp = File.createTempFile("quest-media-", ".part", context.cacheDir)
+            try {
+                temp.writeBytes(bytes)
+                if (!temp.renameTo(cached)) {
+                    cached.delete()
+                    check(temp.renameTo(cached)) { "Cannot cache media" }
+                }
+            } finally { temp.delete() }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(cached.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > 8192 || bounds.outHeight / sample > 4096) sample *= 2
+        return BitmapFactory.decodeFile(cached.absolutePath, BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        })
+    }
+
+    @JvmStatic
+    fun loadCatalogBitmap(context: Context, requestedIndex: Int, isTour: Boolean): Bitmap? {
+        if (!isTour) {
+            val ids = panoramaIds()
+            if (ids.isEmpty()) return null
+            val index = ((requestedIndex % ids.size) + ids.size) % ids.size
+            val id = ids[index]
+            val detail = JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
+                .getJSONObject("panorama")
+            val image = detail.optString("image")
+            if (image.isBlank() || image == "null") return null
+            return downloadBitmap(context, image, "quest-panorama-$id.img")
+        }
+        val selected = tourScene(requestedIndex) ?: return null
+        val sceneId = selected.second.optInt("id")
+        val image = selected.second.optString("image")
+        if (image.isBlank() || image == "null") return null
+        return downloadBitmap(context, image, "quest-tour-${selected.first}-scene-$sceneId.img")
+    }
+
+    @JvmStatic
+    fun loadCatalogDepthMap(context: Context, requestedIndex: Int, isTour: Boolean): Bitmap? {
+        val scene = if (isTour) tourScene(requestedIndex)?.second else {
+            val ids = panoramaIds()
+            if (ids.isEmpty()) null else {
+                val id = ids[((requestedIndex % ids.size) + ids.size) % ids.size]
+                JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
+                    .optJSONObject("panorama")
+            }
+        } ?: return null
+        val effects = scene.optJSONObject("effects") ?: return null
+        if (!effects.optBoolean("parallaxEnabled", false)) return null
+        val path = effects.optString("parallaxDepth")
+        if (path.isBlank() || path == "null") return null
+        val cacheKey = if (isTour) "quest-tour-depth-${scene.optInt("id")}.png"
+            else "quest-depth-${scene.optInt("id")}.png"
+        val source = downloadBitmap(context, path, cacheKey) ?: return null
+        return Bitmap.createScaledBitmap(source, 256, 128, true).also {
+            if (it !== source) source.recycle()
+        }
+    }
+
     private fun panoramaDetail(context: Context, requestedIndex: Int): JSONObject? {
         val ids = panoramaIds()
         if (ids.isEmpty()) return null
@@ -120,7 +217,7 @@ object QuestBridge {
     }
 
     @JvmStatic
-    fun menuBitmap(context: Context, selectedIndex: Int, visible: Boolean): Bitmap {
+    fun menuBitmap(context: Context, selectedIndex: Int, visible: Boolean, isTour: Boolean): Bitmap {
         val bitmap = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888)
         if (!visible) return bitmap
         val canvas = Canvas(bitmap)
@@ -139,19 +236,23 @@ object QuestBridge {
         val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(88, 225, 239); textSize = 34f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
-        val ids = runCatching { panoramaIds() }.getOrDefault(emptyList())
+        val ids = runCatching { if (isTour) tourIds() else panoramaIds() }.getOrDefault(emptyList())
         val safeIndex = if (ids.isEmpty()) 0 else ((selectedIndex % ids.size) + ids.size) % ids.size
-        val panoramaTitle = runCatching {
-            if (ids.isEmpty()) "Нет опубликованных панорам"
-            else {
+        val itemTitle = runCatching {
+            if (ids.isEmpty()) if (isTour) "Нет опубликованных экскурсий" else "Нет опубликованных панорам"
+            else if (isTour) {
+                val id = ids[safeIndex]
+                JSONObject(get(URL(BASE + "api/mobile.php?action=tour&id=$id")).toString(Charsets.UTF_8))
+                    .optJSONObject("tour")?.optString("title", "Экскурсия $id") ?: "Экскурсия $id"
+            } else {
                 val id = ids[safeIndex]
                 JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
                     .optJSONObject("panorama")?.optString("title", "Панорама $id") ?: "Панорама $id"
             }
-        }.getOrDefault("Панорама")
+        }.getOrDefault(if (isTour) "Экскурсия" else "Панорама")
         canvas.drawText("MINIVR  /  QUEST 3", 118f, 120f, accent)
-        canvas.drawText("Выбор панорамы", 118f, 190f, title)
-        canvas.drawText(panoramaTitle.take(38), 118f, 268f, body)
+        canvas.drawText(if (isTour) "Выбор экскурсии" else "Выбор панорамы", 118f, 190f, title)
+        canvas.drawText(itemTitle.take(38), 118f, 268f, body)
         canvas.drawText(if (ids.isEmpty()) "Каталог пока пуст" else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
         canvas.drawText("Стик ← / →  — листать     Trigger — открыть     B — закрыть", 118f, 414f, body)
         return bitmap
