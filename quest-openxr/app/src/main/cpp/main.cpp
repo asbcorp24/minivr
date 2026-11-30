@@ -32,6 +32,7 @@ struct App {
     XrSystemId system{XR_NULL_SYSTEM_ID};
     XrSession session{XR_NULL_HANDLE};
     XrSpace space{XR_NULL_HANDLE};
+    XrSpace controllerAimSpace{XR_NULL_HANDLE};
     XrSessionState sessionState{XR_SESSION_STATE_UNKNOWN};
     bool running{true};
     bool sessionRunning{false};
@@ -58,6 +59,9 @@ struct App {
     XrAction thumbstickAction{XR_NULL_HANDLE};
     XrAction menuToggleAction{XR_NULL_HANDLE};
     XrAction selectAction{XR_NULL_HANDLE};
+    XrAction controllerAimAction{XR_NULL_HANDLE};
+    XrVector2f menuCursor{0.5f,0.5f};
+    bool menuCursorValid{false};
     XrPath leftHandPath{XR_NULL_PATH};
     XrPath rightHandPath{XR_NULL_PATH};
     bool thumbstickHeld{false};
@@ -137,6 +141,14 @@ static bool createSession(App& a) {
         XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
         attach.countActionSets = 1; attach.actionSets = &a.actionSet;
         if (XR_FAILED(xrAttachSessionActionSets(a.session, &attach))) LOGE("Could not attach controller actions");
+    }
+    if (a.controllerAimAction != XR_NULL_HANDLE) {
+        XrActionSpaceCreateInfo aimSpaceInfo{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        aimSpaceInfo.action = a.controllerAimAction;
+        aimSpaceInfo.subactionPath = a.rightHandPath;
+        aimSpaceInfo.poseInActionSpace.orientation.w = 1.f;
+        if (XR_FAILED(xrCreateActionSpace(a.session, &aimSpaceInfo, &a.controllerAimSpace)))
+            LOGE("Could not create controller aim space");
     }
     XrReferenceSpaceCreateInfo ri{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
     ri.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
@@ -263,7 +275,14 @@ static bool initPanoramaRenderer(App& a) {
         in vec2 uv;
         out vec4 color;
         uniform sampler2D menuImage;
-        void main(){ color = texture(menuImage, vec2(uv.x, 1.0 - uv.y)); }
+        uniform vec2 cursorUv;
+        uniform int showCursor;
+        void main(){
+            vec4 sampleColor = texture(menuImage, vec2(uv.x, 1.0 - uv.y));
+            float d = distance(uv, cursorUv);
+            if (showCursor == 1 && d < 0.014 && d > 0.008) sampleColor = vec4(0.25, 0.96, 1.0, 1.0);
+            color = sampleColor;
+        }
     )";
     GLuint menuVs = compileShader(GL_VERTEX_SHADER, vertex);
     GLuint menuFs = compileShader(GL_FRAGMENT_SHADER, menuFragment);
@@ -469,6 +488,8 @@ static void drawMenu(App& a) {
     glUseProgram(a.menuProgram);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.menuTexture);
     glUniform1i(glGetUniformLocation(a.menuProgram, "menuImage"), 0);
+    glUniform2f(glGetUniformLocation(a.menuProgram, "cursorUv"), a.menuCursor.x, a.menuCursor.y);
+    glUniform1i(glGetUniformLocation(a.menuProgram, "showCursor"), a.menuCursorValid ? 1 : 0);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
@@ -528,23 +549,33 @@ static bool createControllerActions(App& a) {
     std::strncpy(buttonInfo.localizedActionName, "Open panorama menu", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
     if (XR_FAILED(xrCreateAction(a.actionSet, &buttonInfo, &a.menuToggleAction))) return false;
     std::strncpy(buttonInfo.actionName, "select_item", XR_MAX_ACTION_NAME_SIZE - 1);
-    std::strncpy(buttonInfo.localizedActionName, "Select panorama", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    std::strncpy(buttonInfo.localizedActionName, "Select item", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
     if (XR_FAILED(xrCreateAction(a.actionSet, &buttonInfo, &a.selectAction))) return false;
 
+    XrActionCreateInfo aimInfo{XR_TYPE_ACTION_CREATE_INFO};
+    aimInfo.actionType = XR_ACTION_TYPE_POSE_INPUT;
+    aimInfo.countSubactionPaths = 1;
+    aimInfo.subactionPaths = &a.rightHandPath;
+    std::strncpy(aimInfo.actionName, "controller_aim", XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(aimInfo.localizedActionName, "Controller pointer", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (XR_FAILED(xrCreateAction(a.actionSet, &aimInfo, &a.controllerAimAction))) return false;
+
     XrPath profile = XR_NULL_PATH, leftStick = XR_NULL_PATH, rightStick = XR_NULL_PATH;
-    XrPath menuButton = XR_NULL_PATH, triggerButton = XR_NULL_PATH;
+    XrPath menuButton = XR_NULL_PATH, triggerButton = XR_NULL_PATH, aimPose = XR_NULL_PATH;
     if (XR_FAILED(xrStringToPath(a.instance, "/interaction_profiles/oculus/touch_controller", &profile)) ||
         XR_FAILED(xrStringToPath(a.instance, "/user/hand/left/input/thumbstick", &leftStick)) ||
         XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/thumbstick", &rightStick)) ||
         XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/b/click", &menuButton)) ||
-        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/trigger/click", &triggerButton))) return false;
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/trigger/click", &triggerButton)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/aim/pose", &aimPose))) return false;
     XrActionSuggestedBinding bindings[] = {
         {a.thumbstickAction, leftStick}, {a.thumbstickAction, rightStick},
-        {a.menuToggleAction, menuButton}, {a.selectAction, triggerButton}
+        {a.menuToggleAction, menuButton}, {a.selectAction, triggerButton},
+        {a.controllerAimAction, aimPose}
     };
     XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     suggested.interactionProfile = profile;
-    suggested.countSuggestedBindings = 4;
+    suggested.countSuggestedBindings = 5;
     suggested.suggestedBindings = bindings;
     const XrResult result = xrSuggestInteractionProfileBindings(a.instance, &suggested);
     if (XR_FAILED(result)) LOGE("Touch controller bindings unavailable: %d", result);
@@ -629,6 +660,54 @@ static void updateController(App& a) {
         readButton(a, a.selectAction, a.selectHeld);
     }
 }
+
+static XrVector3f cross3(const XrVector3f& a, const XrVector3f& b) {
+    return {a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x};
+}
+
+static XrVector3f rotateVector(const XrQuaternionf& q, const XrVector3f& v) {
+    XrVector3f qv{q.x,q.y,q.z};
+    XrVector3f inner = cross3(qv,v);
+    inner.x += q.w*v.x; inner.y += q.w*v.y; inner.z += q.w*v.z;
+    XrVector3f outer = cross3(qv,inner);
+    return {v.x+2.f*outer.x, v.y+2.f*outer.y, v.z+2.f*outer.z};
+}
+
+static XrVector3f inverseRotateVector(const XrQuaternionf& q, const XrVector3f& v) {
+    XrQuaternionf inverse{-q.x,-q.y,-q.z,q.w};
+    return rotateVector(inverse,v);
+}
+
+static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose,
+                             const XrVector3f& headCenter, const XrFovf& fov) {
+    a.menuCursorValid = false;
+    if (!a.menuVisible || a.controllerAimSpace == XR_NULL_HANDLE) return;
+    XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+    if (XR_FAILED(xrLocateSpace(a.controllerAimSpace, a.space, displayTime, &location))) return;
+    const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+                                          XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if ((location.locationFlags & required) != required) return;
+    XrVector3f relative{location.pose.position.x-headCenter.x,
+                        location.pose.position.y-headCenter.y,
+                        location.pose.position.z-headCenter.z};
+    const XrVector3f rayOrigin = inverseRotateVector(headPose.orientation, relative);
+    const XrVector3f rayWorld = rotateVector(location.pose.orientation, {0.f,0.f,-1.f});
+    const XrVector3f rayDirection = inverseRotateVector(headPose.orientation, rayWorld);
+    if (rayDirection.z >= -0.001f) return;
+    constexpr float panelDistance = 1.5f;
+    const float t = (-panelDistance-rayOrigin.z)/rayDirection.z;
+    if (t <= 0.f) return;
+    const float x = rayOrigin.x + rayDirection.x*t;
+    const float y = rayOrigin.y + rayDirection.y*t;
+    const float horizontal = std::atan2(x,panelDistance);
+    const float vertical = std::atan2(y,panelDistance);
+    const float u = (horizontal-fov.angleLeft)/(fov.angleRight-fov.angleLeft);
+    const float v = (vertical-fov.angleDown)/(fov.angleUp-fov.angleDown);
+    if (u < 0.f || u > 1.f || v < 0.f || v > 1.f) return;
+    a.menuCursor = {u,v};
+    a.menuCursorValid = true;
+}
+
 static void renderFrame(App& a) {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
@@ -654,6 +733,13 @@ static void renderFrame(App& a) {
             a.headOrigin.z = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
             a.headOriginSet = true;
         }
+        XrVector3f headCenter{0.f,0.f,0.f};
+        for (uint32_t i=0;i<viewCount;i++) {
+            headCenter.x += views[i].pose.position.x/(float)viewCount;
+            headCenter.y += views[i].pose.position.y/(float)viewCount;
+            headCenter.z += views[i].pose.position.z/(float)viewCount;
+        }
+        updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
         projectionViews.resize(viewCount);
         for (uint32_t i = 0; i < viewCount; ++i) {
             auto& eye = a.eyes[i];
@@ -751,6 +837,7 @@ void android_main(android_app* android) {
     if (a.menuProgram) glDeleteProgram(a.menuProgram);
     if (a.panoramaVbo) glDeleteBuffers(1, &a.panoramaVbo);
     if (a.panoramaProgram) glDeleteProgram(a.panoramaProgram);
+    if (a.controllerAimSpace != XR_NULL_HANDLE) xrDestroySpace(a.controllerAimSpace);
     if (a.space != XR_NULL_HANDLE) xrDestroySpace(a.space);
     if (a.session != XR_NULL_HANDLE) xrDestroySession(a.session);
     if (a.actionSet != XR_NULL_HANDLE) xrDestroyActionSet(a.actionSet);
