@@ -67,6 +67,7 @@ struct App {
     bool thumbstickHeld{false};
     int panoramaIndex{0};
     int selectedPanoramaIndex{0};
+    int tourSceneIndex{0};
 };
 
 static bool createControllerActions(App& a);
@@ -342,10 +343,11 @@ static bool loadPanorama(App& a, int requestedIndex) {
         (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE)) : 0;
     const int safeIndex = count > 0 ? ((requestedIndex % count) + count) % count : requestedIndex;
     jmethodID method = env->GetStaticMethodID(bridge, "loadCatalogBitmap",
-        "(Landroid/content/Context;IZ)Landroid/graphics/Bitmap;");
+        "(Landroid/content/Context;IIZ)Landroid/graphics/Bitmap;");
     if (!method) { env->ExceptionClear(); env->DeleteLocalRef(bridge); if(attached) vm->DetachCurrentThread(); return false; }
     jobject bitmap = env->CallStaticObjectMethod(bridge, method, a.android->activity->clazz,
-        (jint)safeIndex, (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE));
+        (jint)safeIndex, (jint)a.tourSceneIndex,
+        (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE));
     if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
     bool success = false;
     if (bitmap) {
@@ -413,9 +415,9 @@ static bool updateDepthTexture(App& a, int index) {
     bool success = false;
     if (bridge) {
         jmethodID method = env->GetStaticMethodID(bridge, "loadCatalogDepthMap",
-            "(Landroid/content/Context;IZ)Landroid/graphics/Bitmap;");
+            "(Landroid/content/Context;IIZ)Landroid/graphics/Bitmap;");
         jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
-            a.android->activity->clazz, (jint)index,
+            a.android->activity->clazz, (jint)index, (jint)a.tourSceneIndex,
             (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE)) : nullptr;
         if (env->ExceptionCheck()) { env->ExceptionClear(); }
         if (bitmap) {
@@ -644,6 +646,9 @@ static void updateController(App& a) {
                 a.selectedPanoramaIndex += x > 0.f ? 1 : -1;
                 a.menuDirty = true;
                 updateMenuTexture(a);
+            } else if (a.browsingTours) {
+                a.tourSceneIndex += x > 0.f ? 1 : -1;
+                if (loadPanorama(a, a.panoramaIndex)) updateDepthTexture(a, a.panoramaIndex);
             } else if (loadPanorama(a, a.panoramaIndex + (x > 0.f ? 1 : -1))) {
                 updateDepthTexture(a, a.panoramaIndex);
             }
@@ -651,6 +656,7 @@ static void updateController(App& a) {
     }
 
     if (a.menuVisible && readButton(a, a.selectAction, a.selectHeld)) {
+        if (a.browsingTours) a.tourSceneIndex = 0;
         if (loadPanorama(a, a.selectedPanoramaIndex)) updateDepthTexture(a, a.panoramaIndex);
         a.menuVisible = false;
         a.menuDirty = true;
