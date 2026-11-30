@@ -84,7 +84,7 @@ object QuestBridge {
     fun catalogCount(isTour: Boolean): Int =
         runCatching { if (isTour) tourIds().size else panoramaIds().size }.getOrDefault(0)
 
-    private fun tourScene(index: Int): Pair<Int, JSONObject>? {
+    private fun tourScene(index: Int, sceneIndex: Int = 0): Pair<Int, JSONObject>? {
         val ids = tourIds()
         if (ids.isEmpty()) return null
         val tourId = ids[((index % ids.size) + ids.size) % ids.size]
@@ -92,10 +92,11 @@ object QuestBridge {
         val scenes = data.optJSONArray("scenes") ?: return null
         if (scenes.length() == 0) return null
         val tour = data.optJSONObject("tour")
+        val rows = (0 until scenes.length()).map { scenes.getJSONObject(it) }
         val startId = tour?.optInt("start_scene_id", 0) ?: 0
-        val selected = (0 until scenes.length()).map { scenes.getJSONObject(it) }
-            .firstOrNull { it.optInt("id") == startId } ?: scenes.getJSONObject(0)
-        return Pair(tourId, selected)
+        val startAt = rows.indexOfFirst { it.optInt("id") == startId }.let { if (it < 0) 0 else it }
+        val ordered = rows.drop(startAt) + rows.take(startAt)
+        return Pair(tourId, ordered[((sceneIndex % ordered.size) + ordered.size) % ordered.size])
     }
 
     private fun downloadBitmap(context: Context, path: String, cacheName: String): Bitmap? {
@@ -123,7 +124,7 @@ object QuestBridge {
     }
 
     @JvmStatic
-    fun loadCatalogBitmap(context: Context, requestedIndex: Int, isTour: Boolean): Bitmap? {
+    fun loadCatalogBitmap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
         if (!isTour) {
             val ids = panoramaIds()
             if (ids.isEmpty()) return null
@@ -135,7 +136,7 @@ object QuestBridge {
             if (image.isBlank() || image == "null") return null
             return downloadBitmap(context, image, "quest-panorama-$id.img")
         }
-        val selected = tourScene(requestedIndex) ?: return null
+        val selected = tourScene(requestedIndex, sceneIndex) ?: return null
         val sceneId = selected.second.optInt("id")
         val image = selected.second.optString("image")
         if (image.isBlank() || image == "null") return null
@@ -143,8 +144,8 @@ object QuestBridge {
     }
 
     @JvmStatic
-    fun loadCatalogDepthMap(context: Context, requestedIndex: Int, isTour: Boolean): Bitmap? {
-        val scene = if (isTour) tourScene(requestedIndex)?.second else {
+    fun loadCatalogDepthMap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
+        val scene = if (isTour) tourScene(requestedIndex, sceneIndex)?.second else {
             val ids = panoramaIds()
             if (ids.isEmpty()) null else {
                 val id = ids[((requestedIndex % ids.size) + ids.size) % ids.size]
@@ -254,7 +255,9 @@ object QuestBridge {
         canvas.drawText(if (isTour) "Выбор экскурсии" else "Выбор панорамы", 118f, 190f, title)
         canvas.drawText(itemTitle.take(38), 118f, 268f, body)
         canvas.drawText(if (ids.isEmpty()) "Каталог пока пуст" else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
-        canvas.drawText("Стик ← / →  — листать     Trigger — открыть     B — закрыть", 118f, 414f, body)
+        body.textSize = 25f
+        canvas.drawText("Левый стик ↑/↓ — панорамы или экскурсии", 118f, 394f, body)
+        canvas.drawText("Правый стик ←/→ — листать   Курок — открыть   B — закрыть", 118f, 432f, body)
         return bitmap
     }
 
