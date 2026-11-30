@@ -502,32 +502,62 @@ static bool createControllerActions(App& a) {
     setInfo.priority = 0;
     if (XR_FAILED(xrCreateActionSet(a.instance, &setInfo, &a.actionSet))) return false;
 
-    XrPath left = XR_NULL_PATH;
-    if (XR_FAILED(xrStringToPath(a.instance, "/user/hand/left", &left)) ||
+    if (XR_FAILED(xrStringToPath(a.instance, "/user/hand/left", &a.leftHandPath)) ||
         XR_FAILED(xrStringToPath(a.instance, "/user/hand/right", &a.rightHandPath))) return false;
-    const XrPath hands[] = {left, a.rightHandPath};
-    XrActionCreateInfo actionInfo{XR_TYPE_ACTION_CREATE_INFO};
-    actionInfo.actionType = XR_ACTION_TYPE_VECTOR2F_INPUT;
-    actionInfo.countSubactionPaths = 2;
-    actionInfo.subactionPaths = hands;
-    std::strncpy(actionInfo.actionName, "panorama_browse", XR_MAX_ACTION_NAME_SIZE - 1);
-    std::strncpy(actionInfo.localizedActionName, "Browse panoramas", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
-    if (XR_FAILED(xrCreateAction(a.actionSet, &actionInfo, &a.thumbstickAction))) return false;
+    const XrPath hands[] = {a.leftHandPath, a.rightHandPath};
+    XrActionCreateInfo stickInfo{XR_TYPE_ACTION_CREATE_INFO};
+    stickInfo.actionType = XR_ACTION_TYPE_VECTOR2F_INPUT;
+    stickInfo.countSubactionPaths = 2;
+    stickInfo.subactionPaths = hands;
+    std::strncpy(stickInfo.actionName, "panorama_browse", XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(stickInfo.localizedActionName, "Browse panoramas", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (XR_FAILED(xrCreateAction(a.actionSet, &stickInfo, &a.thumbstickAction))) return false;
+
+    XrActionCreateInfo buttonInfo{XR_TYPE_ACTION_CREATE_INFO};
+    buttonInfo.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    buttonInfo.countSubactionPaths = 1;
+    buttonInfo.subactionPaths = &a.rightHandPath;
+    std::strncpy(buttonInfo.actionName, "menu_toggle", XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(buttonInfo.localizedActionName, "Open panorama menu", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (XR_FAILED(xrCreateAction(a.actionSet, &buttonInfo, &a.menuToggleAction))) return false;
+    std::strncpy(buttonInfo.actionName, "select_item", XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(buttonInfo.localizedActionName, "Select panorama", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (XR_FAILED(xrCreateAction(a.actionSet, &buttonInfo, &a.selectAction))) return false;
 
     XrPath profile = XR_NULL_PATH, leftStick = XR_NULL_PATH, rightStick = XR_NULL_PATH;
+    XrPath menuButton = XR_NULL_PATH, triggerButton = XR_NULL_PATH;
     if (XR_FAILED(xrStringToPath(a.instance, "/interaction_profiles/oculus/touch_controller", &profile)) ||
         XR_FAILED(xrStringToPath(a.instance, "/user/hand/left/input/thumbstick", &leftStick)) ||
-        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/thumbstick", &rightStick))) return false;
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/thumbstick", &rightStick)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/b/click", &menuButton)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/trigger/click", &triggerButton))) return false;
     XrActionSuggestedBinding bindings[] = {
-        {a.thumbstickAction, leftStick}, {a.thumbstickAction, rightStick}
+        {a.thumbstickAction, leftStick}, {a.thumbstickAction, rightStick},
+        {a.menuToggleAction, menuButton}, {a.selectAction, triggerButton}
     };
     XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     suggested.interactionProfile = profile;
-    suggested.countSuggestedBindings = 2;
+    suggested.countSuggestedBindings = 4;
     suggested.suggestedBindings = bindings;
     const XrResult result = xrSuggestInteractionProfileBindings(a.instance, &suggested);
     if (XR_FAILED(result)) LOGE("Touch controller bindings unavailable: %d", result);
     return true;
+}
+
+static bool readButton(App& a, XrAction action, bool& held) {
+    if (action == XR_NULL_HANDLE) return false;
+    XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
+    get.action = action;
+    get.subactionPath = a.rightHandPath;
+    XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+    if (XR_FAILED(xrGetActionStateBoolean(a.session, &get, &state)) || !state.isActive) {
+        held = false;
+        return false;
+    }
+    const bool pressed = state.currentState == XR_TRUE;
+    const bool edge = pressed && !held;
+    held = pressed;
+    return edge;
 }
 
 static void updateController(App& a) {
@@ -537,18 +567,43 @@ static void updateController(App& a) {
     sync.countActiveActionSets = 1;
     sync.activeActionSets = &active;
     if (XR_FAILED(xrSyncActions(a.session, &sync))) return;
+
+    if (readButton(a, a.menuToggleAction, a.menuToggleHeld)) {
+        a.menuVisible = !a.menuVisible;
+        if (a.menuVisible) a.selectedPanoramaIndex = a.panoramaIndex;
+        a.menuDirty = true;
+        if (a.menuVisible) updateMenuTexture(a);
+    }
+
     XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
     get.action = a.thumbstickAction;
     get.subactionPath = a.rightHandPath;
-    XrActionStateVector2f state{XR_TYPE_ACTION_STATE_VECTOR2F};
-    if (XR_FAILED(xrGetActionStateVector2f(a.session, &get, &state)) || !state.isActive) return;
-    const float x = state.currentState.x;
-    if (std::abs(x) < 0.25f) { a.thumbstickHeld = false; return; }
-    if (std::abs(x) < 0.72f || a.thumbstickHeld) return;
-    a.thumbstickHeld = true;
-    loadPanorama(a, a.panoramaIndex + (x > 0.f ? 1 : -1));
-}
+    XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};
+    if (XR_SUCCEEDED(xrGetActionStateVector2f(a.session, &get, &stick)) && stick.isActive) {
+        const float x = stick.currentState.x;
+        if (std::abs(x) < 0.25f) a.thumbstickHeld = false;
+        else if (std::abs(x) >= 0.72f && !a.thumbstickHeld) {
+            a.thumbstickHeld = true;
+            if (a.menuVisible) {
+                a.selectedPanoramaIndex += x > 0.f ? 1 : -1;
+                a.menuDirty = true;
+                updateMenuTexture(a);
+            } else if (loadPanorama(a, a.panoramaIndex + (x > 0.f ? 1 : -1))) {
+                updateDepthTexture(a, a.panoramaIndex);
+            }
+        }
+    }
 
+    if (a.menuVisible && readButton(a, a.selectAction, a.selectHeld)) {
+        if (loadPanorama(a, a.selectedPanoramaIndex)) updateDepthTexture(a, a.panoramaIndex);
+        a.menuVisible = false;
+        a.menuDirty = true;
+        a.selectHeld = false;
+    } else if (!a.menuVisible) {
+        // Keep the edge detector armed while the menu is closed.
+        readButton(a, a.selectAction, a.selectHeld);
+    }
+}
 static void renderFrame(App& a) {
     updateController(a);
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
@@ -648,7 +703,7 @@ void android_main(android_app* android) {
     if (!initOpenXr(a)) { LOGE("OpenXR initialization failed"); return; }
     if (!createSession(a)) { LOGE("OpenXR session/swapchain creation failed"); return; }
     if (!initPanoramaRenderer(a)) LOGE("Panorama renderer initialization failed");
-    loadPanorama(a, 0);
+    if (loadPanorama(a, 0)) updateDepthTexture(a, a.panoramaIndex);
     LOGI("MiniVR Quest OpenXR session initialized");
     while (a.running) {
         int events = 0;
@@ -664,6 +719,9 @@ void android_main(android_app* android) {
     }
     destroySwapchains(a);
     if (a.panoramaTexture) glDeleteTextures(1, &a.panoramaTexture);
+    if (a.depthTexture) glDeleteTextures(1, &a.depthTexture);
+    if (a.menuTexture) glDeleteTextures(1, &a.menuTexture);
+    if (a.menuProgram) glDeleteProgram(a.menuProgram);
     if (a.panoramaVbo) glDeleteBuffers(1, &a.panoramaVbo);
     if (a.panoramaProgram) glDeleteProgram(a.panoramaProgram);
     if (a.space != XR_NULL_HANDLE) xrDestroySpace(a.space);
