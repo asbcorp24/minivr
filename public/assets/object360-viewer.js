@@ -44,7 +44,12 @@ if(stage){
  uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;uniform float viewProgress;uniform float viewStep;uniform float parallaxStrength;
  vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);if(i==5)return texture2D(photo5,uv);if(i==6)return texture2D(photo6,uv);return texture2D(photo7,uv);}
  float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;if(i==5)return texture2D(depth5,uv).r;if(i==6)return texture2D(depth6,uv).r;return texture2D(depth7,uv).r;}
- void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);\n float angleA=viewProgress*viewStep;float angleB=(viewProgress-1.0)*viewStep;\n vec2 uvA=vUv+vec2((da-.5)*sin(angleA)*parallaxStrength,0.0);\n vec2 uvB=vUv+vec2((db-.5)*sin(angleB)*parallaxStrength,0.0);\n if(uvA.x<0.001||uvA.x>0.999||uvA.y<0.001||uvA.y>0.999||uvB.x<0.001||uvB.x>0.999||uvB.y<0.001||uvB.y>0.999)discard;\n vec4 a=readPhoto(int(viewA),uvA);vec4 b=readPhoto(int(viewB),uvB);vec4 color=mix(a,b,viewBlend);
+ void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);
+ float angleA=viewProgress*viewStep;float angleB=(viewProgress-1.0)*viewStep;
+ vec2 uvA=vUv+vec2((da-.5)*sin(angleA)*parallaxStrength,0.0);
+ vec2 uvB=vUv+vec2((db-.5)*sin(angleB)*parallaxStrength,0.0);
+ if(uvA.x<0.001||uvA.x>0.999||uvA.y<0.001||uvA.y>0.999||uvB.x<0.001||uvB.x>0.999||uvB.y<0.001||uvB.y>0.999)discard;
+ vec4 a=readPhoto(int(viewA),uvA);vec4 b=readPhoto(int(viewB),uvB);vec4 color=mix(a,b,viewBlend);
  if(color.a<.015)discard;gl_FragColor=color;}`;
 
  for(const [index,cylinder] of (data.cylinders||[]).entries()){
