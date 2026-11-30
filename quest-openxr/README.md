@@ -9,7 +9,8 @@
 - ARM64 only.
 - OpenXR instance/session/swapchain lifecycle and stereo view rendering.
 - Initial native equirectangular 360° mono renderer: both eye views are rendered from the same published panorama texture using each eye's OpenXR pose and FOV.
-- HTTPS bridge to the existing `/api/mobile.php`: reads the first published mono 360° panorama, downloads it and caches the JPEG in the app cache. It rejects non-2:1 or unsupported projections instead of displaying them stretched.
+- HTTPS bridge to the existing `/api/mobile.php`: reads published mono 360° panoramas, downloads and caches JPEG files in the app cache. It rejects non-2:1 or unsupported projections instead of displaying them stretched.
+- Right Touch controller thumbstick switches to the previous/next published mono 360° panorama; the catalogue index wraps at both ends.
 - CI build and APK artifact.
 
 ## Дальнейшие этапы
@@ -22,6 +23,10 @@
 ## Сборка
 Откройте папку `quest-openxr` в Android Studio с Android SDK 35, NDK и CMake 3.22.1.
 CI выполняет Gradle assembleDebug и публикует APK.
+
+## Управление в текущем bootstrap
+- Правый thumbstick влево/вправо — предыдущая/следующая опубликованная mono 360° панорама.
+- Поворот головы — обзор панорамы.
 
 ## Устройство
 Нужен Meta Quest 3 с включённым Developer Mode для sideload установки.
