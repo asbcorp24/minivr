@@ -5,33 +5,49 @@ if(stage){
  const data=JSON.parse(stage.dataset.scene||'{}');
  const status=document.querySelector('#status');
  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});
- renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.outputColorSpace=THREE.SRGBColorSpace;stage.appendChild(renderer.domElement);
- const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(72,1,.05,100);
- camera.position.set(0,0,0);camera.rotation.order='YXZ';
- const loader=new THREE.TextureLoader(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
- const setTexture=t=>{t.colorSpace=THREE.SRGBColorSpace;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.generateMipmaps=true;};
+ renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));
+ renderer.outputColorSpace=THREE.SRGBColorSpace;
+ stage.appendChild(renderer.domElement);
+
+ const scene=new THREE.Scene();
+ const camera=new THREE.PerspectiveCamera(72,1,.05,100);
+ camera.position.set(0,0,0);
+ camera.rotation.order='YXZ';
+ const loader=new THREE.TextureLoader();
+ const raycaster=new THREE.Raycaster();
+ const pointer=new THREE.Vector2();
+ const setPhotoTexture=t=>{t.colorSpace=THREE.SRGBColorSpace;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.generateMipmaps=true;};
+ const setDepthTexture=t=>{t.colorSpace=THREE.NoColorSpace;t.minFilter=THREE.LinearFilter;t.magFilter=THREE.LinearFilter;t.generateMipmaps=false;};
+
  let totalLoaded=0,totalExpected=1+(data.cylinders||[]).length*12,failed=false;
  let environmentSphere=null;
  const markLoaded=()=>{totalLoaded++;if(status&&totalLoaded>=totalExpected&&!failed)status.hidden=true;};
  if(data.environment){
-  const env=loader.load(data.environment,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Не удалось загрузить панораму окружения';});setTexture(env);
+  const env=loader.load(data.environment,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Не удалось загрузить панораму окружения';});
+  env.colorSpace=THREE.SRGBColorSpace;
   const sphere=new THREE.Mesh(new THREE.SphereGeometry(50,128,96),new THREE.MeshBasicMaterial({map:env,side:THREE.BackSide,depthWrite:false}));
-  sphere.frustumCulled=false;scene.add(sphere);environmentSphere=sphere;
+  sphere.frustumCulled=false;
+  scene.add(sphere);
+  environmentSphere=sphere;
  }else{failed=true;if(status)status.textContent='Не задана панорама окружения';}
 
  const directions=['front','right','back','left','top','bottom'];
- const cylinderMeshes=[];
- const vertexShader=`varying vec2 vUv;uniform float depthAmount;
+ const objects=[];
+ const vertexShader=`varying vec2 vUv;
  uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;
+ uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;
  float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;return texture2D(depth5,uv).r;}
- void main(){vUv=uv;float sector=vUv.x*6.0;int idx=int(floor(mod(sector,6.0)));float localU=fract(sector);float d=readDepth(idx,vec2(localU,vUv.y));vec3 p=position;vec2 radial=normalize(p.xz);p.xz+=radial*(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
- const fragmentShader=`varying vec2 vUv;uniform float visibleSector;
+ void main(){vUv=uv;float da=readDepth(int(viewA),uv);float db=readDepth(int(viewB),uv);float d=mix(da,db,viewBlend);vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
+ const fragmentShader=`varying vec2 vUv;
  uniform sampler2D photo0;uniform sampler2D photo1;uniform sampler2D photo2;uniform sampler2D photo3;uniform sampler2D photo4;uniform sampler2D photo5;
+ uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;
+ uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;uniform vec2 parallaxOffset;
  vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);return texture2D(photo5,uv);}
- void main(){float sector=vUv.x*6.0;int idx=int(floor(mod(sector,6.0)));if(float(idx)!=visibleSector)discard;int prev=idx-1;if(prev<0)prev=5;int next=idx+1;if(next>5)next=0;float u=fract(sector);vec2 uv=vec2(u,vUv.y);vec4 current=readPhoto(idx,uv);
- float blendIn=smoothstep(0.0,0.12,u);vec4 before=readPhoto(prev,vec2(.88+u/.12*.12,vUv.y));current=mix(before,current,blendIn);
- float blendOut=1.0-smoothstep(.88,1.0,u);vec4 after=readPhoto(next,vec2((u-.88)/.12,vUv.y));current=mix(after,current,blendOut);
- if(current.a<.015)discard;gl_FragColor=current;}`;
+ float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;return texture2D(depth5,uv).r;}
+ void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);float depth=mix(da,db,viewBlend);vec2 uv=vUv+(depth-.5)*parallaxOffset*depthAmount*3.0;
+ if(uv.x<0.001||uv.x>0.999||uv.y<0.001||uv.y>0.999)discard;
+ vec4 a=readPhoto(int(viewA),uv);vec4 b=readPhoto(int(viewB),uv);vec4 color=mix(a,b,viewBlend);
+ if(color.a<.015)discard;gl_FragColor=color;}`;
 
  for(const [index,cylinder] of (data.cylinders||[]).entries()){
   const views=cylinder.views||{};
@@ -40,39 +56,89 @@ if(stage){
   for(const [i,d] of directions.entries()){
    textures['photo'+i]=loader.load(views[d].image_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки фото '+d+' цилиндра '+(index+1);});
    textures['depth'+i]=loader.load(views[d].depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки карты глубины '+d+' цилиндра '+(index+1);});
-   setTexture(textures['photo'+i]);
+   setPhotoTexture(textures['photo'+i]);setDepthTexture(textures['depth'+i]);
   }
-  const uniforms={depthAmount:{value:.12},visibleSector:{value:0}};
+  const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.42},parallaxOffset:{value:new THREE.Vector2(0,0)}};
   for(let i=0;i<6;i++){uniforms['photo'+i]={value:textures['photo'+i]};uniforms['depth'+i]={value:textures['depth'+i]};}
   const material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
   const scale=Number(cylinder.scale)||1;
-  const geometry=new THREE.CylinderGeometry(1.42*scale,1.42*scale,1.55*scale,384,96,true);
-  const mesh=new THREE.Mesh(geometry,material);mesh.userData.cylinderId=cylinder.id;mesh.userData.title=cylinder.title||('Цилиндр '+(index+1));
-  const yaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0),pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0),distance=Number(cylinder.distance)||5;
+  // A camera-facing image plane keeps the depicted object fixed in space.
+  // Rotation changes the selected photographic view, not the plane's position.
+  const geometry=new THREE.PlaneGeometry(1.58*scale,1.58*scale,96,96);
+  const mesh=new THREE.Mesh(geometry,material);
+  mesh.userData.cylinderId=cylinder.id;
+  mesh.userData.title=cylinder.title||('Цилиндр '+(index+1));
+  mesh.userData.yaw=0;
+  mesh.userData.angularVelocity=0;
+  const yaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0);
+  const pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0);
+  const distance=Number(cylinder.distance)||5;
   mesh.position.set(distance*Math.sin(yaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(yaw)*Math.cos(pitch));
-  mesh.rotation.y=0;mesh.userData.visibleSectorUniform=uniforms.visibleSector;scene.add(mesh);cylinderMeshes.push(mesh);
+  scene.add(mesh);
+  objects.push(mesh);
  }
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
- let active=null,dragMode='none',lastX=0,lastY=0,lastMoveTime=0,angularVelocity=0;
  const sectorSize=Math.PI*2/6;
- const damp=(value,dt)=>value*Math.exp(-dt*1.8);
- function updateVisiblePhoto(mesh){const dx=-mesh.position.x,dz=-mesh.position.z;const angle=Math.atan2(dx,dz)-mesh.rotation.y;const normalized=((angle%(Math.PI*2))+Math.PI*2)%(Math.PI*2);mesh.userData.visibleSectorUniform.value=Math.floor(normalized/sectorSize)%6;}
- function pick(e){const rect=renderer.domElement.getBoundingClientRect();pointer.x=((e.clientX-rect.left)/rect.width)*2-1;pointer.y=-((e.clientY-rect.top)/rect.height)*2+1;raycaster.setFromCamera(pointer,camera);return raycaster.intersectObjects(cylinderMeshes,false)[0]?.object||null;}
+ let active=null,inertiaObject=null,dragMode='none',lastX=0,lastY=0,lastMoveTime=0,angularVelocity=0;
+ function updateObjectView(mesh){
+  const sector=((mesh.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2)/sectorSize;
+  const a=Math.floor(sector)%6,b=(a+1)%6,blend=sector-Math.floor(sector);
+  mesh.material.uniforms.viewA.value=a;
+  mesh.material.uniforms.viewB.value=b;
+  mesh.material.uniforms.viewBlend.value=THREE.MathUtils.smoothstep(blend,0,1);
+  // Depth-based image-space displacement: nearer pixels move more than distant pixels.
+  const phase=blend*Math.PI/3;
+  mesh.material.uniforms.parallaxOffset.value.set(Math.sin(phase)*.16,Math.sin(phase*.35)*.035);
+ }
+ function faceCamera(mesh){mesh.quaternion.copy(camera.quaternion);}
+ function pick(e){
+  const rect=renderer.domElement.getBoundingClientRect();
+  pointer.x=((e.clientX-rect.left)/rect.width)*2-1;
+  pointer.y=-((e.clientY-rect.top)/rect.height)*2+1;
+  raycaster.setFromCamera(pointer,camera);
+  return raycaster.intersectObjects(objects,false)[0]?.object||null;
+ }
  renderer.domElement.addEventListener('pointerdown',e=>{
-  active=pick(e);dragMode=active?'cylinder':'view';lastX=e.clientX;lastY=e.clientY;lastMoveTime=performance.now();angularVelocity=0;renderer.domElement.setPointerCapture(e.pointerId);renderer.domElement.style.cursor='grabbing';
+  active=pick(e);dragMode=active?'object':'view';inertiaObject=active;
+  lastX=e.clientX;lastY=e.clientY;lastMoveTime=performance.now();angularVelocity=0;
+  renderer.domElement.setPointerCapture(e.pointerId);
+  renderer.domElement.style.cursor='grabbing';
  });
  renderer.domElement.addEventListener('pointermove',e=>{
   if(dragMode==='none'){renderer.domElement.style.cursor=pick(e)?'grab':'default';return;}
-  const dx=e.clientX-lastX,dy=e.clientY-lastY,now=performance.now(),dt=Math.max(.008,(now-lastMoveTime)/1000);lastX=e.clientX;lastY=e.clientY;lastMoveTime=now;
-  if(dragMode==='cylinder'&&active){const delta=dx*.009;active.rotation.y+=delta;active.userData.wasDragged=true;angularVelocity=THREE.MathUtils.clamp(delta/dt,-.48,.48);if(environmentSphere)environmentSphere.rotation.y+=delta*.42;}
-  else if(dragMode==='view'){camera.rotation.y-=dx*.005;camera.rotation.x=clamp(camera.rotation.x-dy*.005,-Math.PI/2+.02,Math.PI/2-.02);}
+  const dx=e.clientX-lastX,dy=e.clientY-lastY,now=performance.now(),dt=Math.max(.008,(now-lastMoveTime)/1000);
+  lastX=e.clientX;lastY=e.clientY;lastMoveTime=now;
+  if(dragMode==='object'&&active){
+   const delta=dx*.009;
+   active.userData.yaw+=delta;
+   angularVelocity=THREE.MathUtils.clamp(delta/dt,-.48,.48);
+   if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
+   updateObjectView(active);
+  }else if(dragMode==='view'){
+   camera.rotation.y-=dx*.005;
+   camera.rotation.x=clamp(camera.rotation.x-dy*.005,-Math.PI/2+.02,Math.PI/2-.02);
+  }
  });
  const stop=()=>{active=null;dragMode='none';renderer.domElement.style.cursor='default';};
- renderer.domElement.addEventListener('pointerup',stop);renderer.domElement.addEventListener('pointercancel',stop);renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
+ renderer.domElement.addEventListener('pointerup',stop);
+ renderer.domElement.addEventListener('pointercancel',stop);
+ renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
  renderer.domElement.addEventListener('wheel',e=>{e.preventDefault();camera.fov=clamp(camera.fov+Math.sign(e.deltaY)*2,35,95);camera.updateProjectionMatrix();},{passive:false});
  const resize=()=>{const w=stage.clientWidth||innerWidth,h=stage.clientHeight||innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();};
  const observer=new ResizeObserver(resize);observer.observe(stage);resize();
- let raf=0;let previousFrame=performance.now();
- const animate=()=>{raf=requestAnimationFrame(animate);const now=performance.now(),dt=Math.min(.05,Math.max(0,(now-previousFrame)/1000));previousFrame=now;if(!active&&Math.abs(angularVelocity)>.002){const delta=angularVelocity*dt;for(const mesh of cylinderMeshes)if(mesh.userData.wasDragged)mesh.rotation.y+=delta;if(environmentSphere)environmentSphere.rotation.y+=delta*.42;angularVelocity=damp(angularVelocity,dt);}for(const mesh of cylinderMeshes)updateVisiblePhoto(mesh);renderer.render(scene,camera);};animate();
+ let raf=0,previousFrame=performance.now();
+ const animate=()=>{
+  raf=requestAnimationFrame(animate);
+  const now=performance.now(),dt=Math.min(.05,Math.max(0,(now-previousFrame)/1000));previousFrame=now;
+  if(!active&&inertiaObject&&Math.abs(angularVelocity)>.002){
+   const delta=angularVelocity*dt;
+   inertiaObject.userData.yaw+=delta;
+   if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
+   angularVelocity*=Math.exp(-dt*1.8);
+  }else if(!active&&Math.abs(angularVelocity)<=.002){angularVelocity=0;inertiaObject=null;}
+  for(const mesh of objects){faceCamera(mesh);updateObjectView(mesh);}
+  renderer.render(scene,camera);
+ };
+ animate();
  window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);observer.disconnect();renderer.dispose();scene.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose();}});});
 }
