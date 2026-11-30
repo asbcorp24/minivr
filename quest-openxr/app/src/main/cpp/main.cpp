@@ -383,7 +383,7 @@ void android_main(android_app* android) {
         int events = 0;
         android_poll_source* source = nullptr;
         const int timeout = a.sessionRunning ? 0 : 100;
-        while (ALooper_pollAll(timeout, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
+        while (ALooper_pollOnce(timeout, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
             if (source) source->process(android, source);
             if (android->destroyRequested) { a.running = false; break; }
             source = nullptr;
