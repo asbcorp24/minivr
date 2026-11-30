@@ -37,7 +37,7 @@ if(form){
    for(let ci=0;ci<work.length;ci++){
     const item=work[ci],id=item.node.dataset.cylinderId,depths={};
     for(const d of directions){
-     const file=item.views[d];setStatus('Цилиндр '+(ci+1)+'/'+work.length': ракурс '+labels[d]+' — расчёт глубины…',8+done/total*78);
+     const file=item.views[d];setStatus('Цилиндр '+(ci+1)+'/'+work.length+': ракурс '+labels[d]+' — расчёт глубины…',8+done/total*78);
      const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas');canvas.width=1024;canvas.height=1024;const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#000';ctx.fillRect(0,0,1024,1024);
      const scale=Math.min(1024/bitmap.width,1024/bitmap.height),w=Math.round(bitmap.width*scale),h=Math.round(bitmap.height*scale);ctx.drawImage(bitmap,(1024-w)/2,(1024-h)/2,w,h);bitmap.close();
      const source=await RawImage.fromURL(canvas.toDataURL('image/png')),depthResult=await estimator(source);if(!depthResult.depth)throw new Error('Не получена карта глубины '+labels[d]);
