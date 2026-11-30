@@ -1,8 +1,8 @@
 const form=document.querySelector('#object360-form');
 if(form){
  const button=document.querySelector('#object360-create'),status=document.querySelector('#object360-status'),bar=document.querySelector('#object360-progress');
- const directions=['front','back','left','right','top','bottom'];
- const labels={front:'спереди',back:'сзади',left:'слева',right:'справа',top:'сверху',bottom:'снизу'};
+ const directions=['front','right','back','left','top','bottom'];
+ const labels={front:'0° — спереди',right:'60°',back:'120°',left:'180° — сзади',top:'240°',bottom:'300°'};
  const setStatus=(text,percent)=>{status.textContent=text;bar.style.width=Math.max(0,Math.min(100,percent))+'%';};
  form.addEventListener('submit',async event=>{
   event.preventDefault();if(button.disabled)return;
