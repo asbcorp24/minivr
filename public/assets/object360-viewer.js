@@ -45,7 +45,7 @@ if(stage){
   for(let i=0;i<6;i++){uniforms['photo'+i]={value:textures['photo'+i]};uniforms['depth'+i]={value:textures['depth'+i]};}
   const material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
   const scale=Number(cylinder.scale)||1;
-  const geometry=new THREE.CylinderGeometry(.62*scale,.62*scale,1.55*scale,384,96,true);
+  const geometry=new THREE.CylinderGeometry(1.42*scale,1.42*scale,1.55*scale,384,96,true);
   const mesh=new THREE.Mesh(geometry,material);mesh.userData.cylinderId=cylinder.id;mesh.userData.title=cylinder.title||('Цилиндр '+(index+1));
   const yaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0),pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0),distance=Number(cylinder.distance)||5;
   mesh.position.set(distance*Math.sin(yaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(yaw)*Math.cos(pitch));
