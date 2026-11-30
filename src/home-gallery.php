@@ -10,7 +10,7 @@ function homeGalleryPage(PDO $db, string $kind, mixed $requested): array {
     $perPage = $kind === 'tours' ? 6 : 12;
     $countSql = $kind === 'tours'
         ? 'SELECT COUNT(*) FROM tours WHERE published=1'
-        : 'SELECT (SELECT COUNT(*) FROM panoramas WHERE published=1) + (SELECT COUNT(*) FROM objects360 WHERE published=1 AND environment_path<>\\'\\')';
+        : "SELECT (SELECT COUNT(*) FROM panoramas WHERE published=1) + (SELECT COUNT(*) FROM objects360 WHERE published=1 AND environment_path<>'')";
     $total = (int)$db->query($countSql)->fetchColumn();
     $pages = max(1, (int)ceil($total / $perPage));
     $valid = filter_var($requested, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);

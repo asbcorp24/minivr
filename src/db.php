@@ -123,6 +123,33 @@ function db(): PDO
             ON object360_views(object_id);
     ");
 
+    $db->exec("
+        CREATE TABLE IF NOT EXISTS object360_cylinders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scene_id INTEGER NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            yaw REAL NOT NULL DEFAULT 0,
+            pitch REAL NOT NULL DEFAULT 0,
+            distance REAL NOT NULL DEFAULT 5,
+            scale REAL NOT NULL DEFAULT 1,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY(scene_id) REFERENCES objects360(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS object360_cylinder_views (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            cylinder_id INTEGER NOT NULL,
+            direction TEXT NOT NULL CHECK(direction IN ('front','right','back','left','top','bottom')),
+            image_path TEXT NOT NULL,
+            depth_path TEXT NOT NULL,
+            width INTEGER NOT NULL DEFAULT 1024,
+            height INTEGER NOT NULL DEFAULT 1024,
+            UNIQUE(cylinder_id,direction),
+            FOREIGN KEY(cylinder_id) REFERENCES object360_cylinders(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_object360_cylinders_scene ON object360_cylinders(scene_id);
+        CREATE INDEX IF NOT EXISTS idx_object360_cylinder_views_cylinder ON object360_cylinder_views(cylinder_id);
+    ");
+
     $object360Columns = array_column($db->query("PRAGMA table_info(objects360)")->fetchAll(), 'name');
     if (!in_array('environment_path', $object360Columns, true)) {
         $db->exec("ALTER TABLE objects360 ADD COLUMN environment_path TEXT NOT NULL DEFAULT ''");
