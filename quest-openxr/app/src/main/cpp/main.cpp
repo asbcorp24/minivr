@@ -213,8 +213,23 @@ static bool loadFirstPublishedPanorama(App& a) {
         if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
         attached = true;
     }
-    jclass bridge = env->FindClass("ru/specdpo/minivr/quest/QuestBridge");
-    if (!bridge) { env->ExceptionClear(); if(attached) vm->DetachCurrentThread(); return false; }
+    jclass activityClass = env->GetObjectClass(a.android->activity->clazz);
+    jmethodID getClassLoader = env->GetMethodID(activityClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject classLoader = getClassLoader ? env->CallObjectMethod(a.android->activity->clazz, getClassLoader) : nullptr;
+    jclass loaderClass = classLoader ? env->GetObjectClass(classLoader) : nullptr;
+    jmethodID loadClass = loaderClass ? env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
+    jstring bridgeName = env->NewStringUTF("ru.specdpo.minivr.quest.QuestBridge");
+    jobject bridgeObject = (loadClass && bridgeName) ? env->CallObjectMethod(classLoader, loadClass, bridgeName) : nullptr;
+    jclass bridge = bridgeObject ? static_cast<jclass>(bridgeObject) : nullptr;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (!bridge) {
+        if (bridgeName) env->DeleteLocalRef(bridgeName);
+        if (loaderClass) env->DeleteLocalRef(loaderClass);
+        if (classLoader) env->DeleteLocalRef(classLoader);
+        env->DeleteLocalRef(activityClass);
+        if(attached) vm->DetachCurrentThread();
+        return false;
+    }
     jmethodID method = env->GetStaticMethodID(bridge, "loadFirstPanorama",
         "(Landroid/content/Context;)Landroid/graphics/Bitmap;");
     if (!method) { env->ExceptionClear(); env->DeleteLocalRef(bridge); if(attached) vm->DetachCurrentThread(); return false; }
@@ -244,6 +259,10 @@ static bool loadFirstPublishedPanorama(App& a) {
         env->DeleteLocalRef(bitmap);
     }
     env->DeleteLocalRef(bridge);
+    if (bridgeName) env->DeleteLocalRef(bridgeName);
+    if (loaderClass) env->DeleteLocalRef(loaderClass);
+    if (classLoader) env->DeleteLocalRef(classLoader);
+    env->DeleteLocalRef(activityClass);
     if (attached) vm->DetachCurrentThread();
     a.hasPanorama = success;
     LOGI("Published panorama texture loaded: %s", success ? "yes" : "no");
