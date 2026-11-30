@@ -220,7 +220,7 @@ static bool loadFirstPublishedPanorama(App& a) {
     jmethodID loadClass = loaderClass ? env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
     jstring bridgeName = env->NewStringUTF("ru.specdpo.minivr.quest.QuestBridge");
     jobject bridgeObject = (loadClass && bridgeName) ? env->CallObjectMethod(classLoader, loadClass, bridgeName) : nullptr;
-    jclass bridge = bridgeObject ? static_cast<jclass>(bridgeObject) : nullptr;
+    jclass bridge = bridgeObject ? reinterpret_cast<jclass>(bridgeObject) : nullptr;
     if (env->ExceptionCheck()) env->ExceptionClear();
     if (!bridge) {
         if (bridgeName) env->DeleteLocalRef(bridgeName);
