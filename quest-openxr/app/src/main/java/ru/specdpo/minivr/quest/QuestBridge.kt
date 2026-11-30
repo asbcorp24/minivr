@@ -43,19 +43,31 @@ object QuestBridge {
         }
     }
 
+    @Volatile private var cachedPanoramaIds: List<Int>? = null
+
+    private fun panoramaIds(): List<Int> {
+        cachedPanoramaIds?.let { return it }
+        val catalog = JSONObject(get(URL(BASE + "api/mobile.php?action=catalog")).toString(Charsets.UTF_8))
+        val rows = catalog.optJSONArray("panoramas") ?: return emptyList()
+        val ids = (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            if (row.optString("projection", "360") == "360" &&
+                row.optString("stereo", "mono") == "mono") row.optInt("id").takeIf { it > 0 }
+            else null
+        }
+        cachedPanoramaIds = ids
+        return ids
+    }
+
     @JvmStatic
-    fun loadFirstPanorama(context: Context): Bitmap? {
-        val catalogBytes = get(URL(BASE + "api/mobile.php?action=catalog"))
-        val catalog = JSONObject(catalogBytes.toString(Charsets.UTF_8))
-        val panoramas = catalog.optJSONArray("panoramas") ?: return null
-        if (panoramas.length() == 0) return null
-        val selected = (0 until panoramas.length()).asSequence()
-            .map { panoramas.getJSONObject(it) }
-            .firstOrNull {
-                it.optString("projection", "360") == "360" &&
-                    it.optString("stereo", "mono") == "mono"
-            } ?: return null
-        val id = selected.getInt("id")
+    fun panoramaCount(): Int = runCatching { panoramaIds().size }.getOrDefault(0)
+
+    @JvmStatic
+    fun loadPanorama(context: Context, requestedIndex: Int): Bitmap? {
+        val ids = panoramaIds()
+        if (ids.isEmpty()) return null
+        val index = ((requestedIndex % ids.size) + ids.size) % ids.size
+        val id = ids[index]
         val cached = File(context.cacheDir, "quest-panorama-$id.jpg")
         if (!cached.exists() || cached.length() == 0L) {
             val detailBytes = get(URL(BASE + "api/mobile.php?action=panorama&id=$id"))
@@ -78,7 +90,10 @@ object QuestBridge {
         BitmapFactory.decodeFile(cached.absolutePath, bounds)
         var sample = 1
         while (bounds.outWidth / sample > 8192 || bounds.outHeight / sample > 4096) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
         return BitmapFactory.decodeFile(cached.absolutePath, options)
     }
 }
