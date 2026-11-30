@@ -98,7 +98,35 @@ function db(): PDO
 
         CREATE INDEX IF NOT EXISTS idx_panorama_tag_map_tag
             ON panorama_tag_map(tag_id);
+
+        CREATE TABLE IF NOT EXISTS objects360 (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            published INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS object360_views (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            object_id INTEGER NOT NULL,
+            direction TEXT NOT NULL CHECK(direction IN ('front','back','left','right','top','bottom')),
+            image_path TEXT NOT NULL,
+            depth_path TEXT NOT NULL,
+            width INTEGER NOT NULL DEFAULT 1024,
+            height INTEGER NOT NULL DEFAULT 1024,
+            UNIQUE(object_id,direction),
+            FOREIGN KEY(object_id) REFERENCES objects360(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_object360_views_object
+            ON object360_views(object_id);
     ");
+
+    $object360Columns = array_column($db->query("PRAGMA table_info(objects360)")->fetchAll(), 'name');
+    if (!in_array('environment_path', $object360Columns, true)) {
+        $db->exec("ALTER TABLE objects360 ADD COLUMN environment_path TEXT NOT NULL DEFAULT ''");
+    }
 
     $cols = $db->query("PRAGMA table_info(panoramas)")->fetchAll();
     $names = array_column($cols, 'name');
