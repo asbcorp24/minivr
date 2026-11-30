@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(minivr_quest LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(openxr_loader REQUIRED CONFIG)
+
+add_library(android_native_app_glue STATIC
+    ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
+target_include_directories(android_native_app_glue PUBLIC
+    ${ANDROID_NDK}/sources/android/native_app_glue)
+
+add_library(minivr_quest SHARED main.cpp)
+target_compile_definitions(minivr_quest PRIVATE XR_USE_PLATFORM_ANDROID XR_USE_GRAPHICS_API_OPENGL_ES)
+target_include_directories(minivr_quest PRIVATE
+    ${ANDROID_NDK}/sources/android/native_app_glue)
+target_link_libraries(minivr_quest PRIVATE
+    openxr_loader android_native_app_glue EGL GLESv3 android log)
