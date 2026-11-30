@@ -40,12 +40,27 @@ struct App {
     GLuint panoramaProgram{0};
     GLuint panoramaTexture{0};
     GLuint panoramaVbo{0};
+    GLuint depthTexture{0};
+    GLuint menuTexture{0};
+    GLuint menuProgram{0};
+    bool hasDepthMap{false};
+    bool hasMenuTexture{false};
+    bool menuVisible{false};
+    bool menuDirty{true};
+    bool menuToggleHeld{false};
+    bool selectHeld{false};
+    XrVector3f headOrigin{0.f,0.f,0.f};
+    bool headOriginSet{false};
     bool hasPanorama{false};
     XrActionSet actionSet{XR_NULL_HANDLE};
     XrAction thumbstickAction{XR_NULL_HANDLE};
+    XrAction menuToggleAction{XR_NULL_HANDLE};
+    XrAction selectAction{XR_NULL_HANDLE};
+    XrPath leftHandPath{XR_NULL_PATH};
     XrPath rightHandPath{XR_NULL_PATH};
     bool thumbstickHeld{false};
     int panoramaIndex{0};
+    int selectedPanoramaIndex{0};
 };
 
 static bool createControllerActions(App& a);
@@ -194,6 +209,9 @@ static bool initPanoramaRenderer(App& a) {
         in vec2 uv;
         out vec4 color;
         uniform sampler2D panorama;
+        uniform sampler2D depthMap;
+        uniform int hasDepth;
+        uniform vec3 headOffset;
         uniform vec4 viewQuat;
         uniform vec4 fovAngles;
         vec3 rotateQuat(vec4 q, vec3 v) {
@@ -208,6 +226,12 @@ static bool initPanoramaRenderer(App& a) {
             float latitude = asin(clamp(worldRay.y, -1.0, 1.0));
             vec2 panoUv = vec2(fract(0.5 + longitude / 6.28318530718),
                                clamp(0.5 - latitude / 3.14159265359, 0.0, 1.0));
+            if (hasDepth == 1) {
+                float depth = texture(depthMap, panoUv).r;
+                float relief = (depth - 0.5) * 0.055;
+                panoUv.x = fract(panoUv.x - headOffset.x * relief);
+                panoUv.y = clamp(panoUv.y + headOffset.y * relief, 0.0, 1.0);
+            }
             color = texture(panorama, panoUv);
         }
     )";
@@ -231,7 +255,13 @@ static bool initPanoramaRenderer(App& a) {
     glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    return a.panoramaVbo != 0;
+    glGenTextures(1, &a.depthTexture);
+    glBindTexture(GL_TEXTURE_2D, a.depthTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return a.panoramaVbo != 0 && a.depthTexture != 0;
 }
 
 static bool loadPanorama(App& a, int requestedIndex) {
@@ -304,11 +334,15 @@ static bool loadPanorama(App& a, int requestedIndex) {
     return success;
 }
 
-static void drawPanorama(App& a, const XrView& view) {
+static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffset) {
     if (!a.hasPanorama) { glClearColor(0.008f,0.018f,0.04f,1.f); glClear(GL_COLOR_BUFFER_BIT); return; }
     glUseProgram(a.panoramaProgram);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
     glUniform1i(glGetUniformLocation(a.panoramaProgram, "panorama"), 0);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, a.depthTexture);
+    glUniform1i(glGetUniformLocation(a.panoramaProgram, "depthMap"), 1);
+    glUniform1i(glGetUniformLocation(a.panoramaProgram, "hasDepth"), a.hasDepthMap ? 1 : 0);
+    glUniform3f(glGetUniformLocation(a.panoramaProgram, "headOffset"), headOffset.x, headOffset.y, headOffset.z);
     const auto& q = view.pose.orientation;
     glUniform4f(glGetUniformLocation(a.panoramaProgram, "viewQuat"), q.x, q.y, q.z, q.w);
     glUniform4f(glGetUniformLocation(a.panoramaProgram, "fovAngles"),
@@ -408,7 +442,15 @@ static void renderFrame(App& a) {
                 eye.images[index].image, 0);
             glViewport(0, 0, (GLsizei)eye.width, (GLsizei)eye.height);
             glClear(GL_COLOR_BUFFER_BIT);
-            drawPanorama(a, views[i]);
+            if (!a.headOriginSet) {
+                a.headOrigin = views[i].pose.position;
+                a.headOriginSet = true;
+            }
+            XrVector3f headOffset{views[i].pose.position.x - a.headOrigin.x,
+                                  views[i].pose.position.y - a.headOrigin.y,
+                                  views[i].pose.position.z - a.headOrigin.z};
+            drawPanorama(a, views[i], headOffset);
+            if (a.menuVisible && a.hasMenuTexture) drawMenu(a);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             xrReleaseSwapchainImage(eye.handle, &release);
