@@ -6,13 +6,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(OpenXR REQUIRED CONFIG)
 
 add_library(android_native_app_glue STATIC
-    ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
+    ${CMAKE_ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
 target_include_directories(android_native_app_glue PUBLIC
-    ${ANDROID_NDK}/sources/android/native_app_glue)
+    ${CMAKE_ANDROID_NDK}/sources/android/native_app_glue)
 
 add_library(minivr_quest SHARED main.cpp)
 target_compile_definitions(minivr_quest PRIVATE XR_USE_PLATFORM_ANDROID XR_USE_GRAPHICS_API_OPENGL_ES)
 target_include_directories(minivr_quest PRIVATE
-    ${ANDROID_NDK}/sources/android/native_app_glue)
+    ${CMAKE_ANDROID_NDK}/sources/android/native_app_glue)
 target_link_libraries(minivr_quest PRIVATE
     OpenXR::openxr_loader android_native_app_glue EGL GLESv3 android log)
