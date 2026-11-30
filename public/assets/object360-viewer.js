@@ -45,9 +45,9 @@ if(stage){
  vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);if(i==5)return texture2D(photo5,uv);if(i==6)return texture2D(photo6,uv);return texture2D(photo7,uv);}
  float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;if(i==5)return texture2D(depth5,uv).r;if(i==6)return texture2D(depth6,uv).r;return texture2D(depth7,uv).r;}
  void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);
- float angleA=viewProgress*viewStep;float angleB=(viewProgress-1.0)*viewStep;
- vec2 uvA=vUv+vec2((da-.5)*sin(angleA)*parallaxStrength,0.0);
- vec2 uvB=vUv+vec2((db-.5)*sin(angleB)*parallaxStrength,0.0);
+ float phase=sin(viewProgress*3.14159265);float signedDepthA=da-.5;float signedDepthB=db-.5;float shiftA=phase*signedDepthA*parallaxStrength;float shiftB=phase*signedDepthB*parallaxStrength;
+ vec2 uvA=vUv+vec2(shiftA,0.0);
+ vec2 uvB=vUv+vec2(shiftB,0.0);
  uvA=clamp(uvA,vec2(0.001),vec2(0.999));uvB=clamp(uvB,vec2(0.001),vec2(0.999));
  vec4 a=readPhoto(int(viewA),uvA);vec4 b=readPhoto(int(viewB),uvB);vec4 color=mix(a,b,viewBlend);
  if(color.a<.015)discard;gl_FragColor=color;}`;
@@ -63,7 +63,7 @@ if(stage){
    textures['depth'+i]=loader.load(view.depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки карты глубины '+d+' цилиндра '+(index+1);});
    setPhotoTexture(textures['photo'+i]);setDepthTexture(textures['depth'+i]);
   }
-  const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.42},viewProgress:{value:0},viewStep:{value:Math.PI/2},parallaxStrength:{value:.035}};
+  const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.035},viewProgress:{value:0},viewStep:{value:Math.PI/2},parallaxStrength:{value:.018}};
   for(let i=0;i<8;i++){uniforms['photo'+i]={value:textures['photo'+i]};uniforms['depth'+i]={value:textures['depth'+i]};}
   const material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
   const scale=Number(cylinder.scale)||1;
@@ -106,7 +106,7 @@ if(stage){
   const a=Math.floor(sector)%count;
   const b=(a+1)%count;
   const progress=sector-Math.floor(sector);
-  const transitionStart=.94;
+  const transitionStart=.985;
   const blend=THREE.MathUtils.smoothstep(progress,transitionStart,1);
   // The photographic plane remains camera-facing; the view sequence itself
   // carries the turntable rotation without mirroring/reversing adjacent sides.
@@ -114,7 +114,7 @@ if(stage){
   mesh.material.uniforms.viewA.value=a;
   mesh.material.uniforms.viewB.value=b;
   mesh.material.uniforms.viewBlend.value=blend;
-  // Parallax is restrained during the turn to avoid double edges/ghosting.
+  // Small depth-based image shift peaks halfway between two real views and returns to zero at each captured angle.
   mesh.material.uniforms.viewProgress.value=progress;
   mesh.material.uniforms.viewStep.value=step;
  }
