@@ -13,13 +13,15 @@
 - Native in-headset catalogue overlay: right controller **B** opens/closes it; left stick up/down switches between panoramas and excursions; right stick left/right browses; right trigger opens the highlighted item.
 - Right controller aim pose is projected onto the in-headset panel and shown as a cyan pointer ring.
 - Excursion selection loads its configured start scene; while viewing a tour, right stick left/right steps through the tour's ordered scenes.
-- Native depth-map path: reads `effects.parallaxEnabled` and `effects.parallaxDepth` from the existing mobile API, downloads/caches the 256×128 depth map, and applies head-translation-aware UV reprojection in the OpenGL ES panorama shader. Scenes without a saved depth map remain in regular 360° mode.
+- Native depth-map path: reads `effects.parallaxEnabled` and `effects.parallaxDepth` from the existing mobile API and caches the existing MiniVR depth map without regenerating it. Depth maps are retained up to 2048×1024 (aspect-preserving) instead of being reduced to 256×128.
+- First geometric parallax pass: a 128×72 tessellated view patch is displaced along spherical rays using depth samples in the vertex shader. Each eye's OpenXR pose and translation are applied before projecting the displaced surface into that eye's frustum. This replaces the former screen-space UV offset approximation.
+- `depthStrength` is currently a native renderer constant (`1.25` scene units); scenes without an enabled/saved depth map use a fixed-radius spherical surface and retain ordinary 360° viewing.
 - CI build and APK artifact.
 
 ## Дальнейшие этапы
 1. Завершить полноценную экскурсионную навигацию по hotspot-переходам, аудиоточкам и guided points.
 2. Панорамный рендерер: equirectangular 360/180/flat, SBS/TB, тайлы и приоритетная загрузка видимых тайлов.
-3. Улучшить depth reprojection до сферической геометрии с дисокклюзией и контролем артефактов; подключить эффекты воды/частиц/растительности.
+3. Улучшить геометрический depth renderer: разрывы сетки по границам объектов, multi-layer depth, disocclusion fill, runtime control for depth strength; подключить эффекты воды/частиц/растительности.
 4. Музыка, аудиоточки, экскурсионные переходы, офлайн-кэш.
 5. Quest 3 passthrough, hand tracking и пространственные функции — отдельными опциональными модулями.
 
@@ -37,4 +39,4 @@ CI выполняет Gradle assembleDebug и публикует APK.
 
 ## Устройство
 Нужен Meta Quest 3 с включённым Developer Mode для sideload установки.
-Текущий этап — ранний нативный просмотрщик. Карты глубины пока используют лёгкую UV-reprojection аппроксимацию, а не полноценную сферическую геометрию; экскурсионные hotspot-переходы и аудио ещё не подключены.
+Текущий этап — ранний нативный просмотрщик. Геометрический параллакс теперь использует tessellated spherical depth surface, но ещё не содержит разрывов сетки по маскам объектов, multi-layer disocclusion fill или подтверждённой проверки на физическом Quest 3. Экскурсионные hotspot-переходы и аудио ещё не подключены.
