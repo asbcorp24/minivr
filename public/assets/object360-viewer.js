@@ -126,9 +126,9 @@ if(stage){
   const dx=e.clientX-lastX,dy=e.clientY-lastY,now=performance.now(),dt=Math.max(.008,(now-lastMoveTime)/1000);
   lastX=e.clientX;lastY=e.clientY;lastMoveTime=now;
   if(dragMode==='object'&&active){
-   const delta=dx*.009;
+   const delta=dx*.0045;
    active.userData.yaw+=delta;
-   angularVelocity=THREE.MathUtils.clamp(delta/dt,-.48,.48);
+   angularVelocity=THREE.MathUtils.clamp(delta/dt,-.28,.28);
    if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
    updateObjectView(active);
   }else if(dragMode==='view'){
@@ -151,7 +151,7 @@ if(stage){
    const delta=angularVelocity*dt;
    inertiaObject.userData.yaw+=delta;
    if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
-   angularVelocity*=Math.exp(-dt*1.8);
+   angularVelocity*=Math.exp(-dt*2.8);
   }else if(!active&&Math.abs(angularVelocity)<=.002){angularVelocity=0;inertiaObject=null;}
   for(const mesh of objects){faceCamera(mesh);updateObjectView(mesh);}
   renderer.render(scene,camera);
