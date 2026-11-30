@@ -14,8 +14,9 @@ if(stage){
  const loader=new THREE.TextureLoader();
  const setTexture=(texture)=>{texture.colorSpace=THREE.SRGBColorSpace;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.magFilter=THREE.LinearFilter;texture.generateMipmaps=true;};
  let environment=null;
+ let environmentLoaded=!data.environment;
  if(data.environment){
-  environment=loader.load(data.environment,()=>{if(status&&loadedCount>=required.length)status.hidden=true;},undefined,()=>{if(status)status.textContent='Не удалось загрузить панораму окружения';});
+  environment=loader.load(data.environment,()=>{environmentLoaded=true;if(status&&loadedCount>=required.length)status.hidden=true;},undefined,()=>{if(status)status.textContent='Не удалось загрузить панораму окружения';});
   setTexture(environment);
   const sphere=new THREE.Mesh(new THREE.SphereGeometry(45,96,64),new THREE.MeshBasicMaterial({map:environment,side:THREE.BackSide,depthWrite:false}));
   sphere.frustumCulled=false;scene.add(sphere);
@@ -27,7 +28,7 @@ if(stage){
  const required=directionOrder.filter(key=>data.views?.[key]);
  for(const key of required){
   const view=data.views[key];
-  views[key]={photo:loader.load(view.image_path,()=>{loadedCount++;if(loadedCount>=required.length&&status)status.hidden=true;}),depth:loader.load(view.depth_path)};
+  views[key]={photo:loader.load(view.image_path,()=>{loadedCount++;if(loadedCount>=required.length&&environmentLoaded&&status)status.hidden=true;}),depth:loader.load(view.depth_path)};
   setTexture(views[key].photo);
  }
  const first=views.front||views[required[0]];
