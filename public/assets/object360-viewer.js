@@ -63,7 +63,7 @@ if(stage){
    textures['depth'+i]=loader.load(view.depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки карты глубины '+d+' цилиндра '+(index+1);});
    setPhotoTexture(textures['photo'+i]);setDepthTexture(textures['depth'+i]);
   }
-  const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.035},viewProgress:{value:0},viewStep:{value:Math.PI/2},parallaxStrength:{value:.018}};
+  const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.07},viewProgress:{value:0},viewStep:{value:Math.PI/2},parallaxStrength:{value:.06}};
   for(let i=0;i<8;i++){uniforms['photo'+i]={value:textures['photo'+i]};uniforms['depth'+i]={value:textures['depth'+i]};}
   const material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
   const scale=Number(cylinder.scale)||1;
