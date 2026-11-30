@@ -2,8 +2,8 @@ const form=document.querySelector('#object360-form');
 if(form){
  const cylindersRoot=document.querySelector('#cylinders'),template=document.querySelector('#cylinder-template');
  const button=document.querySelector('#object360-create'),status=document.querySelector('#object360-status'),bar=document.querySelector('#object360-progress');
- const directions=['front','right','back','left','top','bottom'];
- const labels={front:'0°',right:'60°',back:'120°',left:'180°',top:'240°',bottom:'300°'};
+ const angles=count=>count===8?[0,45,90,135,180,225,270,315]:[0,90,180,270];
+ const labels={0:'0°',45:'45°',90:'90°',135:'135°',180:'180°',225:'225°',270:'270°',315:'315°'};
 
  const edits=new WeakMap();
  let segmenterPromise;
@@ -66,8 +66,8 @@ if(form){
   node.querySelector('.remove-cylinder').addEventListener('click',()=>{node.remove();renumber();});
   for(const [selector,suffix] of [['.cyl-title','title'],['.cyl-yaw','yaw'],['.cyl-pitch','pitch'],['.cyl-distance','distance'],['.cyl-scale','scale']])node.querySelector(selector).name='cylinder_'+id+'_'+suffix;
   const views=node.querySelector('.views');
-  for(const d of directions){const box=document.createElement('div');box.className='view';const heading=document.createElement('h4');heading.textContent=labels[d];const input=document.createElement('input');input.type='file';input.accept='image/jpeg,image/png,image/webp';input.required=true;input.name='c'+id+'_image_'+d;input.dataset.imageDirection=d;const small=document.createElement('small');small.className='hint';small.textContent='Фото на этой высоте, одинаковые масштаб и расстояние.';const preview=document.createElement('img');preview.hidden=true;preview.alt='Карта глубины '+labels[d];preview.style.cssText='width:100%;margin-top:7px;border-radius:6px';const edit=document.createElement('button');edit.type='button';edit.className='btn secondary';edit.textContent='Редактор фона';edit.onclick=()=>editPhoto(input).catch(e=>setStatus(e.message,0));input.addEventListener('change',()=>edits.delete(input));box.append(heading,input,edit,small,preview);views.append(box);}
-  const batch=document.createElement('button');batch.type='button';batch.className='btn secondary';batch.textContent='ИИ: удалить фон всех 6 фото';batch.onclick=async()=>{batch.disabled=true;button.disabled=true;try{for(const d of directions){setStatus('Удаление фона '+labels[d],0);await editPhoto(node.querySelector('[data-image-direction="'+d+'"]'),true);}setStatus('Фон удалён. Можно уточнить маски вручную.',100);}catch(e){setStatus(e.message,0);}finally{batch.disabled=false;button.disabled=false;}};node.append(batch);cylindersRoot.append(node);renumber();
+  const count=Number(node.querySelector('.cyl-view-count').value)||4;for(const d of angles(count)){const key=String(d);const box=document.createElement('div');box.className='view';const heading=document.createElement('h4');heading.textContent=labels[d];const input=document.createElement('input');input.type='file';input.accept='image/jpeg,image/png,image/webp';input.required=true;input.name='c'+id+'_image_'+d;input.dataset.imageDirection=d;const small=document.createElement('small');small.className='hint';small.textContent='Фото на этой высоте, одинаковые масштаб и расстояние.';const preview=document.createElement('img');preview.hidden=true;preview.alt='Карта глубины '+labels[d];preview.style.cssText='width:100%;margin-top:7px;border-radius:6px';const edit=document.createElement('button');edit.type='button';edit.className='btn secondary';edit.textContent='Редактор фона';edit.onclick=()=>editPhoto(input).catch(e=>setStatus(e.message,0));input.addEventListener('change',()=>edits.delete(input));box.append(heading,input,edit,small,preview);views.append(box);}
+  const batch=document.createElement('button');batch.type='button';batch.className='btn secondary';batch.textContent='ИИ: удалить фон всех 6 фото';batch.onclick=async()=>{batch.disabled=true;button.disabled=true;try{for(const d of angles(Number(node.querySelector('.cyl-view-count').value)||4)){setStatus('Удаление фона '+labels[d],0);await editPhoto(node.querySelector('[data-image-direction="'+d+'"]'),true);}setStatus('Фон удалён. Можно уточнить маски вручную.',100);}catch(e){setStatus(e.message,0);}finally{batch.disabled=false;button.disabled=false;}};node.append(batch);cylindersRoot.append(node);renumber();
  }
  function renumber(){[...cylindersRoot.children].forEach((node,i)=>node.querySelector('.cylinder-title').textContent='Цилиндр '+(i+1));}
  document.querySelector('#add-cylinder').addEventListener('click',addCylinder);addCylinder();
@@ -76,7 +76,7 @@ if(form){
   const nodes=[...cylindersRoot.children];if(!nodes.length){setStatus('Добавьте хотя бы один цилиндр.',0);return;}
   const environment=form.elements.environment.files[0];if(!environment){setStatus('Загрузите панораму окружения.',0);return;}
   const work=[];
-  for(const node of nodes){const views={};for(const d of directions){const input=node.querySelector('[data-image-direction="'+d+'"]'),file=input.files[0];if(!file){setStatus('Заполните все шесть ракурсов цилиндра '+(nodes.indexOf(node)+1)+'.',0);input.focus();return;}views[d]=edits.has(input)?new File([edits.get(input)],d+'.png',{type:'image/png'}):file;}work.push({node,views});}
+  for(const node of nodes){const views={};for(const d of angles(Number(node.querySelector('.cyl-view-count').value)||4)){const key=String(d),input=node.querySelector('[data-image-direction="'+key+'"]'),file=input.files[0];if(!file){setStatus('Заполните все выбранные ракурсы цилиндра '+(nodes.indexOf(node)+1)+'.',0);input.focus();return;}views[key]=edits.has(input)?new File([edits.get(input)],key+'.png',{type:'image/png'}):file;}work.push({node,views});}
   button.disabled=true;let token=null,sceneId=null;
   try{
    setStatus('Загружаю Depth Anything V2…',1);
@@ -86,11 +86,11 @@ if(form){
    setStatus('Создаю сферическое окружение…',5);
    let response=await fetch('/admin/object360.php',{method:'POST',body:init,credentials:'same-origin'});let result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error||'Не удалось создать сферу');
    token=result.token;sceneId=result.scene_id;
-   const total=work.length*6;let done=0;
+   const total=work.reduce((n,item)=>n+angles(Number(item.node.querySelector('.cyl-view-count').value)||4).length,0);let done=0;
    for(let ci=0;ci<work.length;ci++){
-    const item=work[ci],id=item.node.dataset.cylinderId,depths={};
-    for(const d of directions){
-     const file=item.views[d];setStatus('Цилиндр '+(ci+1)+'/'+work.length+': ракурс '+labels[d]+' — расчёт глубины…',8+done/total*78);
+    const item=work[ci],id=item.node.dataset.cylinderId,depths={},viewAngles=angles(Number(item.node.querySelector('.cyl-view-count').value)||4);
+    for(const d of viewAngles){
+     const key=String(d),file=item.views[key];setStatus('Цилиндр '+(ci+1)+'/'+work.length+': ракурс '+labels[d]+' — расчёт глубины…',8+done/total*78);
      const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas');canvas.width=1024;canvas.height=1024;const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#000';ctx.fillRect(0,0,1024,1024);
      ctx.drawImage(bitmap,0,0,1024,1024);bitmap.close();
      const source=await RawImage.fromURL(canvas.toDataURL('image/png')),depthResult=await estimator(source);if(!depthResult.depth)throw new Error('Не получена карта глубины '+labels[d]);
@@ -100,8 +100,8 @@ if(form){
      const preview=item.node.querySelector('[data-image-direction="'+d+'"]').parentElement.querySelector('img');preview.src=URL.createObjectURL(depths[d]);preview.hidden=false;done++;
     }
     const upload=new FormData();upload.set('csrf',form.elements.csrf.value);upload.set('action','add_cylinder');upload.set('token',token);upload.set('scene_id',String(sceneId));
-    upload.set('title',item.node.querySelector('.cyl-title').value||('Цилиндр '+(ci+1)));upload.set('yaw',item.node.querySelector('.cyl-yaw').value);upload.set('pitch',item.node.querySelector('.cyl-pitch').value);upload.set('distance',item.node.querySelector('.cyl-distance').value);upload.set('scale',item.node.querySelector('.cyl-scale').value);
-    for(const d of directions){upload.set('image_'+d,item.views[d],item.views[d].name);upload.set('depth_'+d,depths[d],d+'-depth.png');}
+    upload.set('view_count',String(viewAngles.length));upload.set('title',item.node.querySelector('.cyl-title').value||('Цилиндр '+(ci+1)));upload.set('yaw',item.node.querySelector('.cyl-yaw').value);upload.set('pitch',item.node.querySelector('.cyl-pitch').value);upload.set('distance',item.node.querySelector('.cyl-distance').value);upload.set('scale',item.node.querySelector('.cyl-scale').value);
+    for(const d of viewAngles){const key=String(d);upload.set('image_'+key,item.views[key],item.views[key].name);upload.set('depth_'+key,depths[key],key+'-depth.png');}
     setStatus('Загружаю цилиндр '+(ci+1)+'/'+work.length+' на сервер…',88+((ci+1)/work.length)*9);
     response=await fetch('/admin/object360.php',{method:'POST',body:upload,credentials:'same-origin'});result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error||'Ошибка загрузки цилиндра '+(ci+1));
    }

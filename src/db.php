@@ -150,6 +150,37 @@ function db(): PDO
         CREATE INDEX IF NOT EXISTS idx_object360_cylinder_views_cylinder ON object360_cylinder_views(cylinder_id);
     ");
 
+
+    // Object 360 supports 4- or 8-angle turntable sets. Migrate legacy six-name
+    // direction constraint to numeric angle keys while preserving existing rows.
+    $viewSql = (string)$db->query("SELECT sql FROM sqlite_master WHERE type='table' AND name='object360_cylinder_views'")->fetchColumn();
+    if ($viewSql && str_contains($viewSql, "CHECK(direction IN ('front'")) {
+        $db->beginTransaction();
+        try {
+            $db->exec("ALTER TABLE object360_cylinder_views RENAME TO object360_cylinder_views_legacy");
+            $db->exec("CREATE TABLE object360_cylinder_views (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cylinder_id INTEGER NOT NULL,
+                direction TEXT NOT NULL,
+                image_path TEXT NOT NULL,
+                depth_path TEXT NOT NULL,
+                width INTEGER NOT NULL DEFAULT 1024,
+                height INTEGER NOT NULL DEFAULT 1024,
+                UNIQUE(cylinder_id,direction),
+                FOREIGN KEY(cylinder_id) REFERENCES object360_cylinders(id) ON DELETE CASCADE
+            )");
+            $db->exec("INSERT INTO object360_cylinder_views(id,cylinder_id,direction,image_path,depth_path,width,height)
+                SELECT id,cylinder_id,CASE direction WHEN 'front' THEN '0' WHEN 'right' THEN '60' WHEN 'back' THEN '120' WHEN 'left' THEN '180' WHEN 'top' THEN '240' WHEN 'bottom' THEN '300' END,image_path,depth_path,width,height FROM object360_cylinder_views_legacy");
+            $db->exec("DROP TABLE object360_cylinder_views_legacy");
+            $db->commit();
+        } catch (Throwable $e) { $db->rollBack(); throw $e; }
+    } else {
+        // Convert rows if a prior deployment already has unconstrained text keys.
+        $db->exec("UPDATE object360_cylinder_views SET direction=CASE direction WHEN 'front' THEN '0' WHEN 'right' THEN '60' WHEN 'back' THEN '120' WHEN 'left' THEN '180' WHEN 'top' THEN '240' WHEN 'bottom' THEN '300' ELSE direction END WHERE direction IN ('front','right','back','left','top','bottom')");
+    }
+    $cylinderCols = array_column($db->query("PRAGMA table_info(object360_cylinders)")->fetchAll(), 'name');
+    if (!in_array('view_count', $cylinderCols, true)) $db->exec("ALTER TABLE object360_cylinders ADD COLUMN view_count INTEGER NOT NULL DEFAULT 4");
+
     $object360Columns = array_column($db->query("PRAGMA table_info(objects360)")->fetchAll(), 'name');
     if (!in_array('environment_path', $object360Columns, true)) {
         $db->exec("ALTER TABLE objects360 ADD COLUMN environment_path TEXT NOT NULL DEFAULT ''");

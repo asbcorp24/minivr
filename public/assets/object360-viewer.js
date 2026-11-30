@@ -31,18 +31,18 @@ if(stage){
   environmentSphere=sphere;
  }else{failed=true;if(status)status.textContent='Не задана панорама окружения';}
 
- const directions=['front','right','back','left','top','bottom'];
+ const allAngles=[0,45,90,135,180,225,270,315];
  const objects=[];
  const vertexShader=`varying vec2 vUv;
- uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;
+ uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;uniform sampler2D depth6;uniform sampler2D depth7;
  uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;
- float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;return texture2D(depth5,uv).r;}
+ float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;if(i==5)return texture2D(depth5,uv).r;if(i==6)return texture2D(depth6,uv).r;return texture2D(depth7,uv).r;}
  void main(){vUv=uv;float da=readDepth(int(viewA),uv);float db=readDepth(int(viewB),uv);float d=mix(da,db,viewBlend);vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const fragmentShader=`varying vec2 vUv;
- uniform sampler2D photo0;uniform sampler2D photo1;uniform sampler2D photo2;uniform sampler2D photo3;uniform sampler2D photo4;uniform sampler2D photo5;
+ uniform sampler2D photo0;uniform sampler2D photo1;uniform sampler2D photo2;uniform sampler2D photo3;uniform sampler2D photo4;uniform sampler2D photo5;uniform sampler2D photo6;uniform sampler2D photo7;
  uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;
  uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;uniform vec2 parallaxOffset;
- vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);return texture2D(photo5,uv);}
+ vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);if(i==5)return texture2D(photo5,uv);if(i==6)return texture2D(photo6,uv);return texture2D(photo7,uv);}
  float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;return texture2D(depth5,uv).r;}
  void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);float depth=mix(da,db,viewBlend);vec2 uv=vUv+(depth-.5)*parallaxOffset*depthAmount*3.0;
  if(uv.x<0.001||uv.x>0.999||uv.y<0.001||uv.y>0.999)discard;
@@ -50,16 +50,18 @@ if(stage){
  if(color.a<.015)discard;gl_FragColor=color;}`;
 
  for(const [index,cylinder] of (data.cylinders||[]).entries()){
-  const views=cylinder.views||{};
-  if(directions.some(d=>!views[d])){if(status)status.textContent='Цилиндр «'+(cylinder.title||index+1)+'»: отсутствует один из шести ракурсов';continue;}
+  const viewCount=Number(cylinder.view_count)||6,angles=viewCount===4?[0,90,180,270]:viewCount===8?allAngles:[0,60,120,180,240,300],views=cylinder.views||{};
+  const viewKeys=angles.map(a=>String(a));
+  if(viewKeys.some(d=>!views[d]&&!views[({0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'})[d]])){if(status)status.textContent='Цилиндр «'+(cylinder.title||index+1)+'»: отсутствует один из шести ракурсов';continue;}
   const textures={};
-  for(const [i,d] of directions.entries()){
-   textures['photo'+i]=loader.load(views[d].image_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки фото '+d+' цилиндра '+(index+1);});
-   textures['depth'+i]=loader.load(views[d].depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки карты глубины '+d+' цилиндра '+(index+1);});
+  for(let i=0;i<8;i++){
+   const d=viewKeys[i]||viewKeys[0],legacy=({0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'})[d],view=views[d]||views[legacy]||views[viewKeys[0]];
+   textures['photo'+i]=loader.load(view.image_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки фото '+d+' цилиндра '+(index+1);});
+   textures['depth'+i]=loader.load(view.depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки карты глубины '+d+' цилиндра '+(index+1);});
    setPhotoTexture(textures['photo'+i]);setDepthTexture(textures['depth'+i]);
   }
   const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.42},parallaxOffset:{value:new THREE.Vector2(0,0)}};
-  for(let i=0;i<6;i++){uniforms['photo'+i]={value:textures['photo'+i]};uniforms['depth'+i]={value:textures['depth'+i]};}
+  for(let i=0;i<8;i++){uniforms['photo'+i]={value:textures['photo'+i]};uniforms['depth'+i]={value:textures['depth'+i]};}
   const material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
   const scale=Number(cylinder.scale)||1;
   // A camera-facing image plane keeps the depicted object fixed in space.
@@ -68,7 +70,7 @@ if(stage){
   const mesh=new THREE.Mesh(geometry,material);
   mesh.userData.cylinderId=cylinder.id;
   mesh.userData.title=cylinder.title||('Цилиндр '+(index+1));
-  mesh.userData.yaw=0;
+  mesh.userData.yaw=0;mesh.userData.viewCount=viewCount;
   mesh.userData.angularVelocity=0;
   const yaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0);
   const pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0);
@@ -92,16 +94,16 @@ if(stage){
   // of each 60-degree interval, physically yaw the image plane toward the
   // next camera position, then perform a short crossfade at the hand-off.
   const angle=((mesh.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2);
-  const sector=angle/sectorSize;
+  const step=Math.PI*2/(mesh.userData.viewCount||6),sector=angle/step;
   const nearest=Math.round(sector);
-  const center=nearest*sectorSize;
+  const center=nearest*step;
   let residual=angle-center;
   if(residual>Math.PI)residual-=Math.PI*2;
   if(residual< -Math.PI)residual+=Math.PI*2;
-  const a=((nearest%6)+6)%6;
+  const a=((nearest%(mesh.userData.viewCount||6))+(mesh.userData.viewCount||6))%(mesh.userData.viewCount||6);
   const direction=residual>=0?1:-1;
-  const b=(a+direction+6)%6;
-  const edge=Math.abs(residual)/(sectorSize*.5);
+  const b=(a+direction+(mesh.userData.viewCount||6))%(mesh.userData.viewCount||6);
+  const edge=Math.abs(residual)/(step*.5);
   // Plane turns continuously through +/-30 degrees between fixed views.
   mesh.userData.planeYaw=residual;
   // Only blend briefly around the instant the plane reaches the next view.
