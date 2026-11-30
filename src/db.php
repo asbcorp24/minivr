@@ -123,6 +123,11 @@ function db(): PDO
             ON object360_views(object_id);
     ");
 
+    $object360Columns = array_column($db->query("PRAGMA table_info(objects360)")->fetchAll(), 'name');
+    if (!in_array('environment_path', $object360Columns, true)) {
+        $db->exec("ALTER TABLE objects360 ADD COLUMN environment_path TEXT NOT NULL DEFAULT ''");
+    }
+
     $cols = $db->query("PRAGMA table_info(panoramas)")->fetchAll();
     $names = array_column($cols, 'name');
 
