@@ -261,7 +261,7 @@ static bool initPanoramaRenderer(App& a) {
         in vec2 uv;
         out vec4 color;
         uniform sampler2D menuImage;
-        void main(){ color = texture(menuImage, uv); }
+        void main(){ color = texture(menuImage, vec2(uv.x, 1.0 - uv.y)); }
     )";
     GLuint menuVs = compileShader(GL_VERTEX_SHADER, vertex);
     GLuint menuFs = compileShader(GL_FRAGMENT_SHADER, menuFragment);
@@ -605,10 +605,10 @@ static void updateController(App& a) {
     }
 }
 static void renderFrame(App& a) {
-    updateController(a);
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
     if (XR_FAILED(xrWaitFrame(a.session, &wi, &fs))) return;
+    updateController(a);
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     if (XR_FAILED(xrBeginFrame(a.session, &bi))) return;
 
@@ -623,6 +623,12 @@ static void renderFrame(App& a) {
 
     std::vector<XrCompositionLayerProjectionView> projectionViews;
     if (XR_SUCCEEDED(located) && viewCount == a.eyes.size()) {
+        if (!a.headOriginSet && viewCount >= 2) {
+            a.headOrigin.x = (views[0].pose.position.x + views[1].pose.position.x) * 0.5f;
+            a.headOrigin.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
+            a.headOrigin.z = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
+            a.headOriginSet = true;
+        }
         projectionViews.resize(viewCount);
         for (uint32_t i = 0; i < viewCount; ++i) {
             auto& eye = a.eyes[i];
@@ -637,10 +643,6 @@ static void renderFrame(App& a) {
                 eye.images[index].image, 0);
             glViewport(0, 0, (GLsizei)eye.width, (GLsizei)eye.height);
             glClear(GL_COLOR_BUFFER_BIT);
-            if (!a.headOriginSet) {
-                a.headOrigin = views[i].pose.position;
-                a.headOriginSet = true;
-            }
             XrVector3f headOffset{views[i].pose.position.x - a.headOrigin.x,
                                   views[i].pose.position.y - a.headOrigin.y,
                                   views[i].pose.position.z - a.headOrigin.z};
