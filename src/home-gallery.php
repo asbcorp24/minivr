@@ -22,8 +22,11 @@ function homeGalleryPage(PDO $db, string $kind, mixed $requested): array {
           .'(SELECT COALESCE(p.preview,p.image) FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id '
           .'WHERE s.tour_id=t.id ORDER BY s.sort_order,s.id LIMIT 1) fallback_cover '
           .'FROM tours t WHERE t.published=1 ORDER BY t.id DESC LIMIT :count OFFSET :offset'
-        : 'SELECT id,title,description,image,projection,stereo FROM panoramas '
-          .'WHERE published=1 ORDER BY id DESC LIMIT :count OFFSET :offset';
+        : 'SELECT id,title,description,image,projection,stereo,kind FROM ('
+          .'SELECT id,title,description,image,projection,stereo,\'panorama\' AS kind,created_at FROM panoramas WHERE published=1 '
+          .'UNION ALL '
+          .'SELECT id,title,description,environment_path AS image,\'OBJECT360\' AS projection,\'mono\' AS stereo,\'object360\' AS kind,created_at FROM objects360 WHERE published=1 AND environment_path<>\'\' '
+          .') gallery_items ORDER BY created_at DESC,id DESC LIMIT :count OFFSET :offset';
     $query = $db->prepare($sql);
     $query->bindValue(':count', $perPage, PDO::PARAM_INT);
     $query->bindValue(':offset', $offset, PDO::PARAM_INT);
