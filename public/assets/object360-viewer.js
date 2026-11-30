@@ -11,6 +11,7 @@ if(stage){
  const loader=new THREE.TextureLoader(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
  const setTexture=t=>{t.colorSpace=THREE.SRGBColorSpace;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.generateMipmaps=true;};
  let totalLoaded=0,totalExpected=1+(data.cylinders||[]).length*12,failed=false;
+ let environmentSphere=null;
  const markLoaded=()=>{totalLoaded++;if(status&&totalLoaded>=totalExpected&&!failed)status.hidden=true;};
  if(data.environment){
   const env=loader.load(data.environment,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Не удалось загрузить панораму окружения';});setTexture(env);
@@ -19,7 +20,6 @@ if(stage){
  }else{failed=true;if(status)status.textContent='Не задана панорама окружения';}
 
  const directions=['front','right','back','left','top','bottom'];
- let environmentSphere=null;
  const cylinderMeshes=[];
  const vertexShader=`varying vec2 vUv;uniform float depthAmount;
  uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;
