@@ -41,12 +41,15 @@ if(stage){
  const fragmentShader=`varying vec2 vUv;
  uniform sampler2D photo0;uniform sampler2D photo1;uniform sampler2D photo2;uniform sampler2D photo3;uniform sampler2D photo4;uniform sampler2D photo5;uniform sampler2D photo6;uniform sampler2D photo7;
  uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;uniform sampler2D depth6;uniform sampler2D depth7;
- uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;uniform vec2 parallaxOffset;
+ uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;uniform float viewProgress;uniform float viewStep;uniform float parallaxStrength;
  vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);if(i==5)return texture2D(photo5,uv);if(i==6)return texture2D(photo6,uv);return texture2D(photo7,uv);}
  float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;if(i==5)return texture2D(depth5,uv).r;if(i==6)return texture2D(depth6,uv).r;return texture2D(depth7,uv).r;}
- void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);float depth=mix(da,db,viewBlend);vec2 uv=vUv+(depth-.5)*parallaxOffset*depthAmount*3.0;
- if(uv.x<0.001||uv.x>0.999||uv.y<0.001||uv.y>0.999)discard;
- vec4 a=readPhoto(int(viewA),uv);vec4 b=readPhoto(int(viewB),uv);vec4 color=mix(a,b,viewBlend);
+ void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);
+ float angleA=viewProgress*viewStep;float angleB=(viewProgress-1.0)*viewStep;
+ vec2 uvA=vUv+vec2((da-.5)*sin(angleA)*parallaxStrength,0.0);
+ vec2 uvB=vUv+vec2((db-.5)*sin(angleB)*parallaxStrength,0.0);
+ if(uvA.x<0.001||uvA.x>0.999||uvA.y<0.001||uvA.y>0.999||uvB.x<0.001||uvB.x>0.999||uvB.y<0.001||uvB.y>0.999)discard;
+ vec4 a=readPhoto(int(viewA),uvA);vec4 b=readPhoto(int(viewB),uvB);vec4 color=mix(a,b,viewBlend);
  if(color.a<.015)discard;gl_FragColor=color;}`;
 
  for(const [index,cylinder] of (data.cylinders||[]).entries()){
@@ -60,7 +63,7 @@ if(stage){
    textures['depth'+i]=loader.load(view.depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки карты глубины '+d+' цилиндра '+(index+1);});
    setPhotoTexture(textures['photo'+i]);setDepthTexture(textures['depth'+i]);
   }
-  const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.42},parallaxOffset:{value:new THREE.Vector2(0,0)}};
+  const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.42},viewProgress:{value:0},viewStep:{value:Math.PI/2},parallaxStrength:{value:.18}};
   for(let i=0;i<8;i++){uniforms['photo'+i]={value:textures['photo'+i]};uniforms['depth'+i]={value:textures['depth'+i]};}
   const material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
   const scale=Number(cylinder.scale)||1;
@@ -112,8 +115,8 @@ if(stage){
   mesh.material.uniforms.viewB.value=b;
   mesh.material.uniforms.viewBlend.value=blend;
   // Parallax is restrained during the turn to avoid double edges/ghosting.
-  const phase=THREE.MathUtils.clamp(progress,0,1);
-  mesh.material.uniforms.parallaxOffset.value.set(Math.sin(phase*Math.PI)*.035,Math.sin(phase*Math.PI)*.008);
+  mesh.material.uniforms.viewProgress.value=progress;
+  mesh.material.uniforms.viewStep.value=step;
  }
  function faceCamera(mesh){mesh.quaternion.copy(camera.quaternion);mesh.rotateY(mesh.userData.planeYaw||0);}
  function pick(e){
