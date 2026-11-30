@@ -41,6 +41,10 @@ struct App {
     GLuint panoramaProgram{0};
     GLuint panoramaTexture{0};
     GLuint panoramaVbo{0};
+    GLuint sphericalMeshVbo{0};
+    GLuint sphericalMeshIbo{0};
+    GLsizei sphericalMeshIndexCount{0};
+    float depthStrength{1.25f};
     GLuint depthTexture{0};
     GLuint menuTexture{0};
     GLuint menuProgram{0};
@@ -198,7 +202,6 @@ static bool initOpenXr(App& a) {
     return true;
 }
 
-
 static GLuint compileShader(GLenum type, const char* source) {
     GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
@@ -219,38 +222,55 @@ static bool initPanoramaRenderer(App& a) {
         out vec2 uv;
         void main(){ uv=position*0.5+0.5; gl_Position=vec4(position,0.0,1.0); }
     )";
-    static const char* fragment = R"(#version 300 es
+    // Tessellated view patch of the equirectangular sphere. Each grid vertex is
+    // reconstructed on the depth surface, translated by the tracked eye pose,
+    // then projected back into the current eye frustum.
+    static const char* panoramaVertex = R"(#version 300 es
         precision highp float;
-        in vec2 uv;
-        out vec4 color;
-        uniform sampler2D panorama;
+        layout(location=0) in vec2 position;
         uniform sampler2D depthMap;
         uniform int hasDepth;
         uniform vec3 headOffset;
         uniform vec4 viewQuat;
         uniform vec4 fovAngles;
+        uniform float depthStrength;
+        out vec2 panoUv;
         vec3 rotateQuat(vec4 q, vec3 v) {
             return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
         }
         void main() {
+            vec2 uv = position * 0.5 + 0.5;
             float ax = mix(fovAngles.x, fovAngles.y, uv.x);
             float ay = mix(fovAngles.w, fovAngles.z, uv.y);
-            vec3 ray = normalize(vec3(tan(ax), tan(ay), -1.0));
-            vec3 worldRay = normalize(rotateQuat(viewQuat, ray));
+            vec3 eyeRay = normalize(vec3(tan(ax), tan(ay), -1.0));
+            vec3 worldRay = normalize(rotateQuat(viewQuat, eyeRay));
             float longitude = atan(worldRay.x, -worldRay.z);
             float latitude = asin(clamp(worldRay.y, -1.0, 1.0));
-            vec2 panoUv = vec2(fract(0.5 + longitude / 6.28318530718),
-                               clamp(0.5 - latitude / 3.14159265359, 0.0, 1.0));
-            if (hasDepth == 1) {
-                float depth = texture(depthMap, panoUv).r;
-                float relief = (depth - 0.5) * 0.055;
-                panoUv.x = fract(panoUv.x - headOffset.x * relief);
-                panoUv.y = clamp(panoUv.y + headOffset.y * relief, 0.0, 1.0);
-            }
-            color = texture(panorama, panoUv);
+            panoUv = vec2(fract(0.5 + longitude / 6.28318530718),
+                          clamp(0.5 - latitude / 3.14159265359, 0.0, 1.0));
+            float d = hasDepth == 1 ? textureLod(depthMap, panoUv, 0.0).r : 0.5;
+            // MiniVR depth convention: brighter values represent nearer surfaces.
+            float radius = hasDepth == 1 ? 4.0 - (d - 0.5) * depthStrength : 8.0;
+            vec3 worldPoint = worldRay * max(radius, 1.0);
+            vec3 cameraPoint = rotateQuat(vec4(-viewQuat.xyz, viewQuat.w), worldPoint - headOffset);
+            float forward = max(-cameraPoint.z, 0.05);
+            float leftTan = tan(fovAngles.x);
+            float rightTan = tan(fovAngles.y);
+            float downTan = tan(fovAngles.w);
+            float upTan = tan(fovAngles.z);
+            float ndcX = 2.0 * ((cameraPoint.x / forward - leftTan) / (rightTan - leftTan)) - 1.0;
+            float ndcY = 2.0 * ((cameraPoint.y / forward - downTan) / (upTan - downTan)) - 1.0;
+            gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
         }
     )";
-    GLuint vs = compileShader(GL_VERTEX_SHADER, vertex);
+    static const char* fragment = R"(#version 300 es
+        precision highp float;
+        in vec2 panoUv;
+        out vec4 color;
+        uniform sampler2D panorama;
+        void main() { color = texture(panorama, panoUv); }
+    )";
+    GLuint vs = compileShader(GL_VERTEX_SHADER, panoramaVertex);
     GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragment);
     if (!vs || !fs) return false;
     a.panoramaProgram = glCreateProgram();
@@ -270,6 +290,40 @@ static bool initPanoramaRenderer(App& a) {
     glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    // 128 x 72 tessellation gives 9,216 depth-displaced vertices per eye.
+    constexpr int meshColumns = 128;
+    constexpr int meshRows = 72;
+    std::vector<GLfloat> meshVertices;
+    meshVertices.reserve(meshColumns * meshRows * 2);
+    for (int y = 0; y < meshRows; ++y) {
+        for (int x = 0; x < meshColumns; ++x) {
+            meshVertices.push_back(-1.0f + 2.0f * (float)x / (float)(meshColumns - 1));
+            meshVertices.push_back(-1.0f + 2.0f * (float)y / (float)(meshRows - 1));
+        }
+    }
+    std::vector<GLushort> meshIndices;
+    meshIndices.reserve((meshRows - 1) * (meshColumns * 2 + 2));
+    for (int y = 0; y < meshRows - 1; ++y) {
+        if (y > 0) meshIndices.push_back((GLushort)(y * meshColumns));
+        for (int x = 0; x < meshColumns; ++x) {
+            meshIndices.push_back((GLushort)(y * meshColumns + x));
+            meshIndices.push_back((GLushort)((y + 1) * meshColumns + x));
+        }
+        if (y < meshRows - 2)
+            meshIndices.push_back((GLushort)((y + 1) * meshColumns + meshColumns - 1));
+    }
+    glGenBuffers(1, &a.sphericalMeshVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, a.sphericalMeshVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(meshVertices.size() * sizeof(GLfloat)),
+                 meshVertices.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &a.sphericalMeshIbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, a.sphericalMeshIbo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(meshIndices.size() * sizeof(GLushort)),
+                 meshIndices.data(), GL_STATIC_DRAW);
+    a.sphericalMeshIndexCount = (GLsizei)meshIndices.size();
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
     static const char* menuFragment = R"(#version 300 es
         precision mediump float;
@@ -310,7 +364,7 @@ static bool initPanoramaRenderer(App& a) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    return a.panoramaVbo != 0 && a.depthTexture != 0;
+    return a.panoramaVbo != 0 && a.sphericalMeshVbo != 0 && a.sphericalMeshIbo != 0 && a.depthTexture != 0;
 }
 
 static bool loadPanorama(App& a, int requestedIndex) {
@@ -397,8 +451,7 @@ static jclass bridgeClass(App& a, JNIEnv* env) {
     jobject object = (loadClass && name) ? env->CallObjectMethod(classLoader, loadClass, name) : nullptr;
     if (env->ExceptionCheck()) env->ExceptionClear();
     jclass result = object ? reinterpret_cast<jclass>(object) : nullptr;
-    if (name) env->DeleteLocalRef(name);
-    if (loaderClass) env->DeleteLocalRef(loaderClass);
+    if (name) env->DeleteLocalRef(name);    if (loaderClass) env->DeleteLocalRef(loaderClass);
     if (classLoader) env->DeleteLocalRef(classLoader);
     env->DeleteLocalRef(activityClass);
     return result;
@@ -425,12 +478,14 @@ static bool updateDepthTexture(App& a, int index) {
             void* pixels = nullptr;
             if (AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
                 info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
-                info.width == 256 && info.height == 128 &&
+                info.width >= 256 && info.height >= 128 &&
+                (float)info.width / (float)info.height > 1.9f &&
+                (float)info.width / (float)info.height < 2.1f &&
                 AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
                 glBindTexture(GL_TEXTURE_2D, a.depthTexture);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 128, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)info.width, (GLsizei)info.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
                 success = glGetError() == GL_NO_ERROR;
                 AndroidBitmap_unlockPixels(env, bitmap);
@@ -513,14 +568,18 @@ static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffse
     glUniform1i(glGetUniformLocation(a.panoramaProgram, "depthMap"), 1);
     glUniform1i(glGetUniformLocation(a.panoramaProgram, "hasDepth"), a.hasDepthMap ? 1 : 0);
     glUniform3f(glGetUniformLocation(a.panoramaProgram, "headOffset"), headOffset.x, headOffset.y, headOffset.z);
+    glUniform1f(glGetUniformLocation(a.panoramaProgram, "depthStrength"), a.depthStrength);
     const auto& q = view.pose.orientation;
     glUniform4f(glGetUniformLocation(a.panoramaProgram, "viewQuat"), q.x, q.y, q.z, q.w);
     glUniform4f(glGetUniformLocation(a.panoramaProgram, "fovAngles"),
         view.fov.angleLeft, view.fov.angleRight, view.fov.angleUp, view.fov.angleDown);
-    glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, a.sphericalMeshVbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, a.sphericalMeshIbo);
     glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDisableVertexAttribArray(0); glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDrawElements(GL_TRIANGLE_STRIP, a.sphericalMeshIndexCount, GL_UNSIGNED_SHORT, nullptr);
+    glDisableVertexAttribArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     glUseProgram(0);
 }
 
@@ -597,8 +656,7 @@ static bool readButton(App& a, XrAction action, bool& held) {
     const bool pressed = state.currentState == XR_TRUE;
     const bool edge = pressed && !held;
     held = pressed;
-    return edge;
-}
+    return edge;}
 
 static void updateController(App& a) {
     if (a.actionSet == XR_NULL_HANDLE || !a.sessionRunning) return;
@@ -797,8 +855,7 @@ static void pollEvents(App& a) {
             auto* changed = reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
             a.sessionState = changed->state;
             if (changed->state == XR_SESSION_STATE_READY) {
-                XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
-                begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+                XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};                begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 a.sessionRunning = XR_SUCCEEDED(xrBeginSession(a.session, &begin));
             } else if (changed->state == XR_SESSION_STATE_STOPPING) {
                 xrEndSession(a.session); a.sessionRunning = false;
@@ -842,6 +899,8 @@ void android_main(android_app* android) {
     if (a.menuTexture) glDeleteTextures(1, &a.menuTexture);
     if (a.menuProgram) glDeleteProgram(a.menuProgram);
     if (a.panoramaVbo) glDeleteBuffers(1, &a.panoramaVbo);
+    if (a.sphericalMeshVbo) glDeleteBuffers(1, &a.sphericalMeshVbo);
+    if (a.sphericalMeshIbo) glDeleteBuffers(1, &a.sphericalMeshIbo);
     if (a.panoramaProgram) glDeleteProgram(a.panoramaProgram);
     if (a.controllerAimSpace != XR_NULL_HANDLE) xrDestroySpace(a.controllerAimSpace);
     if (a.space != XR_NULL_HANDLE) xrDestroySpace(a.space);
