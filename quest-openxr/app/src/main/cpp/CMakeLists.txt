@@ -15,4 +15,4 @@ target_compile_definitions(minivr_quest PRIVATE XR_USE_PLATFORM_ANDROID XR_USE_G
 target_include_directories(minivr_quest PRIVATE
     ${CMAKE_ANDROID_NDK}/sources/android/native_app_glue)
 target_link_libraries(minivr_quest PRIVATE
-    OpenXR::openxr_loader android_native_app_glue EGL GLESv3 android log)
+    OpenXR::openxr_loader android_native_app_glue EGL GLESv3 jnigraphics android log)
