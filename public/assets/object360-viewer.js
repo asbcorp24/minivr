@@ -48,7 +48,7 @@ if(stage){
  float angleA=viewProgress*viewStep;float angleB=(viewProgress-1.0)*viewStep;
  vec2 uvA=vUv+vec2((da-.5)*sin(angleA)*parallaxStrength,0.0);
  vec2 uvB=vUv+vec2((db-.5)*sin(angleB)*parallaxStrength,0.0);
- if(uvA.x<0.001||uvA.x>0.999||uvA.y<0.001||uvA.y>0.999||uvB.x<0.001||uvB.x>0.999||uvB.y<0.001||uvB.y>0.999)discard;
+ uvA=clamp(uvA,vec2(0.001),vec2(0.999));uvB=clamp(uvB,vec2(0.001),vec2(0.999));
  vec4 a=readPhoto(int(viewA),uvA);vec4 b=readPhoto(int(viewB),uvB);vec4 color=mix(a,b,viewBlend);
  if(color.a<.015)discard;gl_FragColor=color;}`;
 
@@ -63,7 +63,7 @@ if(stage){
    textures['depth'+i]=loader.load(view.depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки карты глубины '+d+' цилиндра '+(index+1);});
    setPhotoTexture(textures['photo'+i]);setDepthTexture(textures['depth'+i]);
   }
-  const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.42},viewProgress:{value:0},viewStep:{value:Math.PI/2},parallaxStrength:{value:.18}};
+  const uniforms={viewA:{value:0},viewB:{value:1},viewBlend:{value:0},depthAmount:{value:.42},viewProgress:{value:0},viewStep:{value:Math.PI/2},parallaxStrength:{value:.035}};
   for(let i=0;i<8;i++){uniforms['photo'+i]={value:textures['photo'+i]};uniforms['depth'+i]={value:textures['depth'+i]};}
   const material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
   const scale=Number(cylinder.scale)||1;
@@ -106,7 +106,7 @@ if(stage){
   const a=Math.floor(sector)%count;
   const b=(a+1)%count;
   const progress=sector-Math.floor(sector);
-  const transitionStart=.82;
+  const transitionStart=.94;
   const blend=THREE.MathUtils.smoothstep(progress,transitionStart,1);
   // The photographic plane remains camera-facing; the view sequence itself
   // carries the turntable rotation without mirroring/reversing adjacent sides.
