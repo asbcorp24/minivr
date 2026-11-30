@@ -15,7 +15,7 @@ if(stage){
  const setTexture=(texture)=>{texture.colorSpace=THREE.SRGBColorSpace;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.magFilter=THREE.LinearFilter;texture.generateMipmaps=true;};
  let environment=null;
  if(data.environment){
-  environment=loader.load(data.environment,()=>{if(status)status.hidden=true;},undefined,()=>{if(status)status.textContent='Не удалось загрузить панораму окружения';});
+  environment=loader.load(data.environment,()=>{if(status&&loadedCount>=required.length)status.hidden=true;},undefined,()=>{if(status)status.textContent='Не удалось загрузить панораму окружения';});
   setTexture(environment);
   const sphere=new THREE.Mesh(new THREE.SphereGeometry(45,96,64),new THREE.MeshBasicMaterial({map:environment,side:THREE.BackSide,depthWrite:false}));
   sphere.frustumCulled=false;scene.add(sphere);
@@ -36,11 +36,11 @@ if(stage){
   uniforms:{
    photoA:{value:first.photo},photoB:{value:first.photo},
    depthA:{value:first.depth},depthB:{value:first.depth},
-   blend:{value:0},depthAmount:{value:.12},transitionSoftness:{value:.5}
+   blend:{value:0},depthAmount:{value:.12}
   },
   vertexShader:`varying vec2 vUv;uniform sampler2D depthA;uniform sampler2D depthB;uniform float blend;uniform float depthAmount;
    void main(){vUv=uv;float da=texture2D(depthA,uv).r;float db=texture2D(depthB,uv).r;float d=mix(da,db,blend);vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`,
-  fragmentShader:`varying vec2 vUv;uniform sampler2D photoA;uniform sampler2D photoB;uniform float blend;uniform float transitionSoftness;
+  fragmentShader:`varying vec2 vUv;uniform sampler2D photoA;uniform sampler2D photoB;uniform float blend;
    void main(){vec4 a=texture2D(photoA,vUv);vec4 b=texture2D(photoB,vUv);float t=smoothstep(0.0,1.0,blend);vec4 c=mix(a,b,t);if(c.a<0.01)discard;gl_FragColor=c;}`,
   transparent:true,depthWrite:true,side:THREE.DoubleSide
  });
@@ -48,7 +48,7 @@ if(stage){
  scene.add(object);
  scene.add(new THREE.HemisphereLight(0xd7f2ff,0x182536,1.1));
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
- let yaw=0,pitch=0,targetYaw=0,targetPitch=0,depthStrength=.12,transitionSoftness=.5,autoRotate=false,autoSpeed=.22;
+ let yaw=0,pitch=0,targetYaw=0,targetPitch=0,depthStrength=.12,autoRotate=false,autoSpeed=.22;
  let environmentYaw=0,environmentPitch=0,envDragging=false,envLastX=0,envLastY=0;
  const dirVectors={front:[0,0,1],right:[1,0,0],back:[0,0,-1],left:[-1,0,0],top:[0,1,0],bottom:[0,-1,0]};
  let activeA='',activeB='';
@@ -74,8 +74,6 @@ if(stage){
  document.querySelector('#auto-rotate')?.addEventListener('click',e=>{autoRotate=!autoRotate;e.currentTarget.classList.toggle('active',autoRotate);});
  const depthSlider=document.querySelector('#depth-strength');
  depthSlider?.addEventListener('input',()=>{depthStrength=Number(depthSlider.value)/1000;material.uniforms.depthAmount.value=depthStrength;});
- const softnessSlider=document.querySelector('#transition-softness');
- softnessSlider?.addEventListener('input',()=>{transitionSoftness=Number(softnessSlider.value)/100;material.uniforms.transitionSoftness.value=transitionSoftness;});
  const speedSlider=document.querySelector('#auto-speed');
  speedSlider?.addEventListener('input',()=>{autoSpeed=Number(speedSlider.value)/100;});
  let dragging=false,lastX=0,lastY=0;
