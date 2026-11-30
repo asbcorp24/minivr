@@ -52,7 +52,7 @@ if($tour&&$sceneId){
 <link rel="stylesheet" href="/assets/viewer.css?v=<?=filemtime(__DIR__.'/assets/viewer.css')?>">
 </head><body class="scene-loading<?=$embedded?' embedded':''?>">
 <div id="loader"><div class="loader-ring"></div><b>MINI VR</b><span>LOADING IMMERSIVE SCENE</span></div>
-<div id="viewer" data-back="<?=htmlspecialchars($tour?'/tour.php?id='.$tour:'/',ENT_QUOTES,'UTF-8')?>" data-embed-token="<?=htmlspecialchars($embedToken,ENT_QUOTES,'UTF-8')?>" data-effects="<?=htmlspecialchars($p['effects']??'{}',ENT_QUOTES,'UTF-8')?>" data-3d-objects="<?=htmlspecialchars(json_encode($panoramaObjects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),ENT_QUOTES,'UTF-8')?>" data-image="<?=htmlspecialchars($p['image'],ENT_QUOTES,'UTF-8')?>" data-tiles="<?=($p['projection']??'360')==='360'&&($p['stereo']??'mono')==='mono'&&is_file(__DIR__.'/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json')?htmlspecialchars('/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json',ENT_QUOTES,'UTF-8'):''?>" data-title="<?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?>" data-projection="<?=htmlspecialchars($p['projection']??'360',ENT_QUOTES,'UTF-8')?>" data-stereo="<?=htmlspecialchars($p['stereo']??'mono',ENT_QUOTES,'UTF-8')?>" data-tour="<?=$tour?>" data-scene="<?=$sceneId?>" data-music-track="<?=(int)(json_decode($p['effects']??'{}',true)['musicTrackId']??0)?>"></div>
+<div id="viewer" data-back="<?=htmlspecialchars($tour?'/tour.php?id='.$tour:'/',ENT_QUOTES,'UTF-8')?>" data-embed-token="<?=htmlspecialchars($embedToken,ENT_QUOTES,'UTF-8')?>" data-effects="<?=htmlspecialchars($p['effects']??'{}',ENT_QUOTES,'UTF-8')?>" data-3d-objects="<?=htmlspecialchars(json_encode($panoramaObjects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),ENT_QUOTES,'UTF-8')?>" data-image="<?=htmlspecialchars($p['image'],ENT_QUOTES,'UTF-8')?>" data-tiles="<?=($p['projection']??'360')==='360'&&($p['stereo']??'mono')==='mono'&&is_file(__DIR__.'/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json')?htmlspecialchars('/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json',ENT_QUOTES,'UTF-8'):''?>" data-title="<?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?>" data-description="<?=htmlspecialchars($p['description']??'',ENT_QUOTES,'UTF-8')?>" data-projection="<?=htmlspecialchars($p['projection']??'360',ENT_QUOTES,'UTF-8')?>" data-stereo="<?=htmlspecialchars($p['stereo']??'mono',ENT_QUOTES,'UTF-8')?>" data-tour="<?=$tour?>" data-scene="<?=$sceneId?>" data-music-track="<?=(int)(json_decode($p['effects']??'{}',true)['musicTrackId']??0)?>"></div>
 <script id="tour-data" type="application/json"><?=json_encode(['scenes'=>$tourScenes,'current'=>$currentIndex,'title'=>$p['title'],'description'=>$p['description']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG)?></script>
 <script id="hotspots-data" type="application/json"><?=json_encode($hotspots,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG)?></script>
 <div id="top">
@@ -60,6 +60,8 @@ if($tour&&$sceneId){
 <?php else:?><a href="<?=htmlspecialchars($tour?'/tour.php?id='.$tour:'/',ENT_QUOTES,'UTF-8')?>">← НАЗАД</a><?php endif;?>
 <b><?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?> · <?=strtoupper(htmlspecialchars($p['projection']??'360',ENT_QUOTES,'UTF-8'))?> <?=strtoupper(htmlspecialchars($p['stereo']??'mono',ENT_QUOTES,'UTF-8'))?></b></div>
 <div id="viewer-help"><b>ОСМОТРИТЕСЬ ВОКРУГ</b><span>Перетаскивайте изображение или выберите режим VR</span></div>
+<button id="description-toggle" type="button" aria-expanded="false" aria-controls="panorama-description">ⓘ ОПИСАНИЕ</button>
+<aside id="panorama-description" hidden><button id="description-close" type="button" aria-label="Закрыть">×</button><h2><?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?></h2><div id="panorama-description-text"><?=nl2br(htmlspecialchars($p['description']?:'Описание пока не добавлено.',ENT_QUOTES,'UTF-8'))?></div></aside>
 <div id="controls">
 <?php if(!$embedded):?><button id="offline-save" type="button" title="Сохранить панораму для просмотра без интернета">↓ OFFLINE</button><?php endif;?>
 <button id="gyro">GYRO</button><button id="cardboard">▣ CARDBOARD</button><button id="vr">VR</button><button id="full">⛶</button></div>
@@ -68,5 +70,11 @@ if($tour&&$sceneId){
 <script>window.__miniVRPolyfill=window.WebVRPolyfill?new window.WebVRPolyfill({ROTATE_INSTRUCTIONS_DISABLED:true,PROVIDE_MOBILE_VRDISPLAY:true}):null;</script>
 <script src="/assets/stereo-hotspot-viewer.js?v=<?=filemtime(__DIR__.'/assets/stereo-hotspot-viewer.js')?>"></script>
 <script type="module" src="/assets/viewer.js?v=<?=filemtime(__DIR__.'/assets/viewer.js')?>"></script>
+<style>
+#description-toggle{position:fixed;right:14px;bottom:18px;z-index:820;border:1px solid #4c8ca4;border-radius:10px;padding:10px 14px;background:#071824e8;color:#e9faff;font:600 12px system-ui;cursor:pointer;backdrop-filter:blur(8px)}
+#panorama-description{position:fixed;right:14px;bottom:66px;z-index:821;width:min(420px,calc(100vw - 28px));max-height:min(55vh,520px);overflow:auto;padding:18px 20px;border:1px solid #4c8ca4;border-radius:14px;background:#071824f2;color:#e9faff;box-shadow:0 12px 36px #0009;backdrop-filter:blur(12px)}
+#panorama-description[hidden]{display:none}#panorama-description h2{font-size:18px;margin:0 34px 12px 0}#panorama-description-text{font-size:14px;line-height:1.6;white-space:pre-wrap}#description-close{position:absolute;right:10px;top:8px;border:0;background:transparent;color:#fff;font-size:25px;cursor:pointer}
+body.cardboard #description-toggle,body.xr-presenting #description-toggle{display:none}
+</style>
 <?php if(!$embedded):?><script src="/assets/pwa.js" defer></script><script src="/assets/offline-viewer.js" defer></script><?php endif;?>
 <?php require __DIR__.'/assets/music-player.php'; ?></body></html>
