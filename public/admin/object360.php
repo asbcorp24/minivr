@@ -9,53 +9,61 @@ $directions=['front'=>'0°','right'=>'60°','back'=>'120°','left'=>'180°','top
 function object360_json(array $data,int $status=200):never{http_response_code($status);header('Content-Type: application/json; charset=utf-8');echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
 if($_SERVER['REQUEST_METHOD']==='POST'){
  if(!hash_equals($_SESSION['object360_csrf'],(string)($_POST['csrf']??'')))object360_json(['ok'=>false,'error'=>'Сессия истекла. Обновите страницу.'],403);
- $title=trim((string)($_POST['title']??''));$description=trim((string)($_POST['description']??''));
- if($title===''||mb_strlen($title)>160)object360_json(['ok'=>false,'error'=>'Укажите название панорамы (до 160 символов).'],422);
- $environment=$_FILES['environment']??null;
- if(!$environment||$environment['error']!==UPLOAD_ERR_OK)object360_json(['ok'=>false,'error'=>'Загрузите панораму окружения 2:1.'],422);
- if($environment['size']>60*1024*1024)object360_json(['ok'=>false,'error'=>'Панорама окружения больше 60 МБ.'],422);
- $envInfo=@getimagesize($environment['tmp_name']);
- if(!$envInfo||!in_array($envInfo[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP],true)||$envInfo[0]<$envInfo[1]*1.95||$envInfo[0]>$envInfo[1]*2.05)object360_json(['ok'=>false,'error'=>'Окружение должно быть изображением 2:1 (JPG/PNG/WebP).'],422);
- $count=(int)($_POST['cylinders_count']??0);if($count<1||$count>20)object360_json(['ok'=>false,'error'=>'Добавьте от 1 до 20 цилиндров.'],422);
- $prepared=[];$directionsOrder=array_keys($directions);
- for($i=0;$i<$count;$i++){
-  $name=trim((string)($_POST['cylinder_'.$i.'_title']??('Цилиндр '.($i+1))));
-  $yaw=(float)($_POST['cylinder_'.$i.'_yaw']??0);$pitch=(float)($_POST['cylinder_'.$i.'_pitch']??0);$distance=(float)($_POST['cylinder_'.$i.'_distance']??5);$scale=(float)($_POST['cylinder_'.$i.'_scale']??1);
-  if(abs($yaw)>360||abs($pitch)>85||$distance<1||$distance>40||$scale<0.2||$scale>5)object360_json(['ok'=>false,'error'=>'Проверьте координаты и масштаб цилиндра №'.($i+1).'.'],422);
-  $views=[];
-  foreach($directionsOrder as $d){
-   $image=$_FILES['c'.$i.'_image_'.$d]??null;$depth=$_FILES['c'.$i.'_depth_'.$d]??null;
-   if(!$image||$image['error']!==UPLOAD_ERR_OK)object360_json(['ok'=>false,'error'=>'Цилиндр №'.($i+1).': не загружено фото '.$directions[$d].'.'],422);
-   if(!$depth||$depth['error']!==UPLOAD_ERR_OK)object360_json(['ok'=>false,'error'=>'Цилиндр №'.($i+1).': не создана карта глубины '.$directions[$d].'.'],422);
-   if($image['size']>30*1024*1024||$depth['size']>12*1024*1024)object360_json(['ok'=>false,'error'=>'Файл цилиндра №'.($i+1).' превышает лимит размера.'],422);
-   $ii=@getimagesize($image['tmp_name']);$di=@getimagesize($depth['tmp_name']);
-   if(!$ii||!in_array($ii[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP],true)||!$di||$di[2]!==IMAGETYPE_PNG)object360_json(['ok'=>false,'error'=>'Неверный формат фото или PNG-карты глубины цилиндра №'.($i+1).'.'],422);
-   if($ii[0]<256||$ii[1]<256||$ii[0]>8192||$ii[1]>8192||$di[0]<128||$di[1]<128)object360_json(['ok'=>false,'error'=>'Слишком маленькое или большое изображение цилиндра №'.($i+1).'.'],422);
-   $views[$d]=['image'=>$image,'depth'=>$depth,'width'=>(int)$ii[0],'height'=>(int)$ii[1]];
-  }
-  $prepared[]=['title'=>$name,'yaw'=>$yaw,'pitch'=>$pitch,'distance'=>$distance,'scale'=>$scale,'views'=>$views];
+ $action=(string)($_POST['action']??'init');
+ if($action==='init'){
+  $title=trim((string)($_POST['title']??''));$description=trim((string)($_POST['description']??''));
+  if($title===''||mb_strlen($title)>160)object360_json(['ok'=>false,'error'=>'Укажите название панорамы (до 160 символов).'],422);
+  $environment=$_FILES['environment']??null;
+  if(!$environment||$environment['error']!==UPLOAD_ERR_OK)object360_json(['ok'=>false,'error'=>'Загрузите панораму окружения 2:1.'],422);
+  if($environment['size']>60*1024*1024)object360_json(['ok'=>false,'error'=>'Панорама окружения больше 60 МБ.'],422);
+  $envInfo=@getimagesize($environment['tmp_name']);
+  if(!$envInfo||!in_array($envInfo[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP],true)||$envInfo[0]<$envInfo[1]*1.95||$envInfo[0]>$envInfo[1]*2.05)object360_json(['ok'=>false,'error'=>'Окружение должно быть изображением 2:1 (JPG/PNG/WebP).'],422);
+  $root=__DIR__.'/../uploads/objects360';if(!is_dir($root)&&!mkdir($root,0755,true))object360_json(['ok'=>false,'error'=>'Не удалось создать каталог загрузок.'],500);
+  $folder=bin2hex(random_bytes(12));$dir=$root.'/'.$folder;if(!mkdir($dir,0755,true))object360_json(['ok'=>false,'error'=>'Не удалось создать каталог панорамы.'],500);
+  try{
+   $ext=image_type_to_extension((int)$envInfo[2],false);$envName='environment.'.$ext;
+   if(!move_uploaded_file($environment['tmp_name'],$dir.'/'.$envName))throw new RuntimeException('Не удалось сохранить панораму окружения.');
+   $environmentPath='/uploads/objects360/'.$folder.'/'.$envName;
+   $st=$db->prepare('INSERT INTO objects360(title,description,published,environment_path) VALUES(?,?,0,?)');$st->execute([$title,$description,$environmentPath]);$sceneId=(int)$db->lastInsertId();
+   $token=bin2hex(random_bytes(24));$_SESSION['object360_drafts'][$token]=['scene_id'=>$sceneId,'folder'=>$folder];
+   object360_json(['ok'=>true,'scene_id'=>$sceneId,'token'=>$token]);
+  }catch(Throwable $e){@unlink($dir.'/'.$envName);@rmdir($dir);error_log('Object360 init: '.$e->getMessage());object360_json(['ok'=>false,'error'=>'Не удалось создать черновик панорамы.'],500);}
  }
- $root=__DIR__.'/../uploads/objects360';if(!is_dir($root)&&!mkdir($root,0755,true))object360_json(['ok'=>false,'error'=>'Не удалось создать каталог загрузок.'],500);
- $folder=bin2hex(random_bytes(12));$dir=$root.'/'.$folder;if(!mkdir($dir,0755,true))object360_json(['ok'=>false,'error'=>'Не удалось создать каталог панорамы.'],500);
- try{
-  $envExt=image_type_to_extension((int)$envInfo[2],false);$envName='environment.'.$envExt;
-  if(!move_uploaded_file($environment['tmp_name'],$dir.'/'.$envName))throw new RuntimeException('Не удалось сохранить панораму окружения.');
-  $environmentPath='/uploads/objects360/'.$folder.'/'.$envName;
-  $db->beginTransaction();
-  $st=$db->prepare('INSERT INTO objects360(title,description,published,environment_path) VALUES(?,?,1,?)');$st->execute([$title,$description,$environmentPath]);$sceneId=(int)$db->lastInsertId();
-  $cylinderInsert=$db->prepare('INSERT INTO object360_cylinders(scene_id,title,yaw,pitch,distance,scale,sort_order) VALUES(?,?,?,?,?,?,?)');
-  $viewInsert=$db->prepare('INSERT INTO object360_cylinder_views(cylinder_id,direction,image_path,depth_path,width,height) VALUES(?,?,?,?,?,?)');
-  foreach($prepared as $i=>$cyl){
-   $cylinderInsert->execute([$sceneId,$cyl['title'],$cyl['yaw'],$cyl['pitch'],$cyl['distance'],$cyl['scale'],$i]);$cylinderId=(int)$db->lastInsertId();
-   $sub='cylinder-'.$cylinderId;if(!mkdir($dir.'/'.$sub,0755,true))throw new RuntimeException('Не удалось создать каталог цилиндра.');
-   foreach($cyl['views'] as $d=>$v){
-    $ext=image_type_to_extension((int)getimagesize($v['image']['tmp_name'])[2],false);$imageName=$d.'.'.$ext;$depthName=$d.'-depth.png';
-    if(!move_uploaded_file($v['image']['tmp_name'],$dir.'/'.$sub.'/'.$imageName)||!move_uploaded_file($v['depth']['tmp_name'],$dir.'/'.$sub.'/'.$depthName))throw new RuntimeException('Не удалось сохранить ракурс '.$directions[$d].' цилиндра №'.($i+1).'.');
-    $base='/uploads/objects360/'.$folder.'/'.$sub.'/';$viewInsert->execute([$cylinderId,$d,$base.$imageName,$base.$depthName,$v['width'],$v['height']]);
-   }
+ $token=(string)($_POST['token']??'');$draft=$_SESSION['object360_drafts'][$token]??null;
+ if(!$draft||(int)$draft['scene_id']!==(int)($_POST['scene_id']??0))object360_json(['ok'=>false,'error'=>'Черновик не найден или сессия истекла. Создайте панораму заново.'],403);
+ $sceneId=(int)$draft['scene_id'];$folder=(string)$draft['folder'];$root=__DIR__.'/../uploads/objects360/'.$folder;
+ if($action==='add_cylinder'){
+  $name=trim((string)($_POST['title']??'Цилиндр'));$yaw=(float)($_POST['yaw']??0);$pitch=(float)($_POST['pitch']??0);$distance=(float)($_POST['distance']??5);$scale=(float)($_POST['scale']??1);
+  if(abs($yaw)>360||abs($pitch)>85||$distance<1||$distance>40||$scale<.2||$scale>5)object360_json(['ok'=>false,'error'=>'Проверьте координаты и масштаб цилиндра.'],422);
+  $directions=['front'=>'0°','right'=>'60°','back'=>'120°','left'=>'180°','top'=>'240°','bottom'=>'300°'];$prepared=[];
+  foreach($directions as $d=>$label){
+   $image=$_FILES['image_'.$d]??null;$depth=$_FILES['depth_'.$d]??null;
+   if(!$image||$image['error']!==UPLOAD_ERR_OK)object360_json(['ok'=>false,'error'=>'Не загружено фото ракурса '.$label.'.'],422);
+   if(!$depth||$depth['error']!==UPLOAD_ERR_OK)object360_json(['ok'=>false,'error'=>'Не загружена карта глубины '.$label.'.'],422);
+   if($image['size']>30*1024*1024||$depth['size']>12*1024*1024)object360_json(['ok'=>false,'error'=>'Файл ракурса '.$label.' превышает лимит размера.'],422);
+   $ii=@getimagesize($image['tmp_name']);$di=@getimagesize($depth['tmp_name']);
+   if(!$ii||!in_array($ii[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP],true)||!$di||$di[2]!==IMAGETYPE_PNG)object360_json(['ok'=>false,'error'=>'Неверный формат фото или PNG-карты глубины для '.$label.'.'],422);
+   if($ii[0]<256||$ii[1]<256||$ii[0]>8192||$ii[1]>8192||$di[0]<128||$di[1]<128)object360_json(['ok'=>false,'error'=>'Недопустимый размер файлов для ракурса '.$label.'.'],422);
+   $prepared[$d]=['image'=>$image,'depth'=>$depth,'width'=>(int)$ii[0],'height'=>(int)$ii[1]];
   }
-  $db->commit();object360_json(['ok'=>true,'id'=>$sceneId,'url'=>'/object360.php?id='.$sceneId,'message'=>'Сфероцилиндрическая панорама создана.']);
- }catch(Throwable $e){if($db->inTransaction())$db->rollBack();foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST) as $item){$item->isDir()?@rmdir($item->getPathname()):@unlink($item->getPathname());}@rmdir($dir);error_log('Spherical cylinder panorama: '.$e->getMessage());object360_json(['ok'=>false,'error'=>'Не удалось сохранить панораму: '.$e->getMessage()],500);}
+  $cylDir=$root.'/cylinder-'.bin2hex(random_bytes(6));if(!mkdir($cylDir,0755,true))object360_json(['ok'=>false,'error'=>'Не удалось создать каталог цилиндра.'],500);
+  try{
+   $db->beginTransaction();$st=$db->prepare('INSERT INTO object360_cylinders(scene_id,title,yaw,pitch,distance,scale,sort_order) VALUES(?,?,?,?,?,?,(SELECT COUNT(*) FROM object360_cylinders WHERE scene_id=?))');$st->execute([$sceneId,$name,$yaw,$pitch,$distance,$scale,$sceneId]);$cylinderId=(int)$db->lastInsertId();
+   $ins=$db->prepare('INSERT INTO object360_cylinder_views(cylinder_id,direction,image_path,depth_path,width,height) VALUES(?,?,?,?,?,?)');
+   foreach($prepared as $d=>$v){$ext=image_type_to_extension((int)getimagesize($v['image']['tmp_name'])[2],false);$imageName=$d.'.'.$ext;$depthName=$d.'-depth.png';
+    if(!move_uploaded_file($v['image']['tmp_name'],$cylDir.'/'.$imageName)||!move_uploaded_file($v['depth']['tmp_name'],$cylDir.'/'.$depthName))throw new RuntimeException('Не удалось сохранить ракурс '.$d);
+    $base='/uploads/objects360/'.$folder.'/'.basename($cylDir).'/';$ins->execute([$cylinderId,$d,$base.$imageName,$base.$depthName,$v['width'],$v['height']]);
+   }
+   $db->commit();object360_json(['ok'=>true,'cylinder_id'=>$cylinderId]);
+  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();foreach(glob($cylDir.'/*')?:[] as $p)@unlink($p);@rmdir($cylDir);error_log('Object360 cylinder: '.$e->getMessage());object360_json(['ok'=>false,'error'=>'Не удалось сохранить цилиндр: '.$e->getMessage()],500);}
+ }
+ if($action==='finish'){
+  $countQ=$db->prepare('SELECT COUNT(*) FROM object360_cylinders WHERE scene_id=?');$countQ->execute([$sceneId]);$count=(int)$countQ->fetchColumn();
+  if($count<1)object360_json(['ok'=>false,'error'=>'Добавьте хотя бы один цилиндр.'],422);
+  $db->prepare('UPDATE objects360 SET published=1 WHERE id=?')->execute([$sceneId]);unset($_SESSION['object360_drafts'][$token]);
+  object360_json(['ok'=>true,'id'=>$sceneId,'url'=>'/object360.php?id='.$sceneId,'message'=>'Сфероцилиндрическая панорама создана.']);
+ }
+ object360_json(['ok'=>false,'error'=>'Неизвестное действие.'],400);
 }
 $scenes=$db->query('SELECT s.id,s.title,s.created_at,COUNT(DISTINCT c.id) AS cylinders FROM objects360 s LEFT JOIN object360_cylinders c ON c.scene_id=s.id GROUP BY s.id ORDER BY s.id DESC')->fetchAll();
 ?>
