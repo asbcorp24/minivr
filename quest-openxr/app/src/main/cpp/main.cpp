@@ -255,6 +255,33 @@ static bool initPanoramaRenderer(App& a) {
     glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    static const char* menuFragment = R"(#version 300 es
+        precision mediump float;
+        in vec2 uv;
+        out vec4 color;
+        uniform sampler2D menuImage;
+        void main(){ color = texture(menuImage, uv); }
+    )";
+    GLuint menuVs = compileShader(GL_VERTEX_SHADER, vertex);
+    GLuint menuFs = compileShader(GL_FRAGMENT_SHADER, menuFragment);
+    if (!menuVs || !menuFs) return false;
+    a.menuProgram = glCreateProgram();
+    glAttachShader(a.menuProgram, menuVs); glAttachShader(a.menuProgram, menuFs);
+    glLinkProgram(a.menuProgram);
+    glDeleteShader(menuVs); glDeleteShader(menuFs);
+    GLint menuOk = 0; glGetProgramiv(a.menuProgram, GL_LINK_STATUS, &menuOk);
+    if (!menuOk) { LOGE("Menu shader link failed"); return false; }
+    glGenTextures(1, &a.menuTexture);
+    glBindTexture(GL_TEXTURE_2D, a.menuTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    std::vector<uint8_t> transparentMenu(1024u * 512u * 4u, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, transparentMenu.data());
+    a.hasMenuTexture = glGetError() == GL_NO_ERROR;
+
     glGenTextures(1, &a.depthTexture);
     glBindTexture(GL_TEXTURE_2D, a.depthTexture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -332,6 +359,119 @@ static bool loadPanorama(App& a, int requestedIndex) {
     if (success) a.panoramaIndex = safeIndex;
     LOGI("Published panorama %d loaded: %s", safeIndex, success ? "yes" : "no");
     return success;
+}
+
+
+static jclass bridgeClass(App& a, JNIEnv* env) {
+    jclass activityClass = env->GetObjectClass(a.android->activity->clazz);
+    jmethodID getClassLoader = env->GetMethodID(activityClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject classLoader = getClassLoader ? env->CallObjectMethod(a.android->activity->clazz, getClassLoader) : nullptr;
+    jclass loaderClass = classLoader ? env->GetObjectClass(classLoader) : nullptr;
+    jmethodID loadClass = loaderClass ? env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
+    jstring name = env->NewStringUTF("ru.specdpo.minivr.quest.QuestBridge");
+    jobject object = (loadClass && name) ? env->CallObjectMethod(classLoader, loadClass, name) : nullptr;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    jclass result = object ? reinterpret_cast<jclass>(object) : nullptr;
+    if (name) env->DeleteLocalRef(name);
+    if (loaderClass) env->DeleteLocalRef(loaderClass);
+    if (classLoader) env->DeleteLocalRef(classLoader);
+    env->DeleteLocalRef(activityClass);
+    return result;
+}
+
+static bool updateDepthTexture(App& a, int index) {
+    JavaVM* vm = a.android->activity->vm;
+    JNIEnv* env = nullptr; bool attached = false;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        attached = true;
+    }
+    jclass bridge = bridgeClass(a, env);
+    bool success = false;
+    if (bridge) {
+        jmethodID method = env->GetStaticMethodID(bridge, "loadDepthMap",
+            "(Landroid/content/Context;I)Landroid/graphics/Bitmap;");
+        jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
+            a.android->activity->clazz, (jint)index) : nullptr;
+        if (env->ExceptionCheck()) { env->ExceptionClear(); }
+        if (bitmap) {
+            AndroidBitmapInfo info{};
+            void* pixels = nullptr;
+            if (AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
+                info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+                info.width == 256 && info.height == 128 &&
+                AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
+                glBindTexture(GL_TEXTURE_2D, a.depthTexture);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 128, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                success = glGetError() == GL_NO_ERROR;
+                AndroidBitmap_unlockPixels(env, bitmap);
+            }
+            env->DeleteLocalRef(bitmap);
+        }
+        env->DeleteLocalRef(bridge);
+    }
+    if (attached) vm->DetachCurrentThread();
+    a.hasDepthMap = success;
+    LOGI("Depth map for panorama %d: %s", index, success ? "loaded" : "not available");
+    return success;
+}
+
+static bool updateMenuTexture(App& a) {
+    JavaVM* vm = a.android->activity->vm;
+    JNIEnv* env = nullptr; bool attached = false;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        attached = true;
+    }
+    jclass bridge = bridgeClass(a, env);
+    bool success = false;
+    if (bridge) {
+        jmethodID method = env->GetStaticMethodID(bridge, "menuBitmap",
+            "(Landroid/content/Context;IZ)Landroid/graphics/Bitmap;");
+        jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
+            a.android->activity->clazz, (jint)a.selectedPanoramaIndex, (jboolean)(a.menuVisible ? JNI_TRUE : JNI_FALSE)) : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (bitmap) {
+            AndroidBitmapInfo info{}; void* pixels = nullptr;
+            if (AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
+                info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+                info.width == 1024 && info.height == 512 &&
+                AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
+                glBindTexture(GL_TEXTURE_2D, a.menuTexture);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                success = glGetError() == GL_NO_ERROR;
+                AndroidBitmap_unlockPixels(env, bitmap);
+            }
+            env->DeleteLocalRef(bitmap);
+        }
+        env->DeleteLocalRef(bridge);
+    }
+    if (attached) vm->DetachCurrentThread();
+    a.hasMenuTexture = success;
+    a.menuDirty = false;
+    return success;
+}
+
+static void drawMenu(App& a) {
+    glUseProgram(a.menuProgram);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.menuTexture);
+    glUniform1i(glGetUniformLocation(a.menuProgram, "menuImage"), 0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDisable(GL_BLEND);
+    glUseProgram(0);
 }
 
 static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffset) {
