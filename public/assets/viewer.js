@@ -55,6 +55,26 @@ if(new URLSearchParams(location.search).has('effects_debug')){
 let projection=root.dataset.projection||'360', stereoMode=root.dataset.stereo||'mono';
 const tour=Number(root.dataset.tour||0),backUrl=root.dataset.back||'/',embedToken=root.dataset.embedToken||'';let hotspotData=JSON.parse(document.querySelector('#hotspots-data')?.textContent||'[]');
 const tourData=JSON.parse(document.querySelector('#tour-data')?.textContent||'{"scenes":[],"current":-1}');
+const descriptionToggle=document.querySelector('#description-toggle');
+const descriptionPanel=document.querySelector('#panorama-description');
+const descriptionText=document.querySelector('#panorama-description-text');
+const descriptionClose=document.querySelector('#description-close');
+function syncPanoramaDescription(){
+ if(!descriptionText)return;
+ const current=tourData.scenes?.[tourData.current];
+ const description=current?.description||root.dataset.description||'Описание пока не добавлено.';
+ descriptionText.textContent=description;
+}
+function togglePanoramaDescription(force){
+ if(!descriptionPanel||!descriptionToggle)return;
+ const show=typeof force==='boolean'?force:descriptionPanel.hidden;
+ descriptionPanel.hidden=!show;descriptionToggle.setAttribute('aria-expanded',String(show));
+}
+descriptionToggle?.addEventListener('click',()=>togglePanoramaDescription());
+descriptionClose?.addEventListener('click',()=>togglePanoramaDescription(false));
+document.addEventListener('keydown',event=>{if(event.key==='Escape')togglePanoramaDescription(false)});
+syncPanoramaDescription();
+
 // Keep only compressed network assets for adjacent scenes; the GPU still owns
 // exactly one active panorama. On phones the cache is smaller and sequential.
 const preloadIsMobile=window.matchMedia('(pointer: coarse)').matches;
@@ -1411,7 +1431,7 @@ function makeCardboardCalibrationPanel(){
 }
 const cardboardCalibrationUI=makeCardboardCalibrationPanel();
 function syncCardboardCalibrationUI(){
- const visible=true; // Allow calibration before putting the phone into the headset.
+ const visible=getViewerMode()===ViewerMode.CARDBOARD; // Lens calibration is available only while Cardboard mode is active.
  cardboardCalibrationUI.open.style.display=visible?'block':'none';
  if(!visible)cardboardCalibrationUI.panel.style.display='none';
 }
