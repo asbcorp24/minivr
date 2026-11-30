@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Small HTTPS bridge used by the native OpenXR renderer.
@@ -46,6 +47,20 @@ object QuestBridge {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private val panoramaDetails = ConcurrentHashMap<Int, JSONObject>()
+    private val tourDetails = ConcurrentHashMap<Int, JSONObject>()
+
+    private fun panoramaJson(id: Int): JSONObject = panoramaDetails[id] ?: run {
+        val value = JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
+            .getJSONObject("panorama")
+        panoramaDetails.putIfAbsent(id, value) ?: value
+    }
+
+    private fun tourJson(id: Int): JSONObject = tourDetails[id] ?: run {
+        val value = JSONObject(get(URL(BASE + "api/mobile.php?action=tour&id=$id")).toString(Charsets.UTF_8))
+        tourDetails.putIfAbsent(id, value) ?: value
     }
 
     @Volatile private var cachedPanoramaIds: List<Int>? = null
@@ -88,7 +103,7 @@ object QuestBridge {
         val ids = tourIds()
         if (ids.isEmpty()) return null
         val tourId = ids[((index % ids.size) + ids.size) % ids.size]
-        val data = JSONObject(get(URL(BASE + "api/mobile.php?action=tour&id=$tourId")).toString(Charsets.UTF_8))
+        val data = tourJson(tourId)
         val scenes = data.optJSONArray("scenes") ?: return null
         if (scenes.length() == 0) return null
         val tour = data.optJSONObject("tour")
@@ -130,8 +145,7 @@ object QuestBridge {
             if (ids.isEmpty()) return null
             val index = ((requestedIndex % ids.size) + ids.size) % ids.size
             val id = ids[index]
-            val detail = JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
-                .getJSONObject("panorama")
+            val detail = panoramaJson(id)
             val image = detail.optString("image")
             if (image.isBlank() || image == "null") return null
             return downloadBitmap(context, image, "quest-panorama-$id.img")
@@ -149,8 +163,7 @@ object QuestBridge {
             val ids = panoramaIds()
             if (ids.isEmpty()) null else {
                 val id = ids[((requestedIndex % ids.size) + ids.size) % ids.size]
-                JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
-                    .optJSONObject("panorama")
+                panoramaJson(id)
             }
         } ?: return null
         val effects = scene.optJSONObject("effects") ?: return null
@@ -170,8 +183,7 @@ object QuestBridge {
         if (ids.isEmpty()) return null
         val index = ((requestedIndex % ids.size) + ids.size) % ids.size
         val id = ids[index]
-        val detail = JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
-        return detail.optJSONObject("panorama")
+        return panoramaJson(id)
     }
 
     @JvmStatic
@@ -181,9 +193,7 @@ object QuestBridge {
             if (ids.isEmpty()) "Нет опубликованных панорам"
             else {
                 val id = ids[((index % ids.size) + ids.size) % ids.size]
-                val row = JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
-                    .getJSONObject("panorama")
-                row.optString("title", "Панорама $id")
+                panoramaJson(id).optString("title", "Панорама $id")
             }
         }.getOrDefault("MiniVR")
     }
@@ -243,12 +253,10 @@ object QuestBridge {
             if (ids.isEmpty()) if (isTour) "Нет опубликованных экскурсий" else "Нет опубликованных панорам"
             else if (isTour) {
                 val id = ids[safeIndex]
-                JSONObject(get(URL(BASE + "api/mobile.php?action=tour&id=$id")).toString(Charsets.UTF_8))
-                    .optJSONObject("tour")?.optString("title", "Экскурсия $id") ?: "Экскурсия $id"
+                tourJson(id).optJSONObject("tour")?.optString("title", "Экскурсия $id") ?: "Экскурсия $id"
             } else {
                 val id = ids[safeIndex]
-                JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
-                    .optJSONObject("panorama")?.optString("title", "Панорама $id") ?: "Панорама $id"
+                panoramaJson(id).optString("title", "Панорама $id")
             }
         }.getOrDefault(if (isTour) "Экскурсия" else "Панорама")
         canvas.drawText("MINIVR  /  QUEST 3", 118f, 120f, accent)
