@@ -79,7 +79,7 @@ if(stage){
  }
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const sectorSize=Math.PI*2/6;
- let active=null,dragMode='none',lastX=0,lastY=0,lastMoveTime=0,angularVelocity=0;
+ let active=null,inertiaObject=null,dragMode='none',lastX=0,lastY=0,lastMoveTime=0,angularVelocity=0;
  function updateObjectView(mesh){
   const sector=((mesh.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2)/sectorSize;
   const a=Math.floor(sector)%6,b=(a+1)%6,blend=sector-Math.floor(sector);
@@ -99,7 +99,7 @@ if(stage){
   return raycaster.intersectObjects(objects,false)[0]?.object||null;
  }
  renderer.domElement.addEventListener('pointerdown',e=>{
-  active=pick(e);dragMode=active?'object':'view';
+  active=pick(e);dragMode=active?'object':'view';inertiaObject=active;
   lastX=e.clientX;lastY=e.clientY;lastMoveTime=performance.now();angularVelocity=0;
   renderer.domElement.setPointerCapture(e.pointerId);
   renderer.domElement.style.cursor='grabbing';
@@ -130,11 +130,12 @@ if(stage){
  const animate=()=>{
   raf=requestAnimationFrame(animate);
   const now=performance.now(),dt=Math.min(.05,Math.max(0,(now-previousFrame)/1000));previousFrame=now;
-  if(!active&&Math.abs(angularVelocity)>.002){
+  if(!active&&inertiaObject&&Math.abs(angularVelocity)>.002){
    const delta=angularVelocity*dt;
-   for(const mesh of objects)if(mesh.userData===undefined)continue;
+   inertiaObject.userData.yaw+=delta;
+   if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
    angularVelocity*=Math.exp(-dt*1.8);
-  }
+  }else if(!active&&Math.abs(angularVelocity)<=.002){angularVelocity=0;inertiaObject=null;}
   for(const mesh of objects){faceCamera(mesh);updateObjectView(mesh);}
   renderer.render(scene,camera);
  };
