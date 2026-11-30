@@ -1,0 +1,41 @@
+name: MiniVR Quest OpenXR
+on:
+  pull_request:
+    paths:
+      - 'quest-openxr/**'
+      - '.github/workflows/quest-openxr.yml'
+  push:
+    branches: [main, feat/quest3-openxr-native]
+    paths:
+      - 'quest-openxr/**'
+      - '.github/workflows/quest-openxr.yml'
+permissions:
+  contents: read
+jobs:
+  quest-debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Configure Android SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build Quest 3 OpenXR APK
+        working-directory: quest-openxr
+        run: gradle --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniVR-Quest3-OpenXR-debug
+          path: quest-openxr/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
