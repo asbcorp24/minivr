@@ -80,6 +80,13 @@ if(stage){
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const sectorSize=Math.PI*2/6;
  let active=null,inertiaObject=null,dragMode='none',lastX=0,lastY=0,lastMoveTime=0,angularVelocity=0;
+ let autoRotate=false,autoSpeed=.12;
+ const autoButton=document.querySelector('#object360-auto-rotate');
+ const autoSpeedInput=document.querySelector('#object360-auto-speed');
+ const syncAutoUI=()=>{if(autoButton){autoButton.setAttribute('aria-pressed',String(autoRotate));autoButton.textContent=autoRotate?'Ⅱ Остановить вращение':'▶ Автовращение';autoButton.classList.toggle('active',autoRotate);}};
+ autoButton?.addEventListener('click',()=>{autoRotate=!autoRotate;angularVelocity=0;inertiaObject=null;syncAutoUI();});
+ autoSpeedInput?.addEventListener('input',()=>{autoSpeed=Number(autoSpeedInput.value)||.12;});
+ syncAutoUI();
  function updateObjectView(mesh){
   // Six photos are discrete turntable views. Keep one view stable for most
   // of each 60-degree interval, physically yaw the image plane toward the
@@ -116,7 +123,7 @@ if(stage){
   return raycaster.intersectObjects(objects,false)[0]?.object||null;
  }
  renderer.domElement.addEventListener('pointerdown',e=>{
-  active=pick(e);dragMode=active?'object':'view';inertiaObject=active;
+  active=pick(e);dragMode=active?'object':'view';inertiaObject=active;if(active){autoRotate=false;syncAutoUI();}
   lastX=e.clientX;lastY=e.clientY;lastMoveTime=performance.now();angularVelocity=0;
   renderer.domElement.setPointerCapture(e.pointerId);
   renderer.domElement.style.cursor='grabbing';
@@ -147,7 +154,13 @@ if(stage){
  const animate=()=>{
   raf=requestAnimationFrame(animate);
   const now=performance.now(),dt=Math.min(.05,Math.max(0,(now-previousFrame)/1000));previousFrame=now;
-  if(!active&&inertiaObject&&Math.abs(angularVelocity)>.002){
+  if(autoRotate&&!active){
+   const delta=autoSpeed*dt;
+   for(const mesh of objects){mesh.userData.yaw+=delta;updateObjectView(mesh);}
+   // The environment follows the object at the same fixed ratio as manual rotation.
+   if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
+  }
+  if(!active&&inertiaObject&&Math.abs(angularVelocity)>.002&&!autoRotate){
    const delta=angularVelocity*dt;
    inertiaObject.userData.yaw+=delta;
    if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
