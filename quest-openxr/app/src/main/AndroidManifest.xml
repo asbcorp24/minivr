@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
-    <application android:label="MiniVR Quest" android:hasCode="false" android:allowBackup="false" android:usesCleartextTraffic="false">
+    <application android:label="MiniVR Quest" android:hasCode="true" android:allowBackup="false" android:usesCleartextTraffic="false">
         <activity
             android:name="android.app.NativeActivity"
             android:exported="true"
