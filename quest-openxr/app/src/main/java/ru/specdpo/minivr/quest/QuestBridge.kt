@@ -49,7 +49,13 @@ object QuestBridge {
         val catalog = JSONObject(catalogBytes.toString(Charsets.UTF_8))
         val panoramas = catalog.optJSONArray("panoramas") ?: return null
         if (panoramas.length() == 0) return null
-        val id = panoramas.getJSONObject(0).getInt("id")
+        val selected = (0 until panoramas.length()).asSequence()
+            .map { panoramas.getJSONObject(it) }
+            .firstOrNull {
+                it.optString("projection", "360") == "360" &&
+                    it.optString("stereo", "mono") == "mono"
+            } ?: return null
+        val id = selected.getInt("id")
         val cached = File(context.cacheDir, "quest-panorama-$id.jpg")
         if (!cached.exists() || cached.length() == 0L) {
             val detailBytes = get(URL(BASE + "api/mobile.php?action=panorama&id=$id"))
@@ -68,6 +74,11 @@ object QuestBridge {
                 temp.delete()
             }
         }
-        return BitmapFactory.decodeFile(cached.absolutePath)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(cached.absolutePath, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 8192 || bounds.outHeight / sample > 4096) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        return BitmapFactory.decodeFile(cached.absolutePath, options)
     }
 }
