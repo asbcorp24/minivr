@@ -33,43 +33,38 @@ if(stage){
 
  const allAngles=[0,45,90,135,180,225,270,315];
  const objects=[];
- const syncPrismFaces=group=>{const count=group.userData.viewCount,step=Math.PI*2/count,sector=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2)/step,activeIndex=Math.round(sector)%count,progress=sector-Math.floor(sector);for(const face of group.children){face.visible=face.userData.faceIndex===activeIndex;face.material.uniforms.viewProgress.value=progress;}};
  const faceVertexShader=`varying vec2 vUv;uniform sampler2D depthMap;uniform float depthAmount;
  void main(){vUv=uv;float d=texture2D(depthMap,uv).r;vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const faceFragmentShader=`varying vec2 vUv;uniform sampler2D photoMap;uniform sampler2D depthMap;uniform float parallaxStrength;uniform float viewProgress;
  void main(){float d=texture2D(depthMap,vUv).r;float phase=sin(viewProgress*3.14159265);float shift=(d-.5)*parallaxStrength*phase;vec2 uv=clamp(vUv+vec2(shift,0.0),vec2(.001),vec2(.999));vec4 color=texture2D(photoMap,uv);if(color.a<.02)discard;gl_FragColor=color;}`;
+ const legacyNames={0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'};
  for(const [index,cylinder] of (data.cylinders||[]).entries()){
   const viewCount=Number(cylinder.view_count)||6,angles=viewCount===4?[0,90,180,270]:viewCount===8?allAngles:[0,60,120,180,240,300],views=cylinder.views||{};
-  const viewKeys=angles.map(a=>String(a));
-  if(viewKeys.some(d=>!views[d]&&!views[({0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'})[d]])){if(status)status.textContent='В объекте «'+(cylinder.title||index+1)+'» отсутствует фотография одного из ракурсов';continue;}
+  const selected=angles.map(a=>({angle:a,view:views[String(a)]||views[legacyNames[a]]}));
+  if(selected.some(x=>!x.view)){if(status)status.textContent='В объекте «'+(cylinder.title||index+1)+'» отсутствует фотография одного из ракурсов';continue;}
   const group=new THREE.Group();
   group.userData.cylinderId=cylinder.id;group.userData.title=cylinder.title||('Объект '+(index+1));
-  group.userData.yaw=0;group.userData.viewCount=viewCount;group.userData.angularVelocity=0;
-  const scale=Number(cylinder.scale)||1;
-  const faceWidth=1.58*scale,faceHeight=1.58*scale;
-  const radius=faceWidth/(2*Math.sin(Math.PI/viewCount));
-  for(let i=0;i<viewCount;i++){
-   const d=viewKeys[i],legacy=({0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'})[d],view=views[d]||views[legacy];
-   const photo=loader.load(view.image_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки фото '+d+'° объекта '+(index+1);});
-   const depth=loader.load(view.depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки глубины '+d+'° объекта '+(index+1);});
-   setPhotoTexture(photo);setDepthTexture(depth);
-   const material=new THREE.ShaderMaterial({uniforms:{photoMap:{value:photo},depthMap:{value:depth},depthAmount:{value:.07},parallaxStrength:{value:.06},viewProgress:{value:0}},vertexShader:faceVertexShader,fragmentShader:faceFragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
-   const geometry=new THREE.PlaneGeometry(faceWidth,faceHeight,64,64);
-   const face=new THREE.Mesh(geometry,material);
-   const angle=THREE.MathUtils.degToRad(i*360/viewCount);
-   face.position.set(Math.sin(angle)*radius,0,Math.cos(angle)*radius);
-   face.rotation.y=angle;
-   face.userData.faceIndex=i;
-   face.userData.parentObject=group;
-   group.add(face);
+  group.userData.yaw=0;group.userData.viewCount=viewCount;group.userData.angularVelocity=0;group.userData.viewMaterials=[];
+  const scale=Number(cylinder.scale)||1,faceWidth=1.58*scale,faceHeight=1.58*scale;
+  const photoTextures=[],depthTextures=[];
+  for(const item of selected){
+   const photo=loader.load(item.view.image_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки фото '+item.angle+'° объекта '+(index+1);});
+   const depth=loader.load(item.view.depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки глубины '+item.angle+'° объекта '+(index+1);});
+   setPhotoTexture(photo);setDepthTexture(depth);photoTextures.push(photo);depthTextures.push(depth);
   }
-  const yaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0);
-  const pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0);
-  const distance=Number(cylinder.distance)||5;
+  const material=new THREE.ShaderMaterial({uniforms:{photoMap:{value:photoTextures[0]},depthMap:{value:depthTextures[0]},depthAmount:{value:.07},parallaxStrength:{value:.06},viewProgress:{value:0}},vertexShader:faceVertexShader,fragmentShader:faceFragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
+  const face=new THREE.Mesh(new THREE.PlaneGeometry(faceWidth,faceHeight,64,64),material);
+  face.userData.parentObject=group;group.add(face);
+  group.userData.photoTextures=photoTextures;group.userData.depthTextures=depthTextures;
+  const yaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0),pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0),distance=Number(cylinder.distance)||5;
   group.position.set(distance*Math.sin(yaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(yaw)*Math.cos(pitch));
-  syncPrismFaces(group);
-  scene.add(group);
-  objects.push(group);
+  const syncObjectView=()=>{
+   const count=group.userData.viewCount,step=Math.PI*2/count,turn=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2),sector=turn/step,index=Math.floor(sector+.5)%count,progress=sector-Math.floor(sector);
+   material.uniforms.photoMap.value=photoTextures[index];material.uniforms.depthMap.value=depthTextures[index];material.uniforms.viewProgress.value=progress;
+   face.rotation.y=group.userData.yaw;
+  };
+  group.userData.syncObjectView=syncObjectView;syncObjectView();
+  scene.add(group);objects.push(group);
  }
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const sectorSize=Math.PI*2/6;
@@ -103,7 +98,7 @@ if(stage){
    active.userData.yaw+=delta;
    angularVelocity=THREE.MathUtils.clamp(delta/dt,-.28,.28);
 
-   active.rotation.y=-active.userData.yaw;syncPrismFaces(active);
+   active.rotation.y=-active.userData.yaw;active.userData.syncObjectView();
   }else if(dragMode==='view'){
    camera.rotation.y-=dx*.005;
    camera.rotation.x=clamp(camera.rotation.x-dy*.005,-Math.PI/2+.02,Math.PI/2-.02);
@@ -131,7 +126,7 @@ if(stage){
 
    angularVelocity*=Math.exp(-dt*2.8);
   }else if(!active&&Math.abs(angularVelocity)<=.002){angularVelocity=0;inertiaObject=null;}
-  for(const mesh of objects){mesh.rotation.y=-mesh.userData.yaw;const count=mesh.userData.viewCount,step=Math.PI*2/count,sector=((mesh.userData.yaw% (Math.PI*2))+Math.PI*2)%(Math.PI*2)/step,progress=sector-Math.floor(sector);for(const face of mesh.children){face.material.uniforms.viewProgress.value=progress;}}
+  for(const mesh of objects){mesh.rotation.y=-mesh.userData.yaw;mesh.userData.syncObjectView();}
   renderer.render(scene,camera);
  };
  animate();
