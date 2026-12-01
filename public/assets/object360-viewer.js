@@ -37,17 +37,7 @@ if(stage){
  uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;uniform sampler2D depth6;uniform sampler2D depth7;
  uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;
  float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;if(i==5)return texture2D(depth5,uv).r;if(i==6)return texture2D(depth6,uv).r;return texture2D(depth7,uv).r;}
- void main(){vUv=uv;float da=readDepth(int(viewA),uv);float db=readDepth(int(viewB),uv);float d=mix(da,db,viewBlend);vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
- const fragmentShader=`varying vec2 vUv;
- uniform sampler2D photo0;uniform sampler2D photo1;uniform sampler2D photo2;uniform sampler2D photo3;uniform sampler2D photo4;uniform sampler2D photo5;uniform sampler2D photo6;uniform sampler2D photo7;
- uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;uniform sampler2D depth6;uniform sampler2D depth7;
- uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;uniform float viewProgress;uniform float viewStep;uniform float parallaxStrength;
- vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);if(i==5)return texture2D(photo5,uv);if(i==6)return texture2D(photo6,uv);return texture2D(photo7,uv);}
- float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;if(i==5)return texture2D(depth5,uv).r;if(i==6)return texture2D(depth6,uv).r;return texture2D(depth7,uv).r;}
- void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);
- float phase=sin(viewProgress*3.14159265);float signedDepthA=da-.5;float signedDepthB=db-.5;float shiftA=phase*signedDepthA*parallaxStrength;float shiftB=phase*signedDepthB*parallaxStrength;
- // Clamp the depth shift to the opaque silhouette. This prevents the
- // background from opening a hole when foreground pixels move sideways.
+ // Clamp depth reprojection to opaque pixels to avoid holes at the silhouette.
  vec2 safeParallaxUv(int photoIndex,vec2 baseUv,float shift){
   vec2 candidate=clamp(baseUv+vec2(shift,0.0),vec2(0.001),vec2(0.999));
   for(int attempt=0;attempt<5;attempt++){
@@ -57,6 +47,15 @@ if(stage){
   if(readPhoto(photoIndex,candidate).a<0.04)candidate=baseUv;
   return candidate;
  }
+ void main(){vUv=uv;float da=readDepth(int(viewA),uv);float db=readDepth(int(viewB),uv);float d=mix(da,db,viewBlend);vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
+ const fragmentShader=`varying vec2 vUv;
+ uniform sampler2D photo0;uniform sampler2D photo1;uniform sampler2D photo2;uniform sampler2D photo3;uniform sampler2D photo4;uniform sampler2D photo5;uniform sampler2D photo6;uniform sampler2D photo7;
+ uniform sampler2D depth0;uniform sampler2D depth1;uniform sampler2D depth2;uniform sampler2D depth3;uniform sampler2D depth4;uniform sampler2D depth5;uniform sampler2D depth6;uniform sampler2D depth7;
+ uniform float viewA;uniform float viewB;uniform float viewBlend;uniform float depthAmount;uniform float viewProgress;uniform float viewStep;uniform float parallaxStrength;
+ vec4 readPhoto(int i,vec2 uv){if(i==0)return texture2D(photo0,uv);if(i==1)return texture2D(photo1,uv);if(i==2)return texture2D(photo2,uv);if(i==3)return texture2D(photo3,uv);if(i==4)return texture2D(photo4,uv);if(i==5)return texture2D(photo5,uv);if(i==6)return texture2D(photo6,uv);return texture2D(photo7,uv);}
+ float readDepth(int i,vec2 uv){if(i==0)return texture2D(depth0,uv).r;if(i==1)return texture2D(depth1,uv).r;if(i==2)return texture2D(depth2,uv).r;if(i==3)return texture2D(depth3,uv).r;if(i==4)return texture2D(depth4,uv).r;if(i==5)return texture2D(depth5,uv).r;if(i==6)return texture2D(depth6,uv).r;return texture2D(depth7,uv).r;}
+ void main(){float da=readDepth(int(viewA),vUv);float db=readDepth(int(viewB),vUv);
+ float phase=sin(viewProgress*3.14159265);float signedDepthA=da-.5;float signedDepthB=db-.5;float shiftA=phase*signedDepthA*parallaxStrength;float shiftB=phase*signedDepthB*parallaxStrength;
  vec2 uvA=safeParallaxUv(int(viewA),vUv,shiftA);
  vec2 uvB=safeParallaxUv(int(viewB),vUv,shiftB);
  vec4 a=readPhoto(int(viewA),uvA);vec4 b=readPhoto(int(viewB),uvB);vec4 color=mix(a,b,viewBlend);
