@@ -69,9 +69,21 @@ if(stage){
    material.uniforms.photoMap.value=photoTextures[index];material.uniforms.depthMap.value=depthTextures[index];material.uniforms.viewProgress.value=progress;
    face.rotation.y=group.userData.yaw-placementYaw;
   };
-  group.userData.syncObjectView=syncObjectView;syncObjectView();
+  group.userData.syncObjectView=syncObjectView;
+  group.userData.applyLivePlacement=(p)=>{
+   const yaw=THREE.MathUtils.degToRad(Number(p.yaw)||0),pitch=THREE.MathUtils.degToRad(Number(p.pitch)||0),distance=Number(p.distance)||5;
+   group.position.set(distance*Math.sin(yaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(yaw)*Math.cos(pitch));
+   const initialScale=Number(cylinder.scale)||1,nextScale=Number(p.scale)||1;group.scale.setScalar(nextScale/initialScale);
+   face.rotation.y=group.userData.yaw-yaw;
+  };
+  syncObjectView();
   scene.add(group);objects.push(group);
  }
+ window.addEventListener('message',(event)=>{
+  if(event.origin!==location.origin||event.data?.type!=='object360:live-placement')return;
+  const p=event.data.placement||{},target=objects.find(o=>String(o.userData.cylinderId)===String(p.id));
+  if(target?.userData.applyLivePlacement)target.userData.applyLivePlacement(p);
+ });
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const sectorSize=Math.PI*2/6;
  let active=null,inertiaObject=null,dragMode='none',lastX=0,lastY=0,lastMoveTime=0,angularVelocity=0;
