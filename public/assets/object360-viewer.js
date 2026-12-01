@@ -140,7 +140,7 @@ if(stage){
    const delta=dx*.0045;
    active.userData.yaw+=delta;
    angularVelocity=THREE.MathUtils.clamp(delta/dt,-.28,.28);
-   if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
+
    updateObjectView(active);
   }else if(dragMode==='view'){
    camera.rotation.y-=dx*.005;
@@ -161,13 +161,12 @@ if(stage){
   if(autoRotate&&!active){
    const delta=autoSpeed*dt;
    for(const mesh of objects){mesh.userData.yaw+=delta;updateObjectView(mesh);}
-   // The environment follows the object at the same fixed ratio as manual rotation.
-   if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
+
   }
   if(!active&&inertiaObject&&Math.abs(angularVelocity)>.002&&!autoRotate){
    const delta=angularVelocity*dt;
    inertiaObject.userData.yaw+=delta;
-   if(environmentSphere)environmentSphere.rotation.y+=delta*.42;
+
    angularVelocity*=Math.exp(-dt*2.8);
   }else if(!active&&Math.abs(angularVelocity)<=.002){angularVelocity=0;inertiaObject=null;}
   for(const mesh of objects){faceCamera(mesh);updateObjectView(mesh);}
