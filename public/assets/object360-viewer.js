@@ -36,7 +36,7 @@ if(stage){
  const faceVertexShader=`varying vec2 vUv;uniform sampler2D depthMap;uniform float depthAmount;
  void main(){vUv=uv;float d=texture2D(depthMap,uv).r;vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const faceFragmentShader=`varying vec2 vUv;uniform sampler2D photoMap;uniform sampler2D depthMap;uniform float parallaxStrength;uniform float viewProgress;
- void main(){float d=texture2D(depthMap,vUv).r;float phase=sin(viewProgress*3.14159265);float shift=(d-.5)*parallaxStrength*phase;vec2 uv=clamp(vUv+vec2(shift,0.0),vec2(.001),vec2(.999));vec4 color=texture2D(photoMap,uv);if(color.a<.02)discard;gl_FragColor=color;}`;
+ void main(){float d=texture2D(depthMap,vUv).r;float phase=sin(viewProgress*6.2831853);float shift=(d-.5)*parallaxStrength*phase;vec2 uv=clamp(vUv+vec2(shift,0.0),vec2(.001),vec2(.999));vec4 color=texture2D(photoMap,uv);if(color.a<.02)discard;gl_FragColor=color;}`;
  const legacyNames={0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'};
  for(const [index,cylinder] of (data.cylinders||[]).entries()){
   const viewCount=Number(cylinder.view_count)||6,angles=viewCount===4?[0,90,180,270]:viewCount===8?allAngles:[0,60,120,180,240,300],views=cylinder.views||{};
@@ -59,7 +59,7 @@ if(stage){
   const yaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0),pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0),distance=Number(cylinder.distance)||5;
   group.position.set(distance*Math.sin(yaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(yaw)*Math.cos(pitch));
   const syncObjectView=()=>{
-   const count=group.userData.viewCount,step=Math.PI*2/count,turn=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2),sector=turn/step,index=Math.floor(sector+.5)%count,progress=sector-Math.floor(sector);
+   const count=group.userData.viewCount,step=Math.PI*2/count,turn=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2),sector=turn/step,index=Math.round(sector)%count,progress=abs(sector-floor(sector+.5));
    material.uniforms.photoMap.value=photoTextures[index];material.uniforms.depthMap.value=depthTextures[index];material.uniforms.viewProgress.value=progress;
    face.rotation.y=group.userData.yaw;
   };
