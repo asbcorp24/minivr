@@ -45,7 +45,7 @@ if(stage){
   const group=new THREE.Group();
   group.userData.cylinderId=cylinder.id;group.userData.title=cylinder.title||('Объект '+(index+1));
   group.userData.yaw=0;group.userData.viewCount=viewCount;group.userData.angularVelocity=0;group.userData.viewMaterials=[];
-  const scale=Number(cylinder.scale)||1,faceWidth=1.58*scale,faceHeight=1.58*scale;
+  const scale=Number(cylinder.scale)||1,firstView=selected[0].view,photoAspect=(Number(firstView.width)>0&&Number(firstView.height)>0)?Number(firstView.width)/Number(firstView.height):1,faceWidth=1.58*scale*Math.max(1,photoAspect),faceHeight=1.58*scale*Math.max(1,1/photoAspect);
   const photoTextures=[],depthTextures=[];
   for(const item of selected){
    const photo=loader.load(item.view.image_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки фото '+item.angle+'° объекта '+(index+1);});
@@ -56,12 +56,12 @@ if(stage){
   const face=new THREE.Mesh(new THREE.PlaneGeometry(faceWidth,faceHeight,64,64),material);
   face.userData.parentObject=group;group.add(face);
   group.userData.photoTextures=photoTextures;group.userData.depthTextures=depthTextures;
-  const yaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0),pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0),distance=Number(cylinder.distance)||5;
-  group.position.set(distance*Math.sin(yaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(yaw)*Math.cos(pitch));
+  const placementYaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0),pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0),distance=Number(cylinder.distance)||5;
+  group.position.set(distance*Math.sin(placementYaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(placementYaw)*Math.cos(pitch));
   const syncObjectView=()=>{
    const count=group.userData.viewCount,step=Math.PI*2/count,turn=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2),sector=turn/step,index=Math.round(sector)%count,progress=Math.abs(sector-Math.floor(sector+.5));
    material.uniforms.photoMap.value=photoTextures[index];material.uniforms.depthMap.value=depthTextures[index];material.uniforms.viewProgress.value=progress;
-   face.rotation.y=group.userData.yaw;
+   face.rotation.y=group.userData.yaw-placementYaw;
   };
   group.userData.syncObjectView=syncObjectView;syncObjectView();
   scene.add(group);objects.push(group);
