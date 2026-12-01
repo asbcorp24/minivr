@@ -19,7 +19,15 @@ if(stage){
  const setPhotoTexture=t=>{t.colorSpace=THREE.SRGBColorSpace;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.generateMipmaps=true;};
  const setDepthTexture=t=>{t.colorSpace=THREE.NoColorSpace;t.minFilter=THREE.LinearFilter;t.magFilter=THREE.LinearFilter;t.generateMipmaps=false;};
 
- let totalLoaded=0,totalExpected=1+(data.cylinders||[]).length*12,failed=false;
+ const allAngles=[0,45,90,135,180,225,270,315];
+ const legacyNames={0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'};
+ const expectedViews=(data.cylinders||[]).reduce((sum,cylinder)=>{
+  const count=Number(cylinder.view_count)||6;
+  const angles=count===4?[0,90,180,270]:count===8?allAngles:[0,60,120,180,240,300];
+  const views=cylinder.views||{};
+  return sum+angles.filter(angle=>views[String(angle)]||views[legacyNames[angle]]).length*2;
+ },0);
+ let totalLoaded=0,totalExpected=(data.environment?1:0)+expectedViews,failed=false;
  let environmentSphere=null;
  const markLoaded=()=>{totalLoaded++;if(status&&totalLoaded>=totalExpected&&!failed)status.hidden=true;};
  if(data.environment){
@@ -31,13 +39,11 @@ if(stage){
   environmentSphere=sphere;
  }else{failed=true;if(status)status.textContent='Не задана панорама окружения';}
 
- const allAngles=[0,45,90,135,180,225,270,315];
  const objects=[];
  const faceVertexShader=`varying vec2 vUv;uniform sampler2D depthMap;uniform float depthAmount;
  void main(){vUv=uv;float d=texture2D(depthMap,uv).r;vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const faceFragmentShader=`varying vec2 vUv;uniform sampler2D photoMap;uniform sampler2D depthMap;uniform float parallaxStrength;uniform float viewProgress;
  void main(){float d=texture2D(depthMap,vUv).r;float phase=sin(viewProgress*6.2831853);float shift=(d-.5)*parallaxStrength*phase;vec2 uv=clamp(vUv+vec2(shift,0.0),vec2(.001),vec2(.999));vec4 color=texture2D(photoMap,uv);if(color.a<0.18){uv=vUv;color=texture2D(photoMap,uv);}if(color.a<0.12)discard;gl_FragColor=color;}`;
- const legacyNames={0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'};
  for(const [index,cylinder] of (data.cylinders||[]).entries()){
   const viewCount=Number(cylinder.view_count)||6,angles=viewCount===4?[0,90,180,270]:viewCount===8?allAngles:[0,60,120,180,240,300],views=cylinder.views||{};
   const selected=angles.map(a=>({angle:a,view:views[String(a)]||views[legacyNames[a]]}));
