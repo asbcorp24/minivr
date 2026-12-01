@@ -21,7 +21,7 @@ if(stage){
 
  const allAngles=[0,45,90,135,180,225,270,315];
  const legacyNames={0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'};
- const expectedViews=(data.cylinders||[]).reduce((sum,cylinder)=>sum+Object.values(cylinder.views||{}).filter(v=>v&&v.image_path).length*2,0);
+ const expectedViews=(data.cylinders||[]).reduce((sum,cylinder)=>sum+Object.values(cylinder.views||{}).reduce((n,v)=>n+(v&&v.image_path?1:0)+(v&&v.depth_path?1:0),0),0);
  let totalLoaded=0,totalExpected=(data.environment?1:0)+expectedViews,failed=false;
  let environmentSphere=null;
  const markLoaded=()=>{totalLoaded++;if(status&&totalLoaded>=totalExpected&&!failed)status.hidden=true;};
