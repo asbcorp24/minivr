@@ -36,7 +36,7 @@ if(stage){
  const faceVertexShader=`varying vec2 vUv;uniform sampler2D depthMap;uniform float depthAmount;
  void main(){vUv=uv;float d=texture2D(depthMap,uv).r;vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const faceFragmentShader=`varying vec2 vUv;uniform sampler2D photoMap;uniform sampler2D depthMap;uniform float parallaxStrength;uniform float viewProgress;
- void main(){float d=texture2D(depthMap,vUv).r;float phase=sin(viewProgress*6.2831853);float shift=(d-.5)*parallaxStrength*phase;vec2 uv=clamp(vUv+vec2(shift,0.0),vec2(.001),vec2(.999));vec4 color=texture2D(photoMap,uv);if(color.a<.02)discard;gl_FragColor=color;}`;
+ void main(){float d=texture2D(depthMap,vUv).r;float phase=sin(viewProgress*6.2831853);float shift=(d-.5)*parallaxStrength*phase;vec2 uv=clamp(vUv+vec2(shift,0.0),vec2(.001),vec2(.999));vec4 color=texture2D(photoMap,uv);if(color.a<0.18){uv=vUv;color=texture2D(photoMap,uv);}if(color.a<0.12)discard;gl_FragColor=color;}`;
  const legacyNames={0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'};
  for(const [index,cylinder] of (data.cylinders||[]).entries()){
   const viewCount=Number(cylinder.view_count)||6,angles=viewCount===4?[0,90,180,270]:viewCount===8?allAngles:[0,60,120,180,240,300],views=cylinder.views||{};
