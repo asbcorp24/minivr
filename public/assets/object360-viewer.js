@@ -40,7 +40,9 @@ if(stage){
  void main(){vUv=uv;float d=texture2D(depthMap,uv).r;vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const faceFragmentShader=`varying vec2 vUv;uniform sampler2D photoMap;uniform sampler2D depthMap;uniform float parallaxStrength;uniform float viewProgress;
  void main(){float d=texture2D(depthMap,vUv).r;float phase=sin(viewProgress*6.2831853);float shift=(d-.5)*parallaxStrength*phase;vec2 uv=clamp(vUv+vec2(shift,0.0),vec2(.001),vec2(.999));vec4 color=texture2D(photoMap,uv);if(color.a<0.18){uv=vUv;color=texture2D(photoMap,uv);}if(color.a<0.12)discard;gl_FragColor=color;}`;
- for(const [index,cylinder] of (data.cylinders||[]).entries()){
+ console.info('[Object360 viewer] scene payload', {sceneId:data.id,cylinderCount:(data.cylinders||[]).length,environment:data.environment});
+for(const [index,cylinder] of (data.cylinders||[]).entries()){
+ console.info('[Object360 viewer] cylinder data', {index,id:cylinder.id,title:cylinder.title,viewCount:cylinder.view_count,position:{yaw:cylinder.yaw,pitch:cylinder.pitch,distance:cylinder.distance,scale:cylinder.scale},views:Object.entries(cylinder.views||{}).map(([angle,v])=>({angle,image:!!v?.image_path,depth:!!v?.depth_path,imagePath:v?.image_path,depthPath:v?.depth_path}))});
   const configuredCount=Number(cylinder.view_count)||6,configuredAngles=configuredCount===4?[0,90,180,270]:configuredCount===8?allAngles:[0,60,120,180,240,300],views=cylinder.views||{};
   let selected=configuredAngles.map(a=>({angle:a,view:views[String(a)]||views[legacyNames[a]]})).filter(x=>x.view&&x.view.image_path);
   if(!selected.length)selected=Object.entries(views).map(([key,view])=>({angle:Number(key),view})).filter(x=>Number.isFinite(x.angle)&&x.view?.image_path).sort((a,b)=>a.angle-b.angle);
@@ -76,14 +78,15 @@ if(stage){
    face.rotation.y=group.userData.yaw-yaw;
   };
   syncObjectView();
-  scene.add(group);objects.push(group);
+  scene.add(group);objects.push(group);console.info('[Object360 viewer] cylinder mesh created',{id:group.userData.cylinderId,selectedAngles:selected.map(v=>v.angle),position:group.position.toArray(),scale:group.scale.toArray(),faceWidth,faceHeight});
  }
  window.addEventListener('message',(event)=>{
   if(event.origin!==location.origin||event.data?.type!=='object360:live-placement')return;
   const p=event.data.placement||{},target=objects.find(o=>String(o.userData.cylinderId)===String(p.id));
-  if(target?.userData.applyLivePlacement)target.userData.applyLivePlacement(p);
+  console.debug('[Object360 viewer] live placement received',{placement:p,found:!!target,knownIds:objects.map(o=>o.userData.cylinderId)});
+  if(target?.userData.applyLivePlacement){target.userData.applyLivePlacement(p);console.debug('[Object360 viewer] live placement applied',{id:p.id,position:target.position.toArray(),scale:target.scale.toArray()});}else console.warn('[Object360 viewer] cylinder not found for live placement',p.id);
  });
- window.parent!==window&&window.parent.postMessage({type:'object360:viewer-ready'},location.origin);
+ if(window.parent!==window){console.info('[Object360 viewer] posting viewer-ready');window.parent.postMessage({type:'object360:viewer-ready'},location.origin);}
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const sectorSize=Math.PI*2/6;
  let active=null,inertiaObject=null,dragMode='none',lastX=0,lastY=0,lastMoveTime=0,angularVelocity=0;
