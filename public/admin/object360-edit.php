@@ -47,7 +47,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $dir=$root.'/edit-cylinder-'.(int)$cid;if(!is_dir($dir)&&!mkdir($dir,0755,true))fail('Не удалось создать каталог.');
     foreach($angles as $angle){$d=(string)$angle;$row=$existing[$d]??null;$paths=[];foreach(['image','depth'] as $kind){$key=$kind.'_'.$cid.'_'.$d;$file=$_FILES[$key]??null;if($file&&($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_NO_FILE){$name=storeImage($file,$dir,$kind==='depth'?[IMAGETYPE_PNG]:[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP]);$paths[$kind]='/uploads/objects360/'.basename($root).'/'.basename($dir).'/'.$name;}elseif($row){$paths[$kind]=$row[$kind.'_path'];}else fail('Загрузите фото и карту глубины для '.$d.'°');}
     $info=getimagesize(__DIR__.'/../'.ltrim($paths['image'],'/'));if(!$info)fail('Фото недоступно.');
-    $db->prepare('INSERT INTO object360_cylinder_views(cylinder_id,direction,image_path,depth_path,width,height) VALUES(?,?,?,?,?,?) ON CONFLICT(cylinder_id,direction) DO UPDATE SET image_path=excluded.image_path,depth_path=excluded.depth_path,width=excluded.width,height=excluded.height')->execute([(int)$cid,$d,$paths['image'],$paths['depth'],$info[0],$info[1]]);
+    if(isset($existing[$d])){
+      $db->prepare('UPDATE object360_cylinder_views SET image_path=?,depth_path=?,width=?,height=? WHERE cylinder_id=? AND direction=?')->execute([$paths['image'],$paths['depth'],$info[0],$info[1],(int)$cid,$d]);
+    }else{
+      $db->prepare('INSERT INTO object360_cylinder_views(cylinder_id,direction,image_path,depth_path,width,height) VALUES(?,?,?,?,?,?)')->execute([(int)$cid,$d,$paths['image'],$paths['depth'],$info[0],$info[1]]);
+    }
     }
     $db->prepare('UPDATE object360_cylinders SET view_count=? WHERE id=? AND scene_id=?')->execute([$count,(int)$cid,$id]);
    }
