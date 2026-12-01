@@ -33,6 +33,7 @@ if(stage){
 
  const allAngles=[0,45,90,135,180,225,270,315];
  const objects=[];
+ const syncPrismFaces=group=>{const count=group.userData.viewCount,step=Math.PI*2/count,sector=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2)/step,activeIndex=Math.round(sector)%count,progress=sector-Math.floor(sector);for(const face of group.children){face.visible=face.userData.faceIndex===activeIndex;face.material.uniforms.viewProgress.value=progress;}};
  const faceVertexShader=`varying vec2 vUv;uniform sampler2D depthMap;uniform float depthAmount;
  void main(){vUv=uv;float d=texture2D(depthMap,uv).r;vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const faceFragmentShader=`varying vec2 vUv;uniform sampler2D photoMap;uniform sampler2D depthMap;uniform float parallaxStrength;uniform float viewProgress;
@@ -66,6 +67,7 @@ if(stage){
   const pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0);
   const distance=Number(cylinder.distance)||5;
   group.position.set(distance*Math.sin(yaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(yaw)*Math.cos(pitch));
+  syncPrismFaces(group);
   scene.add(group);
   objects.push(group);
  }
@@ -101,7 +103,7 @@ if(stage){
    active.userData.yaw+=delta;
    angularVelocity=THREE.MathUtils.clamp(delta/dt,-.28,.28);
 
-   active.rotation.y=-active.userData.yaw;
+   active.rotation.y=-active.userData.yaw;syncPrismFaces(active);
   }else if(dragMode==='view'){
    camera.rotation.y-=dx*.005;
    camera.rotation.x=clamp(camera.rotation.x-dy*.005,-Math.PI/2+.02,Math.PI/2-.02);
