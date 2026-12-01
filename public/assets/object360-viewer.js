@@ -101,7 +101,7 @@ if(stage){
    active.userData.yaw+=delta;
    angularVelocity=THREE.MathUtils.clamp(delta/dt,-.28,.28);
 
-   active.rotation.y=active.userData.yaw;
+   active.rotation.y=-active.userData.yaw;
   }else if(dragMode==='view'){
    camera.rotation.y-=dx*.005;
    camera.rotation.x=clamp(camera.rotation.x-dy*.005,-Math.PI/2+.02,Math.PI/2-.02);
@@ -129,7 +129,7 @@ if(stage){
 
    angularVelocity*=Math.exp(-dt*2.8);
   }else if(!active&&Math.abs(angularVelocity)<=.002){angularVelocity=0;inertiaObject=null;}
-  for(const mesh of objects){mesh.rotation.y=mesh.userData.yaw;}
+  for(const mesh of objects){mesh.rotation.y=-mesh.userData.yaw;const count=mesh.userData.viewCount,step=Math.PI*2/count,sector=((mesh.userData.yaw% (Math.PI*2))+Math.PI*2)%(Math.PI*2)/step,progress=sector-Math.floor(sector);for(const face of mesh.children){face.material.uniforms.viewProgress.value=progress;}}
   renderer.render(scene,camera);
  };
  animate();
