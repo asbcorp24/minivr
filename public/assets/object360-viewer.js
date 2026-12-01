@@ -79,33 +79,6 @@ if(stage){
  autoButton?.addEventListener('click',()=>{autoRotate=!autoRotate;angularVelocity=0;inertiaObject=null;syncAutoUI();});
  autoSpeedInput?.addEventListener('input',()=>{autoSpeed=Number(autoSpeedInput.value)||.12;});
  syncAutoUI();
- function updateObjectView(mesh){
-  // Six photos are discrete turntable views. Keep one view stable for most
-  // of each 60-degree interval, physically yaw the image plane toward the
-  // next camera position, then perform a short crossfade at the hand-off.
-  const count=mesh.userData.viewCount||6;
-  const step=Math.PI*2/count;
-  const angle=((mesh.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2);
-  // Keep a stable, ordered pair: 0->90->180->270 (or 45-degree steps).
-  // The old nearest-sector logic reversed A/B at the midpoint, briefly
-  // displaying the previous side and making the object appear to swap sides.
-  const sector=angle/step;
-  const a=Math.floor(sector)%count;
-  const b=(a+1)%count;
-  const progress=sector-Math.floor(sector);
-  const transitionStart=.985;
-  const blend=THREE.MathUtils.smoothstep(progress,transitionStart,1);
-  // The photographic plane remains camera-facing; the view sequence itself
-  // carries the turntable rotation without mirroring/reversing adjacent sides.
-  mesh.userData.planeYaw=0;
-  mesh.material.uniforms.viewA.value=a;
-  mesh.material.uniforms.viewB.value=b;
-  mesh.material.uniforms.viewBlend.value=blend;
-  // Small depth-based image shift peaks halfway between two real views and returns to zero at each captured angle.
-  mesh.material.uniforms.viewProgress.value=progress;
-  mesh.material.uniforms.viewStep.value=step;
- }
- function faceCamera(mesh){mesh.quaternion.copy(camera.quaternion);mesh.rotateY(mesh.userData.planeYaw||0);}
  function pick(e){
   const rect=renderer.domElement.getBoundingClientRect();
   pointer.x=((e.clientX-rect.left)/rect.width)*2-1;
@@ -128,7 +101,7 @@ if(stage){
    active.userData.yaw+=delta;
    angularVelocity=THREE.MathUtils.clamp(delta/dt,-.28,.28);
 
-   updateObjectView(active);
+   active.rotation.y=active.userData.yaw;
   }else if(dragMode==='view'){
    camera.rotation.y-=dx*.005;
    camera.rotation.x=clamp(camera.rotation.x-dy*.005,-Math.PI/2+.02,Math.PI/2-.02);
