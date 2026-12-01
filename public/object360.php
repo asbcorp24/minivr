@@ -1,8 +1,10 @@
 <?php
 declare(strict_types=1);
+session_start();
 require_once __DIR__.'/../src/db.php';
 $db=db();$id=(int)($_GET['id']??0);
-$q=$db->prepare('SELECT * FROM objects360 WHERE id=? AND published=1');$q->execute([$id]);$scene=$q->fetch();
+$adminPreview=(($_GET['preview']??'')==='1' && ($_SESSION['admin']??false));
+$q=$db->prepare('SELECT * FROM objects360 WHERE id=?'.($adminPreview?'':' AND published=1'));$q->execute([$id]);$scene=$q->fetch();
 if(!$scene){http_response_code(404);exit('Панорама не найдена');}
 $cq=$db->prepare('SELECT * FROM object360_cylinders WHERE scene_id=? ORDER BY sort_order,id');$cq->execute([$id]);$cylinders=$cq->fetchAll();
 $viewQ=$db->prepare('SELECT direction,image_path,depth_path,width,height FROM object360_cylinder_views WHERE cylinder_id=?');
