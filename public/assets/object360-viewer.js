@@ -59,7 +59,7 @@ if(stage){
   const yaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0),pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0),distance=Number(cylinder.distance)||5;
   group.position.set(distance*Math.sin(yaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(yaw)*Math.cos(pitch));
   const syncObjectView=()=>{
-   const count=group.userData.viewCount,step=Math.PI*2/count,turn=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2),sector=turn/step,index=Math.round(sector)%count,progress=abs(sector-floor(sector+.5));
+   const count=group.userData.viewCount,step=Math.PI*2/count,turn=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2),sector=turn/step,index=Math.round(sector)%count,progress=Math.abs(sector-Math.floor(sector+.5));
    material.uniforms.photoMap.value=photoTextures[index];material.uniforms.depthMap.value=depthTextures[index];material.uniforms.viewProgress.value=progress;
    face.rotation.y=group.userData.yaw;
   };
