@@ -58,7 +58,7 @@ if(stage){
    const depth=loader.load(item.view.depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки глубины '+item.angle+'° объекта '+(index+1);});
    setPhotoTexture(photo);setDepthTexture(depth);photoTextures.push(photo);depthTextures.push(depth);
   }
-  const material=new THREE.ShaderMaterial({uniforms:{photoMap:{value:photoTextures[0]},depthMap:{value:depthTextures[0]},depthAmount:{value:0},parallaxStrength:{value:0},viewProgress:{value:0}},vertexShader:faceVertexShader,fragmentShader:faceFragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
+  const material=new THREE.ShaderMaterial({uniforms:{photoMap:{value:photoTextures[0]},depthMap:{value:depthTextures[0]},depthAmount:{value:.025},parallaxStrength:{value:0},viewProgress:{value:0}},vertexShader:faceVertexShader,fragmentShader:faceFragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
   const face=new THREE.Mesh(new THREE.PlaneGeometry(faceWidth,faceHeight,64,64),material);
   face.userData.parentObject=group;group.add(face);
   group.userData.photoTextures=photoTextures;group.userData.depthTextures=depthTextures;
