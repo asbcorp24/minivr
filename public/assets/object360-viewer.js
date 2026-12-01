@@ -84,6 +84,7 @@ if(stage){
   const p=event.data.placement||{},target=objects.find(o=>String(o.userData.cylinderId)===String(p.id));
   if(target?.userData.applyLivePlacement)target.userData.applyLivePlacement(p);
  });
+ window.parent!==window&&window.parent.postMessage({type:'object360:viewer-ready'},location.origin);
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const sectorSize=Math.PI*2/6;
  let active=null,inertiaObject=null,dragMode='none',lastX=0,lastY=0,lastMoveTime=0,angularVelocity=0;
