@@ -21,12 +21,7 @@ if(stage){
 
  const allAngles=[0,45,90,135,180,225,270,315];
  const legacyNames={0:'front',60:'right',120:'back',180:'left',240:'top',300:'bottom'};
- const expectedViews=(data.cylinders||[]).reduce((sum,cylinder)=>{
-  const count=Number(cylinder.view_count)||6;
-  const angles=count===4?[0,90,180,270]:count===8?allAngles:[0,60,120,180,240,300];
-  const views=cylinder.views||{};
-  return sum+angles.filter(angle=>views[String(angle)]||views[legacyNames[angle]]).length*2;
- },0);
+ const expectedViews=(data.cylinders||[]).reduce((sum,cylinder)=>sum+Object.values(cylinder.views||{}).reduce((n,v)=>n+(v&&v.image_path?1:0)+(v&&v.depth_path?1:0),0),0);
  let totalLoaded=0,totalExpected=(data.environment?1:0)+expectedViews,failed=false;
  let environmentSphere=null;
  const markLoaded=()=>{totalLoaded++;if(status&&totalLoaded>=totalExpected&&!failed)status.hidden=true;};
@@ -40,14 +35,17 @@ if(stage){
  }else{failed=true;if(status)status.textContent='Не задана панорама окружения';}
 
  const objects=[];
+ const neutralDepth=new THREE.DataTexture(new Uint8Array([128,128,128,255]),1,1,THREE.RGBAFormat);neutralDepth.needsUpdate=true;setDepthTexture(neutralDepth);
  const faceVertexShader=`varying vec2 vUv;uniform sampler2D depthMap;uniform float depthAmount;
  void main(){vUv=uv;float d=texture2D(depthMap,uv).r;vec3 p=position;p.z+=(d-.5)*depthAmount;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
  const faceFragmentShader=`varying vec2 vUv;uniform sampler2D photoMap;uniform sampler2D depthMap;uniform float parallaxStrength;uniform float viewProgress;
  void main(){float d=texture2D(depthMap,vUv).r;float phase=sin(viewProgress*6.2831853);float shift=(d-.5)*parallaxStrength*phase;vec2 uv=clamp(vUv+vec2(shift,0.0),vec2(.001),vec2(.999));vec4 color=texture2D(photoMap,uv);if(color.a<0.18){uv=vUv;color=texture2D(photoMap,uv);}if(color.a<0.12)discard;gl_FragColor=color;}`;
  for(const [index,cylinder] of (data.cylinders||[]).entries()){
-  const viewCount=Number(cylinder.view_count)||6,angles=viewCount===4?[0,90,180,270]:viewCount===8?allAngles:[0,60,120,180,240,300],views=cylinder.views||{};
-  const selected=angles.map(a=>({angle:a,view:views[String(a)]||views[legacyNames[a]]}));
-  if(selected.some(x=>!x.view)){if(status)status.textContent='В объекте «'+(cylinder.title||index+1)+'» отсутствует фотография одного из ракурсов';continue;}
+  const configuredCount=Number(cylinder.view_count)||6,configuredAngles=configuredCount===4?[0,90,180,270]:configuredCount===8?allAngles:[0,60,120,180,240,300],views=cylinder.views||{};
+  let selected=configuredAngles.map(a=>({angle:a,view:views[String(a)]||views[legacyNames[a]]})).filter(x=>x.view&&x.view.image_path);
+  if(!selected.length)selected=Object.entries(views).map(([key,view])=>({angle:Number(key),view})).filter(x=>Number.isFinite(x.angle)&&x.view?.image_path).sort((a,b)=>a.angle-b.angle);
+  if(!selected.length){if(status)status.textContent='В объекте «'+(cylinder.title||index+1)+'» нет загруженных фотографий';continue;}
+  const viewCount=selected.length;
   const group=new THREE.Group();
   group.userData.cylinderId=cylinder.id;group.userData.title=cylinder.title||('Объект '+(index+1));
   group.userData.yaw=0;group.userData.viewCount=viewCount;group.userData.angularVelocity=0;group.userData.viewMaterials=[];
@@ -55,8 +53,8 @@ if(stage){
   const photoTextures=[],depthTextures=[];
   for(const item of selected){
    const photo=loader.load(item.view.image_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки фото '+item.angle+'° объекта '+(index+1);});
-   const depth=loader.load(item.view.depth_path,markLoaded,undefined,()=>{failed=true;if(status)status.textContent='Ошибка загрузки глубины '+item.angle+'° объекта '+(index+1);});
-   setPhotoTexture(photo);setDepthTexture(depth);photoTextures.push(photo);depthTextures.push(depth);
+   const depth=item.view.depth_path?loader.load(item.view.depth_path,markLoaded,undefined,()=>{if(status)status.textContent='Не удалось загрузить карту глубины '+item.angle+'°; используется нейтральная глубина';}):neutralDepth;
+   setPhotoTexture(photo);if(depth!==neutralDepth)setDepthTexture(depth);photoTextures.push(photo);depthTextures.push(depth);
   }
   const material=new THREE.ShaderMaterial({uniforms:{photoMap:{value:photoTextures[0]},depthMap:{value:depthTextures[0]},depthAmount:{value:.025},parallaxStrength:{value:0},viewProgress:{value:0}},vertexShader:faceVertexShader,fragmentShader:faceFragmentShader,transparent:true,depthWrite:true,side:THREE.DoubleSide});
   const face=new THREE.Mesh(new THREE.PlaneGeometry(faceWidth,faceHeight,64,64),material);
@@ -65,8 +63,9 @@ if(stage){
   const placementYaw=THREE.MathUtils.degToRad(Number(cylinder.yaw)||0),pitch=THREE.MathUtils.degToRad(Number(cylinder.pitch)||0),distance=Number(cylinder.distance)||5;
   group.position.set(distance*Math.sin(placementYaw)*Math.cos(pitch),distance*Math.sin(pitch),-distance*Math.cos(placementYaw)*Math.cos(pitch));
   const syncObjectView=()=>{
-   const count=group.userData.viewCount,step=Math.PI*2/count,turn=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2),sector=turn/step,index=Math.round(sector)%count,progress=Math.abs(sector-Math.floor(sector+.5));
-   material.uniforms.photoMap.value=photoTextures[index];material.uniforms.depthMap.value=depthTextures[index];material.uniforms.viewProgress.value=progress;
+   const turn=((group.userData.yaw%(Math.PI*2))+Math.PI*2)%(Math.PI*2);let index=0,best=Infinity;
+   selected.forEach((item,i)=>{const a=THREE.MathUtils.degToRad(item.angle),d=Math.abs(Math.atan2(Math.sin(turn-a),Math.cos(turn-a)));if(d<best){best=d;index=i;}});
+   material.uniforms.photoMap.value=photoTextures[index];material.uniforms.depthMap.value=depthTextures[index];material.uniforms.viewProgress.value=0;
    face.rotation.y=group.userData.yaw-placementYaw;
   };
   group.userData.syncObjectView=syncObjectView;
