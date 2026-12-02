@@ -18,8 +18,10 @@ if($_SERVER['REQUEST_METHOD']==='POST'){if(isset($_POST['save_tour'])&&$edit){$c
   $points=parseGuidedScenePoints((string)($_POST['guidedPoints']??'[]'));
   $sceneAudio=parseTourSceneAudio((string)($_POST['scene_audio']??''));
   [$geoLat,$geoLng]=parseTourGeoCoordinates((string)($_POST['geo_lat']??''),(string)($_POST['geo_lng']??''));
-  $q=$db->prepare("UPDATE tour_scenes SET title=?,duration_seconds=?,guided_points=?,scene_audio=?,geo_lat=?,geo_lng=? WHERE id=? AND tour_id=?");
-  $q->execute([trim($_POST['scene_title']),($_POST['duration_seconds']??'')===''?null:max(0,min(3600,(int)$_POST['duration_seconds'])),json_encode($points,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$sceneAudio,$geoLat,$geoLng,(int)$_POST['scene_id'],$edit]);
+  $view=[];foreach(['start_yaw'=>[-180,180],'start_pitch'=>[-85,85],'start_fov'=>[30,95]] as $key=>$bounds){$v=$_POST[$key]??'';if($v===''){$view[]=null;continue;}if(!is_numeric($v)||!is_finite((float)$v)||(float)$v<$bounds[0]||(float)$v>$bounds[1])throw new RuntimeException('Некорректный стартовый вид');$view[]=(float)$v;}
+  if(count(array_filter($view,static fn($v)=>$v!==null))!==0&&in_array(null,$view,true))throw new RuntimeException('Укажите все параметры стартового вида.');
+  $q=$db->prepare("UPDATE tour_scenes SET title=?,duration_seconds=?,guided_points=?,scene_audio=?,geo_lat=?,geo_lng=?,start_yaw=?,start_pitch=?,start_fov=? WHERE id=? AND tour_id=?");
+  $q->execute([trim($_POST['scene_title']),($_POST['duration_seconds']??'')===''?null:max(0,min(3600,(int)$_POST['duration_seconds'])),json_encode($points,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$sceneAudio,$geoLat,$geoLng,...$view,(int)$_POST['scene_id'],$edit]);
   header('Location:?edit='.$edit);exit;
  }catch(Throwable $error){$sceneError=$error->getMessage();}
 }if(isset($_POST['create'])){$slug=preg_replace('/[^a-z0-9]+/','-',strtolower($_POST['slug']?:bin2hex(random_bytes(4))));$q=$db->prepare("INSERT INTO tours(title,slug,description,published) VALUES(?,?,?,1)");$q->execute([trim($_POST['title']),$slug,trim($_POST['description'])]);header('Location:?edit='.$db->lastInsertId());exit;}if(isset($_POST['add_scene'])){
@@ -128,7 +130,7 @@ document.getElementById('tour-copy-link')?.addEventListener('click',async()=>{
  <a data-tour-geo-view href="https://www.openstreetmap.org/?mlat=<?=rawurlencode((string)($s['geo_lat']??''))?>&amp;mlon=<?=rawurlencode((string)($s['geo_lng']??''))?>" target="_blank" rel="noopener noreferrer" <?php if($s['geo_lat']===null||$s['geo_lng']===null):?>hidden<?php endif;?>>Проверить на карте ↗</a>
  <small>После выбора точки нажмите «Сохранить сцену».</small>
 </div>
-<button class="scene-save-button" title="Сохранить сцену, координаты и точки">✓ СОХРАНИТЬ СЦЕНУ</button></form>
+<details><summary>Стартовый вид камеры</summary><div data-start-view data-panorama="<?=(int)$s['panorama_id']?>"><label>Yaw <input type="number" name="start_yaw" min="-180" max="180" step="any" value="<?=htmlspecialchars((string)($s['start_yaw']??''))?>"></label><label>Pitch <input type="number" name="start_pitch" min="-85" max="85" step="any" value="<?=htmlspecialchars((string)($s['start_pitch']??''))?>"></label><label>FOV <input type="number" name="start_fov" min="30" max="95" step="any" value="<?=htmlspecialchars((string)($s['start_fov']??''))?>"></label><button type="button" data-start-pick>Настроить стартовый вид</button><button type="button" data-start-clear>Сбросить</button><small>После выбора нажмите «Сохранить сцену».</small></div></details><button class="scene-save-button" title="Сохранить сцену, координаты и точки">✓ СОХРАНИТЬ СЦЕНУ</button></form>
 <small><?=$s['hotspot_count']?> HOTSPOTS<?=$tourRow['start_scene_id']==$s['id']?' · START':''?></small>
 <div class="scene-actions"><a href="?edit=<?=$edit?>&move=<?=$s['id']?>&dir=up">↑</a><a href="?edit=<?=$edit?>&move=<?=$s['id']?>&dir=down">↓</a><a href="/admin/hotspots.php?scene=<?=$s['id']?>">ТОЧКИ</a><a class="danger" onclick="return confirm('Удалить сцену?')" href="?edit=<?=$edit?>&delete_scene=<?=$s['id']?>">×</a></div>
 </div></article><?php endforeach;?></div>
@@ -156,4 +158,4 @@ document.getElementById('tour-copy-link')?.addEventListener('click',async()=>{
 <script src="/assets/vendor/leaflet/leaflet.js?v=<?=filemtime(__DIR__.'/../assets/vendor/leaflet/leaflet.js')?>" defer></script>
 <script src="/assets/tour-geo-picker.js?v=<?=filemtime(__DIR__.'/../assets/tour-geo-picker.js')?>" defer></script>
 <?php endif;?>
-<script src="/assets/scene-audio-editor.js?v=<?=filemtime(__DIR__.'/../assets/scene-audio-editor.js')?>" defer></script><script src="/assets/guided-points-editor.js?v=<?=filemtime(__DIR__.'/../assets/guided-points-editor.js')?>" defer></script><script src="/assets/tour-builder.js?v=<?=filemtime(__DIR__.'/../assets/tour-builder.js')?>" defer></script></body></html>
+<script src="/assets/scene-audio-editor.js?v=<?=filemtime(__DIR__.'/../assets/scene-audio-editor.js')?>" defer></script><script src="/assets/guided-points-editor.js?v=<?=filemtime(__DIR__.'/../assets/guided-points-editor.js')?>" defer></script><script src="/assets/tour-builder.js?v=<?=filemtime(__DIR__.'/../assets/tour-builder.js')?>" defer></script><script src="/assets/tour-start-view.js?v=<?=filemtime(__DIR__.'/../assets/tour-start-view.js')?>" defer></script></body></html>
