@@ -351,6 +351,20 @@ try{
  throw error;
 }
 let cardboard=false,lon=0,lat=0,down=false,x0=0,y0=0,lon0=0,lat0=0,orientation=false,leftMesh,rightMesh,seamRotationPaused=false,rotationDirection=1;
+function applySceneStartView(item){
+ if(!item||item.start_yaw==null||item.start_pitch==null||item.start_fov==null)return;
+ const values=[item.start_yaw,item.start_pitch,item.start_fov].map(Number);
+ if(!values.every(Number.isFinite))return;
+ lon=values[0];lat=THREE.MathUtils.clamp(values[1],-85,85);camera.fov=THREE.MathUtils.clamp(values[2],30,95);camera.updateProjectionMatrix();
+}
+applySceneStartView(tourData.scenes[tourData.current]);
+if(root.dataset.startPicker==='1'){
+ const params=new URLSearchParams(location.search);
+ applySceneStartView({start_yaw:params.get('yaw'),start_pitch:params.get('pitch'),start_fov:params.get('fov')});
+ effectSettings.rotation=false;
+ const b=document.createElement('button');b.textContent='Сохранить этот ракурс';b.style.cssText='position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:10000;padding:14px;background:#126e82;color:white;border:1px solid white;border-radius:8px';
+ b.onclick=()=>{window.opener?.postMessage({type:'minivr:start-view',yaw:((lon%360+540)%360)-180,pitch:lat,fov:camera.fov},location.origin);window.close();};document.body.append(b);
+}
 const cardboardStereo=new THREE.StereoCamera();cardboardStereo.eyeSep=.064;
 const legacyVREffect=new VREffect(renderer);const legacyVRControls=new VRControls(camera);let legacyVRDisplay=null,legacyCardboard=false;
 const ViewerMode=Object.freeze({DESKTOP:'desktop',CARDBOARD:'cardboard',WEBXR:'webxr'});
@@ -1540,6 +1554,7 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
   document.body.classList.remove('scene-loading');
  }else installPanorama(texture);
  tourData.current=nextTour.current??-1;
+ applySceneStartView(nextTour.scenes?.[tourData.current]);
  tourData.title=nextTour.title||'';tourData.description=nextTour.description||'';
  guidedPoints=sceneNarrationPoints();
  guidedEnabled=!!tour&&guidedPoints.length>0;
