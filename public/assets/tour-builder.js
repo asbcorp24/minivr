@@ -83,6 +83,22 @@
   picker.addEventListener('change',sync);
   form.querySelector('[data-pano-all]').addEventListener('click',()=>{cards.filter(card=>!card.hidden).forEach(card=>box(card).checked=true);sync();});
   form.querySelector('[data-pano-clear]').addEventListener('click',()=>{cards.forEach(card=>box(card).checked=false);sync();});
+  const sort=form.querySelector('[data-pano-sort]');
+  const collator=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
+  function sortCards(){
+   const mode=sort?.value||'name-asc';
+   cards.sort((a,b)=>{
+    const id=Number(a.dataset.panoId)-Number(b.dataset.panoId);
+    const name=collator.compare(a.dataset.panoTitle,b.dataset.panoTitle);
+    const date=(a.dataset.panoDate||'').localeCompare(b.dataset.panoDate||'');
+    if(mode==='date-desc')return -date||-id;
+    if(mode==='date-asc')return date||id;
+    return (mode==='name-desc'?-name:name)||id;
+   });
+   cards.forEach(card=>picker.appendChild(card));
+  }
+  sort?.addEventListener('change',sortCards);
+  sortCards();
   const search=form.querySelector('[data-pano-search]');
   search.addEventListener('input',()=>{const q=search.value.trim().toLocaleLowerCase();cards.forEach(card=>{card.hidden=!card.dataset.panoTitle.toLocaleLowerCase().includes(q);card.style.display=card.hidden?'none':'';});});
   sync();
