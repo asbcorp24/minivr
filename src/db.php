@@ -232,6 +232,9 @@ function db(): PDO
         $db->exec('ALTER TABLE tour_scenes ADD COLUMN duration_seconds INTEGER DEFAULT NULL');
     }
     // Positions belong to tour stops, so shared panorama assets stay reusable.
+    foreach (['start_yaw','start_pitch','start_fov'] as $column) {
+        if (!in_array($column, $sceneColumns, true)) $db->exec("ALTER TABLE tour_scenes ADD COLUMN $column REAL DEFAULT NULL");
+    }
     if (!in_array('geo_lat', $sceneColumns, true)) {
         $db->exec('ALTER TABLE tour_scenes ADD COLUMN geo_lat REAL DEFAULT NULL');
     }

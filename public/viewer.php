@@ -5,6 +5,8 @@ $tour=(int)($_GET['tour']??0);
 $sceneId=(int)($_GET['scene']??0);
 $embedToken=(string)($_GET['embed']??'');
 $embedded=$embedToken!=='';
+$startPicker=($_GET['start_picker']??'')==='1';
+if($startPicker){session_start();if(!($_SESSION['admin']??false)){http_response_code(403);exit('Admin only');}}
 if($embedded){
     require_once __DIR__.'/../src/embed-links.php';
     $embedLink=resolveEmbedToken(db(),$embedToken);
@@ -27,7 +29,7 @@ try{db()->exec('ALTER TABLE tour_scenes ADD COLUMN duration_seconds INTEGER DEFA
 if($tour&&$sceneId){
     $q=db()->prepare("SELECT h.*,ts.panorama_id target_panorama_id FROM hotspots h LEFT JOIN tour_scenes ts ON ts.id=h.target_scene_id WHERE h.scene_id=?");
     $q->execute([$sceneId]);$hotspots=$q->fetchAll();
-    $sql="SELECT ts.id,ts.panorama_id,COALESCE(ts.title,p.title) title,p.image,p.preview,p.description,p.effects,ts.duration_seconds,ts.guided_points,ts.scene_audio,ts.geo_lat,ts.geo_lng FROM tour_scenes ts JOIN panoramas p ON p.id=ts.panorama_id WHERE ts.tour_id=?";
+    $sql="SELECT ts.id,ts.panorama_id,COALESCE(ts.title,p.title) title,p.image,p.preview,p.description,p.effects,ts.duration_seconds,ts.guided_points,ts.scene_audio,ts.geo_lat,ts.geo_lng,ts.start_yaw,ts.start_pitch,ts.start_fov FROM tour_scenes ts JOIN panoramas p ON p.id=ts.panorama_id WHERE ts.tour_id=?";
     // A valid embed token grants access to unpublished tour scenes as well.
     $q=db()->prepare($sql.' ORDER BY ts.sort_order,ts.id');
     $q->execute([$tour]);$tourScenes=$q->fetchAll();
@@ -52,7 +54,7 @@ if($tour&&$sceneId){
 <link rel="stylesheet" href="/assets/viewer.css?v=<?=filemtime(__DIR__.'/assets/viewer.css')?>">
 </head><body class="scene-loading<?=$embedded?' embedded':''?>">
 <div id="loader"><div class="loader-ring"></div><b>MINI VR</b><span>LOADING IMMERSIVE SCENE</span></div>
-<div id="viewer" data-back="<?=htmlspecialchars($tour?'/tour.php?id='.$tour:'/',ENT_QUOTES,'UTF-8')?>" data-embed-token="<?=htmlspecialchars($embedToken,ENT_QUOTES,'UTF-8')?>" data-effects="<?=htmlspecialchars($p['effects']??'{}',ENT_QUOTES,'UTF-8')?>" data-3d-objects="<?=htmlspecialchars(json_encode($panoramaObjects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),ENT_QUOTES,'UTF-8')?>" data-image="<?=htmlspecialchars($p['image'],ENT_QUOTES,'UTF-8')?>" data-tiles="<?=($p['projection']??'360')==='360'&&($p['stereo']??'mono')==='mono'&&is_file(__DIR__.'/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json')?htmlspecialchars('/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json',ENT_QUOTES,'UTF-8'):''?>" data-title="<?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?>" data-projection="<?=htmlspecialchars($p['projection']??'360',ENT_QUOTES,'UTF-8')?>" data-stereo="<?=htmlspecialchars($p['stereo']??'mono',ENT_QUOTES,'UTF-8')?>" data-tour="<?=$tour?>" data-scene="<?=$sceneId?>" data-music-track="<?=(int)(json_decode($p['effects']??'{}',true)['musicTrackId']??0)?>"></div>
+<div id="viewer" data-start-picker="<?=$startPicker?1:0?>" data-back="<?=htmlspecialchars($tour?'/tour.php?id='.$tour:'/',ENT_QUOTES,'UTF-8')?>" data-embed-token="<?=htmlspecialchars($embedToken,ENT_QUOTES,'UTF-8')?>" data-effects="<?=htmlspecialchars($p['effects']??'{}',ENT_QUOTES,'UTF-8')?>" data-3d-objects="<?=htmlspecialchars(json_encode($panoramaObjects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),ENT_QUOTES,'UTF-8')?>" data-image="<?=htmlspecialchars($p['image'],ENT_QUOTES,'UTF-8')?>" data-tiles="<?=($p['projection']??'360')==='360'&&($p['stereo']??'mono')==='mono'&&is_file(__DIR__.'/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json')?htmlspecialchars('/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json',ENT_QUOTES,'UTF-8'):''?>" data-title="<?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?>" data-projection="<?=htmlspecialchars($p['projection']??'360',ENT_QUOTES,'UTF-8')?>" data-stereo="<?=htmlspecialchars($p['stereo']??'mono',ENT_QUOTES,'UTF-8')?>" data-tour="<?=$tour?>" data-scene="<?=$sceneId?>" data-music-track="<?=(int)(json_decode($p['effects']??'{}',true)['musicTrackId']??0)?>"></div>
 <script id="tour-data" type="application/json"><?=json_encode(['scenes'=>$tourScenes,'current'=>$currentIndex,'title'=>$p['title'],'description'=>$p['description']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG)?></script>
 <script id="hotspots-data" type="application/json"><?=json_encode($hotspots,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG)?></script>
 <div id="top">
