@@ -46,22 +46,13 @@ try {
     if(!panoramaCreateThumbnails($newUrl))throw new RuntimeException('Ошибка создания миниатюр.');
     $tileDir=__DIR__.'/../tiles/'.pathinfo($newName,PATHINFO_FILENAME);
     if(($p['projection']??'360')==='360'&&$stereo==='mono'&&$nw>=2048&&abs($nw/$nh-2)<=.03&&!buildPanoramaTiles($newPath,$tileDir))throw new RuntimeException('Ошибка создания тайлов.');
-    // Keep a private backup outside the public upload directory and orphan cleanup.
-    $backupDir=dirname(DB_PATH).'/panorama-resize-backups';
-    if(!is_dir($backupDir)&&!mkdir($backupDir,0700,true)&&!is_dir($backupDir))throw new RuntimeException('Ошибка создания резервной папки.');
-    $backup=$backupDir.'/'.$id.'-'.$name;
-    if(!is_file($backup)){
-        $tmp=$backup.'.'.bin2hex(random_bytes(6)).'.tmp';
-        if(!copy($source,$tmp)||!rename($tmp,$backup)){@unlink($tmp);throw new RuntimeException('Ошибка резервного копирования.');}
-        @chmod($backup,0600);
-    }
     $preview=panoramaThumbnailUrl($newUrl,'card');
     $up=$db->prepare('UPDATE panoramas SET image=?,preview=? WHERE id=? AND image=?');
     $up->execute([$newUrl,$preview,$id,$url]);
     if($up->rowCount()!==1)throw new RuntimeException('Панорама изменилась. Обновите страницу.');
     $committed=true;
     panoramaRemoveUnreferenced($db,$url);
-    echo json_encode(['ok'=>true,'message'=>"Разрешение уменьшено: ${w}×${h} → ${nw}×${nh}. Оригинал сохранён в резервной папке."],JSON_UNESCAPED_UNICODE);
+    echo json_encode(['ok'=>true,'message'=>"Разрешение уменьшено: ${w}×${h} → ${nw}×${nh}."],JSON_UNESCAPED_UNICODE);
 }catch(Throwable $e){
     if(!$committed){if($newPath)@unlink($newPath);if($newUrl)panoramaRemoveThumbnails($newUrl);if($tileDir)panoramaRemoveTileTree($tileDir);}
     http_response_code(422);echo json_encode(['ok'=>false,'error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);
