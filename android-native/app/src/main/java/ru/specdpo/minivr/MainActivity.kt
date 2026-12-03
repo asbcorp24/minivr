@@ -72,7 +72,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun orientationHint(): String = if (gyro) orientationSource else
-        rotationTypes.firstNotNullOfOrNull { sensors.getDefaultSensor(it)?.name }
+        rotationTypes.mapNotNull { sensors.getDefaultSensor(it)?.name }.firstOrNull()
             ?: if (sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null)
                 if (sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null) "Акселерометр + магнитометр" else "Только наклон; горизонтально — пальцем"
             else "Нет датчика ориентации"
