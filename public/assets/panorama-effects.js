@@ -1,6 +1,6 @@
 import * as THREE from '/assets/vendor/three/three.module.js';
 import {createFireworks} from './fireworks-particles.js';
-import {createParticleEmitters} from './particle-emitters.js?v=2';
+import {createParticleEmitters} from './particle-emitters.js?v=3';
 export function createPanoramaEffects(scene,settings){
  const rows=Array.isArray(settings?.particleEmitters)?settings.particleEmitters.slice(0,8):[];
  const natural=rows.filter(e=>typeof e?.type==='string'&&e.type.startsWith('legacy-'));

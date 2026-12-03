@@ -3,7 +3,7 @@ import {createPanorama3DObjects} from '/assets/panorama-3d-objects.js';
 import {createEnvironment} from '/assets/panorama-environment.js';
 import {createMoonlight} from '/assets/panorama-moonlight.js';
 import {createAtmosphere} from '/assets/panorama-atmosphere.js';
-import {createPanoramaEffects} from '/assets/panorama-effects.js?v=3';
+import {createPanoramaEffects} from '/assets/panorama-effects.js?v=4';
 import {createTiledPanorama} from '/assets/tiled-panorama.js';
 import {seamBlurAmount,installPanoramaSeamShader} from '/assets/panorama-seam-blur.js';
 import {seamViewportPenetration} from '/assets/seam-visibility.js';
