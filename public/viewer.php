@@ -64,7 +64,7 @@ if($tour&&$sceneId){
 <div id="viewer-help"><b>ОСМОТРИТЕСЬ ВОКРУГ</b><span>Перетаскивайте изображение или выберите режим VR</span></div>
 <div id="controls">
 <?php if(!$embedded):?><button id="offline-save" type="button" title="Сохранить панораму для просмотра без интернета">↓ OFFLINE</button><?php endif;?>
-<button id="gyro">GYRO</button><button id="cardboard">▣ CARDBOARD</button><button id="vr">VR</button><button id="full">⛶</button></div>
+<button id="gyro">GYRO</button><button id="cardboard" hidden style="display:none!important">▣ CARDBOARD</button><button id="vr">VR</button><button id="full">⛶</button></div>
 <div id="hotspot-modal"><button id="hotspot-close">×</button><small id="hotspot-modal-type"></small><h2 id="hotspot-modal-title"></h2><div id="hotspot-modal-content"></div></div><div id="reticle"><i></i></div>
 <script src="/assets/vendor/webvr/webvr-polyfill.min.js"></script>
 <script>window.__miniVRPolyfill=window.WebVRPolyfill?new window.WebVRPolyfill({ROTATE_INSTRUCTIONS_DISABLED:true,PROVIDE_MOBILE_VRDISPLAY:true}):null;</script>
