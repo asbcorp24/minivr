@@ -2,8 +2,12 @@ import * as THREE from '/assets/vendor/three/three.module.js';
 import {createFireworks} from './fireworks-particles.js';
 import {createParticleEmitters} from './particle-emitters.js';
 export function createPanoramaEffects(scene,settings){
- const legacy=createLegacyEffects(scene,settings),emitters=createParticleEmitters(scene,settings);
- return {update(...args){legacy.update(...args);emitters.update(...args)},dispose(){legacy.dispose();emitters.dispose()}};
+ const rows=Array.isArray(settings?.particleEmitters)?settings.particleEmitters.slice(0,8):[];
+ const natural=rows.filter(e=>typeof e?.type==='string'&&e.type.startsWith('legacy-'));
+ const systems=natural.map(e=>createLegacyEffects(scene,{...settings,...e,particles:e.type.slice(7)}));
+ if(!settings?.unifiedParticles)systems.unshift(createLegacyEffects(scene,settings));
+ systems.push(createParticleEmitters(scene,{...settings,particleEmitters:rows.filter(e=>!natural.includes(e))}));
+ return {update(...args){for(const s of systems)s.update(...args)},dispose(){for(const s of systems)s.dispose()}};
 }
 function createLegacyEffects(scene,settings){
  if(settings?.particles==='fireworks')return createFireworks(scene,settings);
