@@ -51,7 +51,9 @@ data class NativeSceneEffects(
     val floatingDensity: Float = 0f,
     val fireflyDensity: Float = 0f,
     val fogHeight: Float = -3f,
-    val rotationSpeed: Float = 0f
+    val rotationSpeed: Float = 0f,
+    val emitters: List<NativeEmitter> = emptyList(),
+    val unifiedParticles: Boolean = false
 ) {
     companion object {
         fun from(settings: JSONObject): NativeSceneEffects {
@@ -124,7 +126,8 @@ data class NativeSceneEffects(
                 floatingDensity = if (settings.optBoolean("floatingLeaves")) amount("floatingDensity", 40.0) else 0f,
                 fireflyDensity = if (settings.optBoolean("fireflies")) amount("fireflyDensity", 30.0) else 0f,
                 fogHeight = settings.optDouble("fogHeight", -3.0).toFloat().coerceIn(-10f, 10f),
-                rotationSpeed = if (settings.optBoolean("rotation")) velocity("rotationSpeed") else 0f
+                rotationSpeed = if (settings.optBoolean("rotation")) velocity("rotationSpeed") else 0f,
+                emitters = NativeEmitter.parse(settings), unifiedParticles = settings.optBoolean("unifiedParticles")
             )
         }
 
