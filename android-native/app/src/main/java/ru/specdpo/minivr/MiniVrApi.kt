@@ -38,7 +38,10 @@ data class SceneEntry(
     val lng: Double?,
     val tilesManifest: String?,
     val preview: String? = null,
-    val objects: List<Panorama3DObject> = emptyList()
+    val objects: List<Panorama3DObject> = emptyList(),
+    val startYaw: Float? = null,
+    val startPitch: Float? = null,
+    val startFov: Float? = null
 )
 
 data class TileLevel(val number: Int, val width: Int, val height: Int, val columns: Int, val rows: Int)
@@ -160,7 +163,10 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
         if (row.isNull("geo_lng")) null else row.optDouble("geo_lng"),
         row.audioUrl("tiles_manifest"),
         row.audioUrl("preview"),
-        parseObjects(row.optJSONArray("objects"))
+        parseObjects(row.optJSONArray("objects")),
+        row.optDouble("start_yaw").takeIf { it.isFinite() && it in -180.0..180.0 }?.toFloat(),
+        row.optDouble("start_pitch").takeIf { it.isFinite() && it in -85.0..85.0 }?.toFloat(),
+        row.optDouble("start_fov").takeIf { it.isFinite() && it in 30.0..95.0 }?.toFloat()
     )
 
     fun panorama(id: Int): SceneEntry {
