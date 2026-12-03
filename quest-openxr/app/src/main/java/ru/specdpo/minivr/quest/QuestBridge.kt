@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object QuestBridge {
     private const val BASE = "https://vr.specdpo.ru/"
+    @Volatile private var lastLoadError = ""
 
     private fun get(url: URL): ByteArray {
         require(url.protocol == "https") { "MiniVR media must use HTTPS" }
@@ -140,6 +141,11 @@ object QuestBridge {
 
     @JvmStatic
     fun loadCatalogBitmap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
+        lastLoadError = "Не удалось открыть панораму. Выберите другую сцену."
+        return try { loadSelectedBitmap(context, requestedIndex, sceneIndex, isTour).also { if(it != null) lastLoadError = "" } }
+        catch(e: Exception) { lastLoadError = "Ошибка загрузки: " + (e.message ?: "нет связи"); android.util.Log.e("MiniVRQuest",lastLoadError,e); null }
+    }
+    private fun loadSelectedBitmap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
         if (!isTour) {
             val ids = panoramaIds()
             if (ids.isEmpty()) return null
@@ -313,8 +319,8 @@ object QuestBridge {
         }.getOrDefault(if (isTour) "Экскурсия" else "Панорама")
         canvas.drawText("MINIVR  /  QUEST 3", 118f, 120f, accent)
         canvas.drawText(if (isTour) "Выбор экскурсии" else "Выбор панорамы", 118f, 190f, title)
-        canvas.drawText(itemTitle.take(38), 118f, 268f, body)
-        canvas.drawText(if (ids.isEmpty()) "Каталог пока пуст" else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
+        canvas.drawText((lastLoadError.ifBlank { itemTitle }).take(46), 118f, 268f, body)
+        canvas.drawText(if (ids.isEmpty()) "Нет материалов или связи с сервером" else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
         body.textSize = 25f
         canvas.drawText("Левый стик ↑/↓ — панорамы или экскурсии", 118f, 394f, body)
         canvas.drawText("Правый стик ←/→ — листать   Курок — открыть   B — закрыть", 118f, 432f, body)
