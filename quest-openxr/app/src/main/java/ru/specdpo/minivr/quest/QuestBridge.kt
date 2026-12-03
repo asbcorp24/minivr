@@ -21,6 +21,24 @@ import java.util.concurrent.ConcurrentHashMap
 object QuestBridge {
     private const val BASE = "https://vr.specdpo.ru/"
     @Volatile private var lastLoadError = ""
+    @Volatile private var catalogSnapshot: JSONObject? = null
+    @Volatile private var catalogStatus = "Загрузка каталога…"
+    private val catalogLoading = java.util.concurrent.atomic.AtomicBoolean(false)
+    @JvmStatic fun startCatalog() {
+        if (!catalogLoading.compareAndSet(false, true)) return
+        catalogStatus = "Загрузка каталога…"
+        Thread {
+            try {
+                val data = JSONObject(get(URL(BASE + "api/mobile.php?action=catalog")).toString(Charsets.UTF_8))
+                cachedPanoramaIds = null; cachedTourIds = null
+                catalogSnapshot = data
+                catalogStatus = "Каталог загружен"
+            } catch (e: Exception) {
+                catalogStatus = "Ошибка связи. B — повторить"
+                android.util.Log.e("MiniVRQuest", "Catalogue request failed", e)
+            } finally { catalogLoading.set(false) }
+        }.start()
+    }
 
     private fun get(url: URL): ByteArray {
         require(url.protocol == "https") { "MiniVR media must use HTTPS" }
@@ -68,7 +86,7 @@ object QuestBridge {
 
     private fun panoramaIds(): List<Int> {
         cachedPanoramaIds?.let { return it }
-        val catalog = JSONObject(get(URL(BASE + "api/mobile.php?action=catalog")).toString(Charsets.UTF_8))
+        val catalog = catalogSnapshot ?: return emptyList()
         val rows = catalog.optJSONArray("panoramas") ?: return emptyList()
         val ids = (0 until rows.length()).mapNotNull { index ->
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
@@ -87,7 +105,7 @@ object QuestBridge {
 
     private fun tourIds(): List<Int> {
         cachedTourIds?.let { return it }
-        val catalog = JSONObject(get(URL(BASE + "api/mobile.php?action=catalog")).toString(Charsets.UTF_8))
+        val catalog = catalogSnapshot ?: return emptyList()
         val rows = catalog.optJSONArray("tours") ?: return emptyList()
         val ids = (0 until rows.length()).mapNotNull { i ->
             rows.optJSONObject(i)?.optInt("id")?.takeIf { it > 0 }
@@ -307,20 +325,16 @@ object QuestBridge {
         }
         val ids = runCatching { if (isTour) tourIds() else panoramaIds() }.getOrDefault(emptyList())
         val safeIndex = if (ids.isEmpty()) 0 else ((selectedIndex % ids.size) + ids.size) % ids.size
-        val itemTitle = runCatching {
-            if (ids.isEmpty()) if (isTour) "Нет опубликованных экскурсий" else "Нет опубликованных панорам"
-            else if (isTour) {
-                val id = ids[safeIndex]
-                tourJson(id).optJSONObject("tour")?.optString("title", "Экскурсия $id") ?: "Экскурсия $id"
-            } else {
-                val id = ids[safeIndex]
-                panoramaJson(id).optString("title", "Панорама $id")
-            }
-        }.getOrDefault(if (isTour) "Экскурсия" else "Панорама")
+        val rows = catalogSnapshot?.optJSONArray(if (isTour) "tours" else "panoramas")
+        val selectedId = ids.getOrNull(safeIndex)
+        val itemTitle = if (selectedId == null) catalogStatus else
+            (0 until (rows?.length() ?: 0)).mapNotNull { rows?.optJSONObject(it) }
+                .firstOrNull { it.optInt("id") == selectedId }?.optString("title")
+                ?: "Материал $selectedId"
         canvas.drawText("MINIVR  /  QUEST 3", 118f, 120f, accent)
         canvas.drawText(if (isTour) "Выбор экскурсии" else "Выбор панорамы", 118f, 190f, title)
         canvas.drawText((lastLoadError.ifBlank { itemTitle }).take(46), 118f, 268f, body)
-        canvas.drawText(if (ids.isEmpty()) "Нет материалов или связи с сервером" else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
+        canvas.drawText(if (ids.isEmpty()) catalogStatus else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
         body.textSize = 25f
         canvas.drawText("Левый стик ↑/↓ — панорамы или экскурсии", 118f, 394f, body)
         canvas.drawText("Правый стик ←/→ — листать   Курок — открыть   B — закрыть", 118f, 432f, body)
