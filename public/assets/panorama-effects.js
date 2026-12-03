@@ -1,6 +1,11 @@
 import * as THREE from '/assets/vendor/three/three.module.js';
 import {createFireworks} from './fireworks-particles.js';
+import {createParticleEmitters} from './particle-emitters.js';
 export function createPanoramaEffects(scene,settings){
+ const legacy=createLegacyEffects(scene,settings),emitters=createParticleEmitters(scene,settings);
+ return {update(...args){legacy.update(...args);emitters.update(...args)},dispose(){legacy.dispose();emitters.dispose()}};
+}
+function createLegacyEffects(scene,settings){
  if(settings?.particles==='fireworks')return createFireworks(scene,settings);
  let type=['rain','snow','leaves','insects','dust','birds','bubbles'].includes(settings?.particles)?settings.particles:'none';
  const density=Math.max(0,Math.min(100,Number(settings?.density)||0));
