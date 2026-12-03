@@ -271,7 +271,8 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
     fun showCatalog(items: List<Item>, onSelect: (Item) -> Unit) {
         val tours = items.count { it.group == "tour" }
         val panoramas = items.count { it.group == "panorama" }
-        var category = items.firstOrNull { it.selected }?.group ?: if (tours > 0) "tour" else "panorama"
+        val cached = items.count { it.group == "cache" }
+        var category = items.firstOrNull { it.selected }?.group ?: if (tours > 0) "tour" else if (panoramas > 0) "panorama" else "cache"
         var searchTerm = ""
         lateinit var layout: Layout
         val tabs = LinearLayout(activity).apply {
@@ -280,6 +281,7 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
         }
         var toursButton: Button? = null
         var panoramasButton: Button? = null
+        var cacheButton: Button? = null
         fun refresh() {
             val visible = items.filter { it.group == category &&
                 it.title.contains(searchTerm, ignoreCase = true) }
@@ -289,6 +291,8 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
                 if (category == "tour") cyan else MiniVrStyle.line, if (category == "tour") 2 else 1)
             panoramasButton?.background = shape(if (category == "panorama") selectedCard else card,
                 if (category == "panorama") cyan else MiniVrStyle.line, if (category == "panorama") 2 else 1)
+            cacheButton?.background = shape(if (category == "cache") selectedCard else card, if (category == "cache") cyan else MiniVrStyle.line, if (category == "cache") 2 else 1)
+            cacheButton?.setTextColor(if (category == "cache") cyan else MiniVrStyle.muted)
             toursButton?.setTextColor(if (category == "tour") cyan else MiniVrStyle.muted)
             panoramasButton?.setTextColor(if (category == "panorama") cyan else MiniVrStyle.muted)
         }
@@ -301,6 +305,8 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
         panoramasButton = action("ПАНОРАМЫ · $panoramas") { category = "panorama"; refresh() }
         tabs.addView(toursButton, LinearLayout.LayoutParams(0, dp(55), 1f).apply { rightMargin = dp(6) })
         tabs.addView(panoramasButton, LinearLayout.LayoutParams(0, dp(55), 1f).apply { leftMargin = dp(6) })
+        cacheButton = action("КЭШ · $cached") { category = "cache"; refresh() }
+        tabs.addView(cacheButton, LinearLayout.LayoutParams(0, dp(55), 1f).apply { leftMargin = dp(6) })
         layout.root.addView(tabs, 3)
         refresh()
     }
