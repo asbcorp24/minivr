@@ -159,6 +159,37 @@ object QuestBridge {
 
     // Keep useful source resolution for the native tessellated depth renderer.
     // Bound memory on Quest: maximum 2048x1024, preserving the original aspect ratio.
+    @JvmStatic
+    fun emitterData(index:Int, sceneIndex:Int, isTour:Boolean):FloatArray = runCatching {
+        val scene=if(isTour) tourScene(index,sceneIndex)?.second else panoramaDetailForIndex(index)
+        val fx=scene?.optJSONObject("effects") ?: JSONObject()
+        val rows=mutableListOf<JSONObject>()
+        if(!fx.optBoolean("unifiedParticles") && fx.optString("particles","none")!="none"){
+            rows.add(JSONObject(fx.toString()).put("type","legacy-"+fx.optString("particles")))
+        }
+        fx.optJSONArray("particleEmitters")?.let{a->for(i in 0 until minOf(8,a.length()))a.optJSONObject(i)?.let{rows.add(it)}}
+        val out=mutableListOf<Float>()
+        for(e in rows.take(8)){
+            val type=e.optString("type")
+            val legacy=type.startsWith("legacy-")
+            if(type !in setOf("dust","meteor","plasma","vortex","debris","jet","nebula","flight","brownian","bacteria","virus","blood","synapse","cytoplasm","diffusion","legacy-rain","legacy-snow","legacy-leaves","legacy-insects","legacy-dust","legacy-birds","legacy-bubbles"))continue
+            fun n(key:String,d:Float,lo:Float,hi:Float)=e.optDouble(key,d.toDouble()).toFloat().let{if(it.isFinite())it.coerceIn(lo,hi)else d}
+            fun rgb(key:String,d:Int):List<Float>{val v=e.optString(key).removePrefix("#").toIntOrNull(16)?.takeIf{it in 0..0xffffff}?:d;return listOf(((v shr 16) and 255)/255f,((v shr 8) and 255)/255f,(v and 255)/255f)}
+            val mode=when(type){"vortex","plasma"->1;"meteor","jet","blood","synapse","cytoplasm"->2;"flight"->3;"diffusion"->4;"brownian"->5;"legacy-rain","legacy-snow","legacy-leaves"->6;"legacy-bubbles"->7;else->0}
+            val shape=when(type){"bacteria","meteor","jet"->1;"blood"->2;"virus"->3;"legacy-leaves"->4;"legacy-rain"->5;"legacy-bubbles"->6;"legacy-birds","legacy-insects"->7;else->0}
+            val glow=if(!legacy&&e.optBoolean("glowEnabled"))n("glowIntensity",60f,0f,100f)/100f else 0f
+            out.addAll(listOf(if(legacy)n("density",35f,0f,100f)*2f else n("count",300f,1f,2000f),mode.toFloat(),shape.toFloat(),n("speed",1f,0f,8f),if(legacy).18f else n("size",.08f,.01f,2f),n("radius",12f,1f,100f),n("yaw",0f,-180f,180f),n("pitch",0f,-90f,90f),n("distance",0f,0f,250f),if(legacy)n("opacity",80f,10f,100f)/100f else n("opacity",.7f,0f,1f),n("chaos",1f,0f,4f)))
+            out.addAll(rgb("color",if(type=="legacy-leaves")0xc08a36 else 0xa8dfff))
+            out.addAll(listOf(glow,if(glow>0f)1f+n("glowRadius",17f,0f,100f)*.015f else 1f,n("glowPulse",0f,0f,100f)/100f,n("glowPulseSpeed",1f,0f,5f),if(glow>0f&&e.optBoolean("glowAdditive"))1f else 0f))
+            out.addAll(rgb("glowColor",0xbc78ff))
+        }
+        out.toFloatArray()
+    }.getOrDefault(FloatArray(0))
+    private fun panoramaDetailForIndex(index:Int):JSONObject? {
+        val ids=panoramaIds();if(ids.isEmpty())return null
+        return panoramaJson(ids[Math.floorMod(index,ids.size)])
+    }
+
     private fun prepareDepthBitmap(source: Bitmap): Bitmap {
         val scale = minOf(1.0, 2048.0 / source.width, 1024.0 / source.height)
         val width = (source.width * scale).toInt().coerceAtLeast(1)
