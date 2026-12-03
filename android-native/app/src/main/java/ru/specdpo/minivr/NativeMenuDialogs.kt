@@ -268,7 +268,9 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
         }
     }
 
-    fun showCatalog(items: List<Item>, onSelect: (Item) -> Unit) {
+    fun showCatalog(initialItems: List<Item>, onRefresh: (((Result<List<Item>>) -> Unit) -> Unit), onSelect: (Item) -> Unit) {
+        var items = initialItems
+        var status = ""
         val tours = items.count { it.group == "tour" }
         val panoramas = items.count { it.group == "panorama" }
         val cached = items.count { it.group == "cache" }
@@ -285,7 +287,10 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
         fun refresh() {
             val visible = items.filter { it.group == category &&
                 it.title.contains(searchTerm, ignoreCase = true) }
-            layout.caption.text = "${visible.size} материалов · открывайте панорамы и экскурсии"
+            layout.caption.text = "${visible.size} материалов" + if (status.isBlank()) "" else " · $status"
+            toursButton?.text = "ЭКСКУРСИИ · ${items.count { it.group == "tour" }}"
+            panoramasButton?.text = "ПАНОРАМЫ · ${items.count { it.group == "panorama" }}"
+            cacheButton?.text = "КЭШ · ${items.count { it.group == "cache" }}"
             drawRows(layout.list, layout.dialog, visible, onSelect)
             toursButton?.background = shape(if (category == "tour") selectedCard else card,
                 if (category == "tour") cyan else MiniVrStyle.line, if (category == "tour") 2 else 1)
@@ -308,6 +313,27 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
         cacheButton = action("КЭШ · $cached") { category = "cache"; refresh() }
         tabs.addView(cacheButton, LinearLayout.LayoutParams(0, dp(55), 1f).apply { leftMargin = dp(6) })
         layout.root.addView(tabs, 3)
+        lateinit var reload: Button
+        reload = action("⟳  Обновить каталог") {
+            reload.isEnabled = false
+            reload.text = "Обновление…"
+            status = "Загрузка с сервера"
+            refresh()
+            onRefresh { result ->
+                if (layout.dialog.isShowing) {
+                    result.onSuccess { updated ->
+                        val old = items.filter { it.group != "cache" }.map { it.group to it.id }.toSet()
+                        val added = updated.count { it.group != "cache" && (it.group to it.id) !in old }
+                        items = updated
+                        status = if (added > 0) "Новых: $added" else "Новых материалов нет"
+                    }.onFailure { status = "Нет обновления: ошибка связи" }
+                    reload.isEnabled = true
+                    reload.text = "⟳  Обновить каталог"
+                    refresh()
+                }
+            }
+        }
+        layout.root.addView(reload, 4, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) })
         refresh()
     }
 

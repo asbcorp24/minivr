@@ -286,7 +286,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun showCatalogEntries(cached: List<CatalogEntry>) {
+    private fun catalogItems(cached: List<CatalogEntry>): List<NativeMenuDialogs.Item> {
         val entries = catalog.map { item ->
             NativeMenuDialogs.Item(
                 item.id, item.title,
@@ -303,7 +303,21 @@ class MainActivity : Activity(), SensorEventListener {
             NativeMenuDialogs.Item(item.id, item.title, item.description.ifBlank { "Сохранённая панорама" },
                 "КЭШ", "cache", false, null)
         }
-        menus.showCatalog(entries + offline) { item ->
+        return entries + offline
+    }
+
+    private fun showCatalogEntries(cached: List<CatalogEntry>) {
+        menus.showCatalog(catalogItems(cached), onRefresh = { complete ->
+            thread(name = "MiniVR-catalog-refresh") {
+                val result = runCatching { api.catalog(requireNetwork = true) }
+                val refreshedCache = runCatching { api.cachedPanoramas() }.getOrDefault(cached)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    result.onSuccess { catalog = it }
+                    complete(result.map { catalogItems(refreshedCache) })
+                }
+            }
+        }) { item ->
             if (item.group == "tour") openTour(item.id) else openPanorama(item.id, item.group == "cache")
         }
     }

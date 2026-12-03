@@ -92,13 +92,13 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
         }
     }
 
-    private fun json(path: String, offline: Boolean = false): JSONObject {
+    private fun json(path: String, offline: Boolean = false, requireNetwork: Boolean = false): JSONObject {
         if (!imageCache.exists()) imageCache.mkdirs()
         val key = digest(path)
         val cached = File(imageCache, "$key.json")
         if (offline) return JSONObject(cached.readText())
         try {
-            val request = connection(path)
+            val request = connection(path).apply { if (requireNetwork) { useCaches = false; setRequestProperty("Cache-Control", "no-cache") } }
             val content = try {
                 check(request.responseCode == 200) { "HTTP ${request.responseCode}" }
                 request.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -111,7 +111,7 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
             } finally { tmp.delete() }
             return result
         } catch (network: IOException) {
-            if (cached.exists()) return JSONObject(cached.readText())
+            if (!requireNetwork && cached.exists()) return JSONObject(cached.readText())
             throw network
         }
     }
@@ -119,8 +119,9 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
     private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
-    fun catalog(): List<CatalogEntry> {
-        val data = json("api/mobile.php?action=catalog")
+    fun catalog(requireNetwork: Boolean = false): List<CatalogEntry> {
+        val data = json("api/mobile.php?action=catalog", requireNetwork = requireNetwork)
+        require(data.optJSONArray("tours") != null && data.optJSONArray("panoramas") != null) { "Некорректный каталог" }
         val entries = mutableListOf<CatalogEntry>()
         for ((field, isTour) in listOf("tours" to true, "panoramas" to false)) {
             val items = data.optJSONArray(field) ?: continue
