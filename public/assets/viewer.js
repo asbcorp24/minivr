@@ -1123,10 +1123,10 @@ function contentPanel(h){closePanels(contentGroup);clearGroup(contentGroup);cont
 }
 const raycaster=new THREE.Raycaster();let gazeTarget=null,gazeStart=0;
 const gazeCursor=new THREE.Group();const gazeBase=new THREE.Mesh(new THREE.RingGeometry(.018,.025,48),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.72,depthTest:false}));const gazeProgress=new THREE.Mesh(new THREE.RingGeometry(.028,.034,48,1,Math.PI/2,0.001),new THREE.MeshBasicMaterial({color:0x66f4ff,transparent:true,opacity:.95,depthTest:false}));gazeBase.renderOrder=gazeProgress.renderOrder=200;gazeCursor.add(gazeBase,gazeProgress);gazeCursor.position.set(0,0,-1.25);gazeCursor.visible=false;camera.add(gazeCursor);
-function updateGazeCursor(hit,progress){gazeCursor.visible=false;gazeProgress.geometry.dispose();gazeProgress.geometry=new THREE.RingGeometry(.028,.034,48,1,Math.PI/2,Math.max(.001,Math.PI*2*progress));gazeBase.material.color.setHex(hit?0x66f4ff:0xffffff)}const pickables=()=>[...hotspotObjects,...interactive.filter(o=>o.visible&&o.parent?.visible!==false)];
+function updateGazeCursor(hit,progress){gazeCursor.visible=false;gazeProgress.geometry.dispose();gazeProgress.geometry=new THREE.RingGeometry(.028,.034,48,1,Math.PI/2,Math.max(.001,Math.PI*2*progress));gazeBase.material.color.setHex(hit?0x66f4ff:0xffffff)}const pickables=()=>[...hotspotObjects,...interactive.filter(o=>{for(let p=o;p;p=p.parent)if(!p.visible)return false;return true;})];
 function activate(o){if(o?.userData?.action)return o.userData.action();const h=o?.userData;if(!h)return;if(h.type==='scene'&&h.target_panorama_id)return navigate('/viewer.php?id='+h.target_panorama_id+'&tour='+tour+'&scene='+h.target_scene_id);if(h.type==='info'||h.type==='image'){contentPanel(h);const modal=document.querySelector('#hotspot-modal');document.querySelector('#hotspot-modal-type').textContent=h.type==='image'?'ИЗОБРАЖЕНИЕ':'ИНФОРМАЦИЯ';document.querySelector('#hotspot-modal-title').textContent=h.label||'';const box=document.querySelector('#hotspot-modal-content');box.replaceChildren();if(h.type==='image'&&h.content){const img=document.createElement('img');img.alt=h.label||'Фото';img.src=h.content;img.style.maxWidth='100%';box.append(img);if(['sbs','tb'].includes(h.image_stereo)){const note=document.createElement('p');note.textContent='Стереофото '+h.image_stereo.toUpperCase()+': для объёмного просмотра откройте Cardboard или VR. Здесь показана исходная стереопара.';box.append(note);const open=document.createElement('button');open.type='button';open.textContent='⛶ Открыть на весь экран · 3D';open.style.cssText='display:block;margin:12px 0;padding:12px 18px;background:#126e82;color:white;border:1px solid #6ce3ef;cursor:pointer';open.onclick=()=>window.openMiniVRStereoPhoto?.(h.content,h.image_stereo,h.label,h.depth_map||null);box.append(open);img.style.cursor='zoom-in';img.onclick=open.onclick}}else box.textContent=h.content||'';if(!cardboard&&!renderer.xr.isPresenting)modal.classList.add('open')}}
 document.querySelector('#hotspot-close').onclick=()=>document.querySelector('#hotspot-modal').classList.remove('open');
-for(let i=0;i<2;i++){const ctl=renderer.xr.getController(i);const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-1)]),new THREE.LineBasicMaterial({color:0x66eeff}));line.scale.z=4;ctl.add(line);ctl.addEventListener('select',()=>{raycaster.setFromXRController(ctl);activate(raycaster.intersectObjects(pickables(),false)[0]?.object)});scene.add(ctl)}
+for(let i=0;i<2;i++){const ctl=renderer.xr.getController(i);const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-1)]),new THREE.LineBasicMaterial({color:0x66eeff}));line.scale.z=4;ctl.add(line);ctl.addEventListener('select',()=>{raycaster.setFromXRController(ctl);const hit=raycaster.intersectObjects(pickables(),false)[0]?.object;if(hit)activate(hit);else if(renderer.xr.isPresenting){hud.visible=!hud.visible;if(!hud.visible)closePanels();}});ctl.addEventListener('squeeze',()=>{if(renderer.xr.isPresenting){hud.visible=!hud.visible;if(!hud.visible)closePanels();}});scene.add(ctl)}
 
 // Desktop wheel and mobile two-finger pinch zoom (perspective FOV, no texture resampling).
 const zoomMin=30,zoomMax=95,activeTouches=new Map();
@@ -1434,7 +1434,7 @@ function updateCardboardEyes(){
  // Physical eye separation remains comfortable; depth-derived geometry supplies
  // the parallax, rather than exaggerating stereo disparity at 75% strength.
  cardboardStereo.eyeSep=.064;
- const size=renderer.getDrawingBufferSize(new THREE.Vector2()),half=Math.max(1,Math.floor(size.x/2));
+ const size=renderer.getSize(new THREE.Vector2()),half=Math.max(1,Math.floor(size.x/2));
  camera.aspect=half/Math.max(1,size.y);camera.fov=cardboardCalibration.fov;camera.updateProjectionMatrix();camera.updateMatrixWorld(true);cardboardStereo.aspect=1;cardboardStereo.update(camera);
  const l=cardboardStereo.cameraL,r=cardboardStereo.cameraR;
  if(stereoMode==='mono'){l.layers.set(0);r.layers.set(0)}else{l.layers.disableAll();l.layers.enable(0);l.layers.enable(1);r.layers.disableAll();r.layers.enable(0);r.layers.enable(2)}
@@ -1573,7 +1573,7 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
  if(pushHistory)history.pushState({miniVRScene:true},'',url);
  syncTourRail();syncMobileTourNav();syncTourMap();syncMobileMotionButton();
  cardboardMenuPlaced=false;
- if(getViewerMode()===ViewerMode.CARDBOARD)placeCardboardMenu();
+ if(getViewerMode()===ViewerMode.CARDBOARD){cardboardMenu.visible=false;cardboardMenuPlaced=false;}
  queueNeighborPreload();
 }
 function reportSceneSwitchError(error){
@@ -1616,30 +1616,26 @@ async function restoreCardboardAfterNavigation(){
  // Browsers may require a fresh gesture for fullscreen; stereo presentation itself is restored.
  await toggleCardboard();
 }
+let cardboardCanvasStyle='',cardboardPreviousFov=75;
 async function toggleCardboard(){
  gyroAbort?.abort();stopGyroObservation();gyroNotice.hidden=true;
  if(renderer.xr.isPresenting)return;
  if(legacyCardboard&&legacyVRDisplay){try{await legacyVREffect.exitPresent()}catch{}legacyCardboard=false;cardboard=false;syncCardboardCalibrationUI();hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;cardboardMenuPlaced=false;document.body.classList.remove('cardboard');document.querySelector('#controls').style.display='';document.querySelector('#top').style.display='';resize();return}
- try{
-  const displays=await navigator.getVRDisplays?.();
-  legacyVRDisplay=displays?.[0]||null;
-  if(legacyVRDisplay && false){
-   legacyVREffect.setVRDisplay(legacyVRDisplay);legacyVRControls.setVRDisplay(legacyVRDisplay);legacyVREffect.setSize(innerWidth,innerHeight,false);
-   await legacyVREffect.requestPresent();legacyCardboard=true;cardboard=false;syncCardboardCalibrationUI();orientation=false;deviceOrientation.enabled=false;deviceOrientation.disconnect();camera.layers.enable(0);camera.layers.enable(1);camera.layers.enable(2);hud.visible=false;gazeCursor.visible=false;cardboardMenuPlaced=false;placeCardboardMenu();document.body.classList.add('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';return;
-  }
- }catch(err){console.warn('Legacy Cardboard requestPresent failed',err)}
- // Use the calibratable stereo renderer for the Cardboard button on all phones.
- if(typeof DeviceOrientationEvent?.requestPermission==='function'){try{if((await DeviceOrientationEvent.requestPermission())!=='granted')return}catch{return}}
- orientation=true;deviceOrientation.enabled=true;deviceOrientation.connect();cardboard=true;syncCardboardCalibrationUI();hud.visible=false;gazeCursor.visible=false;cardboardMenuPlaced=false;placeCardboardMenu();document.body.classList.add('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';try{await document.documentElement.requestFullscreen?.()}catch{}resize();
+
+ if(cardboard){cardboard=false;setGyroActive(false);cardboardMenu.visible=false;cardboardMenuPlaced=false;cardboardReticle.visible=false;hud.visible=false;closePanels();document.body.classList.remove('cardboard');document.querySelector('#controls').style.display='';document.querySelector('#top').style.display='';renderer.domElement.style.cssText=cardboardCanvasStyle;camera.fov=cardboardPreviousFov;syncCardboardCalibrationUI();resize();if(document.fullscreenElement)try{await document.exitFullscreen()}catch{}return;}
+ const eventClass=window.DeviceOrientationEvent;
+ if(typeof eventClass?.requestPermission==='function'){try{if((await eventClass.requestPermission())!=='granted'){showGyroStatus('Разрешите доступ к датчикам для управления Cardboard.',{error:true});return;}}catch{showGyroStatus('Не удалось получить доступ к датчикам.',{error:true});return;}}
+ cardboardCanvasStyle=renderer.domElement.style.cssText;cardboardPreviousFov=camera.fov;
+ setGyroActive(true);cardboard=true;syncCardboardCalibrationUI();hud.visible=false;closePanels();gazeCursor.visible=false;cardboardMenuPlaced=false;cardboardMenu.visible=false;document.body.classList.add('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';resize();try{await document.documentElement.requestFullscreen?.()}catch{}resize();
 }
 document.querySelector('#cardboard').onclick=toggleCardboard;
-restoreCardboardAfterNavigation().catch(err=>console.warn('Cardboard restore failed',err));
+// Restore only after menu and render state are initialized.
 
 // Cardboard gaze menu: world-locked, based on Ramotion vr-menu-demo focusFire pattern.
 const cardboardMenu=new THREE.Group();cardboardMenu.visible=false;scene.add(cardboardMenu);const cardboardTargets=[];let cardboardFocus=null,cardboardFocusStart=0,cardboardMenuPlaced=false;
 function cardboardLabel(text){const cv=document.createElement('canvas');cv.width=cv.height=128;const c=cv.getContext('2d');c.clearRect(0,0,128,128);c.fillStyle='#fff';c.font='bold 54px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(text,64,64);const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;t.generateMipmaps=false;t.minFilter=THREE.LinearFilter;t.magFilter=THREE.LinearFilter;return t}
 function cardboardButton(label,x,action,type){const g=new THREE.Group();const target=new THREE.Mesh(new THREE.CircleGeometry(.18,40),new THREE.MeshBasicMaterial({color:0x0878d1,transparent:true,opacity:.82,side:THREE.DoubleSide}));target.userData={cardboardAction:action,type,baseScale:1};const icon=new THREE.Mesh(new THREE.PlaneGeometry(.22,.22),new THREE.MeshBasicMaterial({map:cardboardLabel(label),transparent:true,opacity:1,depthWrite:false,depthTest:false,alphaTest:.2,side:THREE.DoubleSide}));icon.position.z=.006;g.add(target,icon);g.position.set(x,0,0);cardboardMenu.add(g);cardboardTargets.push(target);return g}
-cardboardButton('✕',-.9,()=>exitViewer(),'cb-exit');cardboardButton('‹',-.6,()=>goScene(tourData.current-1),'cb-prev');cardboardButton('⊞',-.3,()=>{menuGroup.visible=!menuGroup.visible;if(menuGroup.visible)buildMenu()},'cb-gallery');cardboardButton('i',0,()=>{infoGroup.visible=!infoGroup.visible},'cb-info');cardboardButton('⌂',.3,()=>navigate('/'),'cb-home');cardboardButton('›',.6,()=>goScene(tourData.current+1),'cb-next');cardboardButton('⟲',.9,()=>{lon=0;lat=0},'cb-reset');
+cardboardButton('✕',-.9,()=>toggleCardboard(),'cb-exit');cardboardButton('‹',-.6,()=>goScene(tourData.current-1),'cb-prev');cardboardButton('⊞',-.3,()=>{hud.visible=true;menuGroup.visible=!menuGroup.visible;if(menuGroup.visible)buildMenu()},'cb-gallery');cardboardButton('i',0,()=>{hud.visible=true;infoGroup.visible=!infoGroup.visible},'cb-info');cardboardButton('⌂',.3,()=>navigate('/'),'cb-home');cardboardButton('›',.6,()=>goScene(tourData.current+1),'cb-next');cardboardButton('⟲',.9,()=>{lon=0;lat=0},'cb-reset');
 const cardboardReticle=new THREE.Group();
 const cbReticleBase=new THREE.Mesh(new THREE.CircleGeometry(.009,32),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.95,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
 const cbReticleFuse=new THREE.Mesh(new THREE.RingGeometry(.014,.017,48,1,Math.PI/2,.001),new THREE.MeshBasicMaterial({color:0x00d8ff,transparent:true,opacity:.95,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
@@ -1648,10 +1644,11 @@ cardboardReticle.add(cbReticleBase,cbReticleFuse);
 cardboardReticle.position.set(0,0,-1.2);
 camera.add(cardboardReticle);
 cardboardReticle.visible=false;
+renderer.domElement.addEventListener('click',()=>{if(getViewerMode()!==ViewerMode.CARDBOARD)return;if(cardboardMenu.visible){cardboardMenu.visible=false;cardboardMenuPlaced=false;cardboardFocus=null;hud.visible=false;closePanels();}else placeCardboardMenu();});
 function placeCardboardMenu(){camera.updateMatrixWorld(true);const p=new THREE.Vector3(),q=new THREE.Quaternion(),dir=new THREE.Vector3(0,0,-1);camera.getWorldPosition(p);camera.getWorldQuaternion(q);dir.applyQuaternion(q);cardboardMenu.position.copy(p).add(dir.multiplyScalar(2.2));cardboardMenu.quaternion.copy(q);cardboardMenu.visible=true;cardboardMenuPlaced=true}
-function updateCardboardGaze(){if(getViewerMode()!==ViewerMode.CARDBOARD){cardboardReticle.visible=false;return}if(!cardboardMenuPlaced)placeCardboardMenu();cardboardReticle.visible=true;camera.updateMatrixWorld(true);const origin=new THREE.Vector3(),direction=new THREE.Vector3();camera.getWorldPosition(origin);camera.getWorldDirection(direction);raycaster.set(origin,direction);const hit=raycaster.intersectObjects(cardboardTargets,false)[0]?.object||null;if(hit!==cardboardFocus){if(cardboardFocus){cardboardFocus.scale.setScalar(1);cardboardFocus.material.opacity=.82}cardboardFocus=hit;cardboardFocusStart=performance.now()}let p=0;if(hit){p=Math.max(0,Math.min(1,(performance.now()-cardboardFocusStart)/800));hit.scale.setScalar(1-.25*p);hit.material.opacity=.35+.47*(1-p);if(p>=1){cardboardFocusStart=performance.now()+999999;hit.userData.cardboardAction?.()}}cbReticleBase.material.color.setHex(hit?0x00d8ff:0xffffff);cbReticleFuse.geometry.dispose();cbReticleFuse.geometry=new THREE.RingGeometry(.014,.017,48,1,Math.PI/2,Math.max(.001,Math.PI*2*p))}
+function updateCardboardGaze(){if(getViewerMode()!==ViewerMode.CARDBOARD){cardboardReticle.visible=false;return}if(!cardboardMenu.visible){cardboardReticle.visible=false;return;}cardboardReticle.visible=true;camera.updateMatrixWorld(true);const origin=new THREE.Vector3(),direction=new THREE.Vector3();camera.getWorldPosition(origin);camera.getWorldDirection(direction);raycaster.set(origin,direction);const hit=raycaster.intersectObjects(cardboardTargets,false)[0]?.object||null;if(hit!==cardboardFocus){if(cardboardFocus){cardboardFocus.scale.setScalar(1);cardboardFocus.material.opacity=.82}cardboardFocus=hit;cardboardFocusStart=performance.now()}let p=0;if(hit){p=Math.max(0,Math.min(1,(performance.now()-cardboardFocusStart)/800));hit.scale.setScalar(1-.25*p);hit.material.opacity=.35+.47*(1-p);if(p>=1){cardboardFocusStart=performance.now()+999999;hit.userData.cardboardAction?.()}}cbReticleBase.material.color.setHex(hit?0x00d8ff:0xffffff);cbReticleFuse.geometry.dispose();cbReticleFuse.geometry=new THREE.RingGeometry(.014,.017,48,1,Math.PI/2,Math.max(.001,Math.PI*2*p))}
 function updateGaze(){if(getViewerMode()!==ViewerMode.WEBXR)return;const xrCam=renderer.xr.getCamera(camera);const origin=new THREE.Vector3(),direction=new THREE.Vector3(0,0,-1);xrCam.getWorldPosition(origin);xrCam.getWorldDirection(direction);raycaster.set(origin,direction);const hit=raycaster.intersectObjects(pickables(),false)[0]?.object||null;const previous=gazeTarget;if(hit!==previous){if(previous&&hotspotObjects.includes(previous)&&!previous.userData.portal){previous.material.map.dispose();previous.material.map=markerTexture(previous.userData,false);previous.scale.setScalar(previous.userData.baseScale)}if(previous?.material?.color&&previous.userData?.interactive)previous.material.color.setHex(previous.userData.baseColor||0x2a2a2a);if(hit&&hotspotObjects.includes(hit)&&!hit.userData.portal){hit.material.map.dispose();hit.material.map=markerTexture(hit.userData,true);hit.scale.setScalar(hit.userData.baseScale*1.25)}gazeTarget=hit;gazeStart=performance.now();document.body.classList.remove('gazing')}if(hit){document.body.classList.add('gazing');const elapsed=performance.now()-gazeStart,progress=Math.min(1,elapsed/1200);document.documentElement.style.setProperty('--gaze',progress);updateGazeCursor(hit,progress);if(hit.material?.color&&hit.userData?.interactive)hit.material.color.setHex(hit.userData.hoverColor||0x444444);if(elapsed>1200){gazeStart=performance.now()+999999;activate(hit)}}else{document.body.classList.remove('gazing');document.documentElement.style.setProperty('--gaze',0);updateGazeCursor(null,0)}}
-renderer.xr.addEventListener('sessionstart',()=>{gyroAbort?.abort();stopGyroObservation();gyroButton.textContent='GYRO';gyroButton.setAttribute('aria-pressed','false');gyroNotice.hidden=true;camera.layers.enable(0);cardboard=false;cardboardDebug.visible=false;orientation=false;deviceOrientation.enabled=false;deviceOrientation.disconnect();document.body.classList.remove('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';hud.visible=true;xrDebug.visible=false;document.body.classList.add('xr-presenting')});
+renderer.xr.addEventListener('sessionstart',()=>{gyroAbort?.abort();stopGyroObservation();gyroButton.textContent='GYRO';gyroButton.setAttribute('aria-pressed','false');gyroNotice.hidden=true;camera.layers.enable(0);cardboard=false;cardboardDebug.visible=false;orientation=false;deviceOrientation.enabled=false;deviceOrientation.disconnect();document.body.classList.remove('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';hud.visible=false;closePanels();cardboardMenu.visible=false;xrDebug.visible=false;document.body.classList.add('xr-presenting')});
 function syncXREyes(){
  if(!renderer.xr.isPresenting)return;
  const xrCam=renderer.xr.getCamera(camera);
@@ -1671,7 +1668,7 @@ function placeHudInFront(){
  camera.updateMatrixWorld(true);camera.getWorldPosition(hud.position);camera.getWorldQuaternion(hud.quaternion);hud.scale.setScalar(1)
 }
 function syncHudPose(){
- const mode=getViewerMode();if(mode===ViewerMode.CARDBOARD)return;
+ const mode=getViewerMode();if(mode===ViewerMode.CARDBOARD&&!hud.visible)return;
  const head=mode===ViewerMode.WEBXR?renderer.xr.getCamera(camera):camera;
  head.updateMatrixWorld(true);head.getWorldPosition(hud.position);head.getWorldQuaternion(hud.quaternion);hud.scale.setScalar(1);
 }
@@ -1703,6 +1700,7 @@ renderer.domElement.addEventListener('pointermove',event=>{
 });
 renderer.domElement.addEventListener('pointerleave',()=>depthPointer.set(0,0));
 guidedSetup();
+restoreCardboardAfterNavigation().catch(err=>console.warn('Cardboard restore failed',err));
 window.addEventListener('pagehide',()=>{panoramaObjectSystem?.dispose();bloomPipeline?.dispose();},{once:true});
 renderer.setAnimationLoop((time)=>{
  if(guidedTarget&&getViewerMode()===ViewerMode.DESKTOP&&!orientation){const delta=((guidedTarget.yaw-lon+540)%360)-180;lon+=delta*.045;lat+=(guidedTarget.pitch-lat)*.045;if(Math.abs(delta)<.12&&Math.abs(guidedTarget.pitch-lat)<.12)guidedTarget=null;}
