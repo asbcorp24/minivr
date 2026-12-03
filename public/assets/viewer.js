@@ -18,7 +18,7 @@ import {viewerTargetWithEmbed} from '/assets/embed-navigation.js';
 import {tourScenePoint,tourMapEmbedUrl,tourMapExternalUrl} from '/assets/tour-geo-map.js';
 import {createTourAudioGuide,isTourAudioUrl} from '/assets/tour-audio-guide.js';
 import * as THREE from '/assets/vendor/three/three.module.js';
-import DeviceOrientationControls from '/assets/vendor/three/DeviceOrientationControls.js';
+import DeviceOrientationControls from '/assets/vendor/three/DeviceOrientationControls.js?v=2';
 import VREffect from '/assets/vendor/three/effects/VREffect.js';
 import VRControls from '/assets/vendor/three/controls/VRControls.js';
 
@@ -1312,7 +1312,7 @@ function observeGyro(event){
  if(!validGyroSample(event))return;
  // DeviceOrientationControls listens to `deviceorientation` only. Some Android
  // browsers emit only `deviceorientationabsolute`, so forward that sample too.
- if(event.type==='deviceorientationabsolute')deviceOrientation.deviceOrientation=event;
+ deviceOrientation.acceptSample(event);
 }
 function setGyroActive(active){
  stopGyroObservation();

@@ -17,20 +17,29 @@ const DeviceOrientationControls = function ( object ) {
 
 	this.enabled = true;
 
-	this.deviceOrientation = {};
+	this.deviceOrientation = null;
+	var source = null, lastSample = 0, lastFrame = 0, initialized = false;
+	var target = new THREE.Quaternion();
 	this.screenOrientation = 0;
 
 	this.alphaOffset = 0; // radians
 
 	var onDeviceOrientationChangeEvent = function ( event ) {
 
-		scope.deviceOrientation = event;
+		scope.acceptSample(event);
 
+	};
+
+	this.acceptSample = function(event) {
+		if (![event.alpha,event.beta,event.gamma].every(v=>typeof v==='number'&&Number.isFinite(v))) return;
+		const now=performance.now();
+		if(source && source!==event.type && now-lastSample<1000) return;
+		source=event.type;lastSample=now;scope.deviceOrientation=event;
 	};
 
 	var onScreenOrientationChangeEvent = function () {
 
-		scope.screenOrientation = window.orientation || 0;
+		scope.screenOrientation = window.screen?.orientation?.angle ?? window.orientation ?? 0;
 
 	};
 
@@ -67,6 +76,7 @@ const DeviceOrientationControls = function ( object ) {
 		window.addEventListener( 'orientationchange', onScreenOrientationChangeEvent, false );
 		window.addEventListener( 'deviceorientation', onDeviceOrientationChangeEvent, false );
 
+		scope.deviceOrientation=null;source=null;lastSample=0;lastFrame=0;initialized=false;
 		scope.enabled = true;
 
 	};
@@ -96,7 +106,11 @@ const DeviceOrientationControls = function ( object ) {
 
 			var orient = scope.screenOrientation ? THREE.MathUtils.degToRad( scope.screenOrientation ) : 0; // O
 
-			setObjectQuaternion( scope.object.quaternion, alpha, beta, gamma, orient );
+			setObjectQuaternion( target, alpha, beta, gamma, orient );
+			const now=performance.now(),dt=lastFrame?Math.min(.1,(now-lastFrame)/1000):1/60;
+			lastFrame=now;
+			if(!initialized){scope.object.quaternion.copy(target);initialized=true;}
+			else scope.object.quaternion.slerp(target,1-Math.exp(-dt/0.065));
 
 		}
 
