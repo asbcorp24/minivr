@@ -11,6 +11,8 @@
 #include <cstring>
 #include <algorithm>
 #include <cmath>
+#include <random>
+#include <chrono>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MiniVRQuest", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MiniVRQuest", __VA_ARGS__)
@@ -22,7 +24,10 @@ struct EyeSwapchain {
     std::vector<GLuint> framebuffers;
 };
 
+struct ParticleBatch { std::array<float,22> params{}; GLuint vbo{0}; int count{0}; };
 struct App {
+    GLuint particleProgram{0};
+    std::vector<ParticleBatch> particleBatches;
     android_app* android{nullptr};
     EGLDisplay display{EGL_NO_DISPLAY};
     EGLConfig config{nullptr};
@@ -457,6 +462,80 @@ static jclass bridgeClass(App& a, JNIEnv* env) {
     return result;
 }
 
+static void loadEmitters(App& a, JNIEnv* env, jclass bridge, int index) {
+    for(auto& b:a.particleBatches)glDeleteBuffers(1,&b.vbo);
+    a.particleBatches.clear();
+    jmethodID m=env->GetStaticMethodID(bridge,"emitterData","(IIZ)[F");
+    if(!m){env->ExceptionClear();return;}
+    auto data=(jfloatArray)env->CallStaticObjectMethod(bridge,m,(jint)index,(jint)a.tourSceneIndex,(jboolean)a.browsingTours);
+    if(env->ExceptionCheck()){env->ExceptionClear();return;}
+    if(!data)return;
+    int len=env->GetArrayLength(data);std::vector<float> values(len);env->GetFloatArrayRegion(data,0,len,values.data());env->DeleteLocalRef(data);
+    int budget=3000;std::mt19937 rng(12831);std::uniform_real_distribution<float> u(0.f,1.f);
+    for(int i=0;i+22<=len&&budget>0;i+=22){
+        ParticleBatch b;std::copy_n(values.data()+i,22,b.params.begin());b.count=std::min(budget,std::max(0,(int)b.params[0]));budget-=b.count;if(!b.count)continue;
+        std::vector<float> points;points.reserve(b.count*4);
+        for(int j=0;j<b.count;j++){float z=u(rng)*2-1,ang=u(rng)*6.2831853f,r=b.params[5]*std::cbrt(u(rng)),q=std::sqrt(std::max(0.f,1-z*z));points.insert(points.end(),{r*q*std::cos(ang),r*z,r*q*std::sin(ang),u(rng)});}
+        glGenBuffers(1,&b.vbo);glBindBuffer(GL_ARRAY_BUFFER,b.vbo);glBufferData(GL_ARRAY_BUFFER,points.size()*sizeof(float),points.data(),GL_STATIC_DRAW);a.particleBatches.push_back(b);
+    }glBindBuffer(GL_ARRAY_BUFFER,0);
+}
+static void drawEmitters(App& a,const XrView& view,const XrVector3f& offset,float height){
+ if(a.particleBatches.empty())return;
+ if(!a.particleProgram){
+ const char* vs=R"(#version 300 es
+ precision highp float;
+ layout(location=0) in vec4 particle;
+ uniform vec4 quat,fov,motion;
+ uniform vec3 center,offset;
+ uniform float clockTime,height,spread;
+ uniform int mode;
+ out float seed;
+ vec3 rot(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+ void main(){seed=particle.w;vec3 p=particle.xyz;float r=motion.x,t=clockTime*motion.y,phase=seed*6.283;
+ if(mode==1){float a=t*.3+phase;p.xz=mat2(cos(a),-sin(a),sin(a),cos(a))*p.xz;p.y*=.2;}
+ else if(mode==2){p.x=mod(p.x+r+t*2.,2.*r)-r;p.yz*=.35;}
+ else if(mode==3)p*=1.+mod(t*.15+seed,1.)*2.;
+ else if(mode==4)p*=mod(t*.12+seed,1.);
+ else if(mode==6||mode==7){p.y=mod(p.y+r+t*(mode==6?-3.:1.6),2.*r)-r;}
+ else{float f=mode==5?2.5:.35;p+=motion.w*vec3(sin(t*f+phase),cos(t*f*1.7+phase*2.),sin(t*f*.8+phase*4.));}
+ p+=center;p=vec3(p.z,p.y,-p.x)*.25; p=rot(vec4(-quat.xyz,quat.w),p-offset);
+ float d=-p.z;if(d<=.05){gl_Position=vec4(2.,2.,0.,1.);gl_PointSize=1.;return;}
+ vec4 q=tan(fov);gl_Position=vec4(2.*(p.x/d-q.x)/(q.y-q.x)-1.,2.*(p.y/d-q.w)/(q.z-q.w)-1.,0.,1.);
+ gl_PointSize=clamp(motion.z*.25*height/max(.05,d)/(q.z-q.w)*(.7+seed)*spread,3.,64.);
+ })";
+ const char* fs=R"(#version 300 es
+ precision mediump float;
+ in float seed;out vec4 color;
+ uniform vec3 tint,glowTint;
+ uniform vec4 glowParams;
+ uniform float opacity,spread,clockTime;
+ uniform int shape;
+ void main(){vec2 p=gl_PointCoord*2.-1.;if(shape==1)p.y*=2.5;float h=length(p);if(h>1.)discard;float r=h*spread;
+ float a=(1.-smoothstep(.65,1.,r))*opacity;float light=.85+.15*(1.-r);
+ if(shape==2)light*=.55+.45*smoothstep(.15,.6,r);
+ if(shape==3)light*=.8+.2*cos(atan(p.y,p.x)*8.);
+ if(shape==4)a*=1.-smoothstep(.55,.8,abs(p.x));
+ if(shape==5)a*=1.-smoothstep(.06,.2,abs(p.x));
+ if(shape==6)a=(1.-smoothstep(.035,.13,abs(r-.76)))*opacity;
+ if(shape==7)a*=1.-smoothstep(.08,.24,abs(p.y-.3*sin(clockTime*6.+seed*6.28)));
+ float halo=glowParams.x*(1.-smoothstep(0.,1.,h))*opacity*(1.-glowParams.y*.5+glowParams.y*.5*sin(clockTime*glowParams.z*6.283+seed*6.283));
+ float total=a+halo*(1.-a);if(total<.005)discard;color=vec4((tint*max(0.,light)*a+glowTint*halo*(1.-a))/max(total,.0001),total);
+ })";
+ GLuint v=compileShader(GL_VERTEX_SHADER,vs),f=compileShader(GL_FRAGMENT_SHADER,fs);if(!v||!f){if(v)glDeleteShader(v);if(f)glDeleteShader(f);return;}
+ GLuint p=glCreateProgram();glAttachShader(p,v);glAttachShader(p,f);glLinkProgram(p);glDeleteShader(v);glDeleteShader(f);GLint ok=0;glGetProgramiv(p,GL_LINK_STATUS,&ok);if(!ok){glDeleteProgram(p);return;}a.particleProgram=p;
+ }
+ glUseProgram(a.particleProgram);auto loc=[&](const char* n){return glGetUniformLocation(a.particleProgram,n);};
+ auto q=view.pose.orientation;glUniform4f(loc("quat"),q.x,q.y,q.z,q.w);glUniform4f(loc("fov"),view.fov.angleLeft,view.fov.angleRight,view.fov.angleUp,view.fov.angleDown);
+ glUniform3f(loc("offset"),offset.x,offset.y,offset.z);glUniform1f(loc("height"),height);
+ static auto start=std::chrono::steady_clock::now();float time=std::chrono::duration<float>(std::chrono::steady_clock::now()-start).count();glUniform1f(loc("clockTime"),time);
+ glEnable(GL_BLEND);glEnableVertexAttribArray(0);
+ for(auto& b:a.particleBatches){auto& p=b.params;float y=p[6]*.0174532925f,lat=p[7]*.0174532925f;
+ glUniform3f(loc("center"),p[8]*cosf(lat)*cosf(y),p[8]*sinf(lat),p[8]*cosf(lat)*sinf(y));
+ glUniform4f(loc("motion"),p[5],p[3],p[4],p[10]);glUniform1i(loc("mode"),(int)p[1]);glUniform1i(loc("shape"),(int)p[2]);glUniform1f(loc("opacity"),p[9]);glUniform3fv(loc("tint"),1,p.data()+11);glUniform4f(loc("glowParams"),p[14],p[16],p[17],0);glUniform1f(loc("spread"),p[15]);glUniform3fv(loc("glowTint"),1,p.data()+19);
+ glBlendFunc(GL_SRC_ALPHA,p[18]>0?GL_ONE:GL_ONE_MINUS_SRC_ALPHA);glBindBuffer(GL_ARRAY_BUFFER,b.vbo);glVertexAttribPointer(0,4,GL_FLOAT,GL_FALSE,0,nullptr);glDrawArrays(GL_POINTS,0,b.count);
+ }glDisableVertexAttribArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_BLEND);glUseProgram(0);
+}
+
 static bool updateDepthTexture(App& a, int index) {
     JavaVM* vm = a.android->activity->vm;
     JNIEnv* env = nullptr; bool attached = false;
@@ -467,6 +546,7 @@ static bool updateDepthTexture(App& a, int index) {
     jclass bridge = bridgeClass(a, env);
     bool success = false;
     if (bridge) {
+        loadEmitters(a,env,bridge,index);
         jmethodID method = env->GetStaticMethodID(bridge, "loadCatalogDepthMap",
             "(Landroid/content/Context;IIZ)Landroid/graphics/Bitmap;");
         jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
@@ -822,6 +902,7 @@ static void renderFrame(App& a) {
                                   views[i].pose.position.y - a.headOrigin.y,
                                   views[i].pose.position.z - a.headOrigin.z};
             drawPanorama(a, views[i], headOffset);
+            drawEmitters(a,views[i],headOffset,(float)eye.height);
             if (a.menuVisible && a.hasMenuTexture) drawMenu(a);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
