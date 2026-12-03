@@ -270,7 +270,7 @@ class MainActivity : Activity(), SensorEventListener {
                     showCatalogDialog()
                 }
             } catch (error: Exception) {
-                runOnUiThread { notifyUser("Ошибка каталога: ${error.message}") }
+                runOnUiThread { notifyUser("Ошибка каталога: ${error.message}"); showCatalogDialog() }
             }
         }
     }
@@ -280,10 +280,13 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun showCatalogDialog() {
-        if (catalog.isEmpty()) {
-            Toast.makeText(this, "Нет опубликованных материалов", Toast.LENGTH_LONG).show()
-            return
+        thread(name = "MiniVR-cache-list") {
+            val cached = api.cachedPanoramas()
+            runOnUiThread { if (!isFinishing && !isDestroyed) showCatalogEntries(cached) }
         }
+    }
+
+    private fun showCatalogEntries(cached: List<CatalogEntry>) {
         val entries = catalog.map { item ->
             NativeMenuDialogs.Item(
                 item.id, item.title,
@@ -296,18 +299,22 @@ class MainActivity : Activity(), SensorEventListener {
                 item.thumbnail
             )
         }
-        menus.showCatalog(entries) { item ->
-            if (item.group == "tour") openTour(item.id) else openPanorama(item.id)
+        val offline = cached.map { item ->
+            NativeMenuDialogs.Item(item.id, item.title, item.description.ifBlank { "Сохранённая панорама" },
+                "КЭШ", "cache", false, null)
+        }
+        menus.showCatalog(entries + offline) { item ->
+            if (item.group == "tour") openTour(item.id) else openPanorama(item.id, item.group == "cache")
         }
     }
 
-    private fun openPanorama(id: Int) {
+    private fun openPanorama(id: Int, offline: Boolean = false) {
         val token = generation.incrementAndGet()
         ui.removeCallbacks(nextScene)
         notifyUser("Загрузка панорамы…")
         thread(name = "MiniVR-panorama") {
             try {
-                val scene = api.panorama(id)
+                val scene = api.panorama(id, offline)
                 runOnUiThread {
                     if (token != generation.get()) return@runOnUiThread
                     tour = null
@@ -501,6 +508,10 @@ class MainActivity : Activity(), SensorEventListener {
             option("Графические эффекты", "Вода, частицы, освещение", "FX", "Просмотр",
                 active = { renderer.effectsEnabled }, toggle = true) {
                 renderer.effectsEnabled = !renderer.effectsEnabled
+            },
+            option("Режим VR / SBS", "Два изображения для гарнитуры", "▣", "Просмотр",
+                active = { renderer.cardboard }, close = true, toggle = true) {
+                setCardboard(!renderer.cardboard)
             },
             option("Приблизить", "Уменьшить угол обзора", "+", "Просмотр") {
                 renderer.fieldOfView = (renderer.fieldOfView - 8).coerceAtLeast(35f)
