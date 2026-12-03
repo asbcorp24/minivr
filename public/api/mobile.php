@@ -60,7 +60,7 @@ if($action==='tour'&&$id){
  $q=$db->prepare('SELECT id,title,description,cover,start_scene_id FROM tours WHERE id=? AND published=1');$q->execute([$id]);$tour=$q->fetch(PDO::FETCH_ASSOC);
  if(!$tour){http_response_code(404);output(['error'=>'not_found']);}
  $tour['cover']=publicUrl($tour['cover']);
- $q=$db->prepare('SELECT s.id,s.panorama_id,COALESCE(NULLIF(s.title,\'\'),p.title) title,p.description,s.duration_seconds,s.guided_points,s.scene_audio,s.geo_lat,s.geo_lng,p.image,p.preview,p.projection,p.stereo,p.effects FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? AND p.published=1 ORDER BY s.sort_order,s.id');
+ $q=$db->prepare('SELECT s.id,s.panorama_id,COALESCE(NULLIF(s.title,\'\'),p.title) title,p.description,s.duration_seconds,s.guided_points,s.scene_audio,s.geo_lat,s.geo_lng,s.start_yaw,s.start_pitch,s.start_fov,p.image,p.preview,p.projection,p.stereo,p.effects FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? AND p.published=1 ORDER BY s.sort_order,s.id');
  $q->execute([$id]);$scenes=$q->fetchAll(PDO::FETCH_ASSOC);
  $visibleIds=[];
  foreach($scenes as &$s){
