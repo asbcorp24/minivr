@@ -1635,7 +1635,7 @@ document.querySelector('#cardboard').onclick=toggleCardboard;
 const cardboardMenu=new THREE.Group();cardboardMenu.visible=false;scene.add(cardboardMenu);const cardboardTargets=[];let cardboardFocus=null,cardboardFocusStart=0,cardboardMenuPlaced=false;
 function cardboardLabel(text){const cv=document.createElement('canvas');cv.width=cv.height=128;const c=cv.getContext('2d');c.clearRect(0,0,128,128);c.fillStyle='#fff';c.font='bold 54px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(text,64,64);const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;t.generateMipmaps=false;t.minFilter=THREE.LinearFilter;t.magFilter=THREE.LinearFilter;return t}
 function cardboardButton(label,x,action,type){const g=new THREE.Group();const target=new THREE.Mesh(new THREE.CircleGeometry(.18,40),new THREE.MeshBasicMaterial({color:0x0878d1,transparent:true,opacity:.82,side:THREE.DoubleSide}));target.userData={cardboardAction:action,type,baseScale:1};const icon=new THREE.Mesh(new THREE.PlaneGeometry(.22,.22),new THREE.MeshBasicMaterial({map:cardboardLabel(label),transparent:true,opacity:1,depthWrite:false,depthTest:false,alphaTest:.2,side:THREE.DoubleSide}));icon.position.z=.006;g.add(target,icon);g.position.set(x,0,0);cardboardMenu.add(g);cardboardTargets.push(target);return g}
-cardboardButton('✕',-.9,()=>toggleCardboard(),'cb-exit');cardboardButton('‹',-.6,()=>goScene(tourData.current-1),'cb-prev');cardboardButton('⊞',-.3,()=>{menuGroup.visible=!menuGroup.visible;if(menuGroup.visible)buildMenu()},'cb-gallery');cardboardButton('i',0,()=>{infoGroup.visible=!infoGroup.visible},'cb-info');cardboardButton('⌂',.3,()=>navigate('/'),'cb-home');cardboardButton('›',.6,()=>goScene(tourData.current+1),'cb-next');cardboardButton('⟲',.9,()=>{lon=0;lat=0},'cb-reset');
+cardboardButton('✕',-.9,()=>toggleCardboard(),'cb-exit');cardboardButton('‹',-.6,()=>goScene(tourData.current-1),'cb-prev');cardboardButton('⊞',-.3,()=>{hud.visible=true;menuGroup.visible=!menuGroup.visible;if(menuGroup.visible)buildMenu()},'cb-gallery');cardboardButton('i',0,()=>{hud.visible=true;infoGroup.visible=!infoGroup.visible},'cb-info');cardboardButton('⌂',.3,()=>navigate('/'),'cb-home');cardboardButton('›',.6,()=>goScene(tourData.current+1),'cb-next');cardboardButton('⟲',.9,()=>{lon=0;lat=0},'cb-reset');
 const cardboardReticle=new THREE.Group();
 const cbReticleBase=new THREE.Mesh(new THREE.CircleGeometry(.009,32),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.95,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
 const cbReticleFuse=new THREE.Mesh(new THREE.RingGeometry(.014,.017,48,1,Math.PI/2,.001),new THREE.MeshBasicMaterial({color:0x00d8ff,transparent:true,opacity:.95,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
@@ -1668,7 +1668,7 @@ function placeHudInFront(){
  camera.updateMatrixWorld(true);camera.getWorldPosition(hud.position);camera.getWorldQuaternion(hud.quaternion);hud.scale.setScalar(1)
 }
 function syncHudPose(){
- const mode=getViewerMode();if(mode===ViewerMode.CARDBOARD)return;
+ const mode=getViewerMode();if(mode===ViewerMode.CARDBOARD&&!hud.visible)return;
  const head=mode===ViewerMode.WEBXR?renderer.xr.getCamera(camera):camera;
  head.updateMatrixWorld(true);head.getWorldPosition(hud.position);head.getWorldQuaternion(hud.quaternion);hud.scale.setScalar(1);
 }
