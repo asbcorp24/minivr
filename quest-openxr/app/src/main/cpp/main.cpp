@@ -55,7 +55,7 @@ struct App {
     GLuint menuProgram{0};
     bool hasDepthMap{false};
     bool hasMenuTexture{false};
-    bool menuVisible{false};
+    bool menuVisible{true};
     bool browsingTours{false};
     bool leftStickHeld{false};
     bool menuDirty{true};
@@ -125,7 +125,7 @@ static bool createSwapchains(App& a) {
         eye.height = v.recommendedImageRectHeight;
         XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
         ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
-        ci.format = format; ci.sampleCount = v.recommendedSwapchainSampleCount;
+        ci.format = format; ci.sampleCount = 1;
         ci.width = eye.width; ci.height = eye.height; ci.faceCount = 1; ci.arraySize = 1; ci.mipCount = 1;
         if (XR_FAILED(xrCreateSwapchain(a.session, &ci, &eye.handle))) return false;
         uint32_t n = 0;
@@ -331,7 +331,7 @@ static bool initPanoramaRenderer(App& a) {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
     static const char* menuFragment = R"(#version 300 es
-        precision mediump float;
+        precision highp float;
         in vec2 uv;
         out vec4 color;
         uniform sampler2D menuImage;
@@ -439,7 +439,7 @@ static bool loadPanorama(App& a, int requestedIndex) {
     if (classLoader) env->DeleteLocalRef(classLoader);
     env->DeleteLocalRef(activityClass);
     if (attached) vm->DetachCurrentThread();
-    a.hasPanorama = success;
+    if (success) a.hasPanorama = true;
     if (success) a.panoramaIndex = safeIndex;
     LOGI("Published panorama %d loaded: %s", safeIndex, success ? "yes" : "no");
     return success;
@@ -504,7 +504,7 @@ static void drawEmitters(App& a,const XrView& view,const XrVector3f& offset,floa
  gl_PointSize=clamp(motion.z*.25*height/max(.05,d)/(q.z-q.w)*(.7+seed)*spread,3.,64.);
  })";
  const char* fs=R"(#version 300 es
- precision mediump float;
+ precision highp float;
  in float seed;out vec4 color;
  uniform vec3 tint,glowTint;
  uniform vec4 glowParams;
@@ -627,6 +627,7 @@ static bool updateMenuTexture(App& a) {
     }
     if (attached) vm->DetachCurrentThread();
     a.hasMenuTexture = success;
+    LOGI("Catalogue texture: %s", success ? "ready" : "failed");
     a.menuDirty = false;
     return success;
 }
@@ -717,7 +718,7 @@ static bool createControllerActions(App& a) {
         XR_FAILED(xrStringToPath(a.instance, "/user/hand/left/input/thumbstick", &leftStick)) ||
         XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/thumbstick", &rightStick)) ||
         XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/b/click", &menuButton)) ||
-        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/trigger/click", &triggerButton)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/trigger/value", &triggerButton)) ||
         XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/aim/pose", &aimPose))) return false;
     XrActionSuggestedBinding bindings[] = {
         {a.thumbstickAction, leftStick}, {a.thumbstickAction, rightStick},
@@ -758,6 +759,7 @@ static void updateController(App& a) {
 
     if (readButton(a, a.menuToggleAction, a.menuToggleHeld)) {
         a.menuVisible = !a.menuVisible;
+        if (!a.hasPanorama) a.menuVisible = true;
         if (a.menuVisible) a.selectedPanoramaIndex = a.panoramaIndex;
         a.menuDirty = true;
         if (a.menuVisible) updateMenuTexture(a);
@@ -805,8 +807,8 @@ static void updateController(App& a) {
 
     if (a.menuVisible && readButton(a, a.selectAction, a.selectHeld)) {
         if (a.browsingTours) a.tourSceneIndex = 0;
-        if (loadPanorama(a, a.selectedPanoramaIndex)) updateDepthTexture(a, a.panoramaIndex);
-        a.menuVisible = false;
+        if (loadPanorama(a, a.selectedPanoramaIndex)) { updateDepthTexture(a, a.panoramaIndex); a.menuVisible = false; }
+        else { a.menuVisible = true; updateMenuTexture(a); }
         a.menuDirty = true;
         a.selectHeld = false;
     } else if (!a.menuVisible) {
@@ -880,7 +882,7 @@ static void renderFrame(App& a) {
         (uint32_t)views.size(), &viewCount, views.data());
 
     std::vector<XrCompositionLayerProjectionView> projectionViews;
-    if (XR_SUCCEEDED(located) && viewCount == a.eyes.size()) {
+    if (fs.shouldRender && XR_SUCCEEDED(located) && viewCount == a.eyes.size()) {
         if (!a.headOriginSet && viewCount >= 2) {
             a.headOrigin.x = (views[0].pose.position.x + views[1].pose.position.x) * 0.5f;
             a.headOrigin.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
@@ -931,11 +933,11 @@ static void renderFrame(App& a) {
     layer.space = a.space;
     layer.viewCount = (uint32_t)projectionViews.size();
     layer.views = projectionViews.data();
+    const XrCompositionLayerBaseHeader* layers[] = {reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer)};
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
     ei.displayTime = fs.predictedDisplayTime;
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    if (!projectionViews.empty()) { ei.layerCount = 1; const XrCompositionLayerBaseHeader* layers[] = {
-        reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer)}; ei.layers = layers; }
+    if (!projectionViews.empty()) { ei.layerCount = 1; ei.layers = layers; }
     xrEndFrame(a.session, &ei);
 }
 
@@ -971,7 +973,9 @@ void android_main(android_app* android) {
     if (!initOpenXr(a)) { LOGE("OpenXR initialization failed"); return; }
     if (!createSession(a)) { LOGE("OpenXR session/swapchain creation failed"); return; }
     if (!initPanoramaRenderer(a)) LOGE("Panorama renderer initialization failed");
-    if (loadPanorama(a, 0)) updateDepthTexture(a, a.panoramaIndex);
+    // Start with the catalogue rather than blocking startup on a large panorama.
+    a.menuVisible = true;
+    updateMenuTexture(a);
     LOGI("MiniVR Quest OpenXR session initialized");
     while (a.running) {
         int events = 0;
