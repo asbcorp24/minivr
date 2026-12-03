@@ -92,10 +92,11 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
         }
     }
 
-    private fun json(path: String): JSONObject {
+    private fun json(path: String, offline: Boolean = false): JSONObject {
         if (!imageCache.exists()) imageCache.mkdirs()
         val key = digest(path)
         val cached = File(imageCache, "$key.json")
+        if (offline) return JSONObject(cached.readText())
         try {
             val request = connection(path)
             val content = try {
@@ -136,6 +137,40 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
         return entries
     }
 
+    private fun hasImage(path: String): Boolean = runCatching {
+        val file = File(imageCache, "${digest(url(path) ?: return false)}.img")
+        if (!file.isFile || file.length() == 0L) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        bounds.outWidth > 0 && bounds.outHeight > 0
+    }.getOrDefault(false)
+
+    private fun hasBase(scene: SceneEntry): Boolean {
+        if (hasImage(scene.image)) return true
+        val path = scene.tilesManifest ?: return false
+        return runCatching {
+            val manifest = tileManifest(path, true)
+            val low = manifest.levels.minByOrNull { it.width } ?: return false
+            low.width <= 4096 && low.height <= 4096 &&
+                (0 until low.rows).all { y -> (0 until low.columns).all { x ->
+                    hasImage(manifest.imagePath(low, x, y))
+                } }
+        }.getOrDefault(false)
+    }
+
+    /** Discover existing cached standalone panoramas without contacting the server. */
+    fun cachedPanoramas(): List<CatalogEntry> =
+        imageCache.listFiles { f -> f.extension == "json" }.orEmpty().mapNotNull { file ->
+            runCatching {
+                val row = JSONObject(file.readText()).optJSONObject("panorama") ?: return@runCatching null
+                val id = row.getInt("id")
+                if (file.name != "${digest("api/mobile.php?action=panorama&id=$id")}.json") return@runCatching null
+                val scene = panorama(id, true)
+                if (!hasBase(scene)) return@runCatching null
+                CatalogEntry(id, scene.title, false, scene.description, scene.preview, scene.projection)
+            }.getOrNull()
+        }.sortedBy { it.title.lowercase() }
+
     fun music(): List<MusicTrack> {
         val tracks = json("api/mobile.php?action=music").optJSONArray("tracks") ?: return emptyList()
         return (0 until tracks.length()).map { i ->
@@ -169,8 +204,8 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
         row.optDouble("start_fov").takeIf { it.isFinite() && it in 30.0..95.0 }?.toFloat()
     )
 
-    fun panorama(id: Int): SceneEntry {
-        val row = json("api/mobile.php?action=panorama&id=$id").getJSONObject("panorama")
+    fun panorama(id: Int, offline: Boolean = false): SceneEntry {
+        val row = json("api/mobile.php?action=panorama&id=$id", offline).getJSONObject("panorama")
         return SceneEntry(
             id, id, row.getString("title"), row.optString("description", ""),
             row.getString("image"), row.optString("projection", "360"),
@@ -210,8 +245,8 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
         return target
     }
 
-    fun tileManifest(path: String): TileManifest {
-        val result = json(path)
+    fun tileManifest(path: String, offline: Boolean = false): TileManifest {
+        val result = json(path, offline)
         require(result.optString("projection") == "360") { "Unsupported tiled projection" }
         val size = result.optInt("tileSize", 512)
         require(size in 128..1024) { "Invalid tile size" }
