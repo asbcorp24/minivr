@@ -55,6 +55,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     private var program = 0
     private var environmentProgram = 0
     private val particles = NativeParticleLayer()
+    private val emitters = NativeEmitterLayer()
     val native3DObjects = Native3DObjectRenderer()
     private val environmentTextures = IntArray(4)
     private var hasEnvironment = false
@@ -169,6 +170,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         environmentSupported = environmentProgram != 0
         environmentLocations.clear()
         particles.initialize()
+        emitters.initialize()
         particleSpritesSupported = particles.supported
         uniformCache.clear()
         val textures = IntArray(5)
@@ -222,6 +224,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             hasAtlas = false
             hasEnvironment = false
             particles.reset()
+            emitters.reset()
             hasTexture = true
         }
         fun upload(bitmap: Bitmap?, id: Int, unit: Int): Boolean {
@@ -373,7 +376,10 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             }
             GLES20.glDisable(GLES20.GL_BLEND)
         }
-        if (effectsEnabled) particles.draw(fx, clock, width, height, yaw, pitch, fieldOfView, eyes)
+        if (effectsEnabled) {
+            particles.draw(if(fx.unifiedParticles && emitters.supported) fx.copy(particles=0,particleDensity=0f) else fx, clock, width, height, yaw, pitch, fieldOfView, eyes)
+            emitters.draw(fx.emitters, clock, width, height, yaw, pitch, fieldOfView, eyes)
+        }
         native3DObjects.draw(width, height, yaw, pitch, cardboard)
         // Spring-like translation only while the user is turning or tilting.
         motionX *= .97f
