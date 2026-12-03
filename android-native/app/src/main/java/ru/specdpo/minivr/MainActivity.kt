@@ -71,11 +71,17 @@ class MainActivity : Activity(), SensorEventListener {
             "$label: " + (sensors.getDefaultSensor(type)?.name ?: "нет")
         }
     }
-    private fun orientationHint(): String = if (gyro) orientationSource else
-        rotationTypes.mapNotNull { sensors.getDefaultSensor(it)?.name }.firstOrNull()
-            ?: if (sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null)
-                if (sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null) "Акселерометр + магнитометр" else "Только наклон; горизонтально — пальцем"
-            else "Нет датчика ориентации"
+    private fun orientationHint(): String {
+        if (gyro) return orientationSource
+        for (type in rotationTypes) {
+            val sensor = sensors.getDefaultSensor(type)
+            if (sensor != null) return sensor.name
+        }
+        if (sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) return "Нет датчика ориентации"
+        return if (sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null)
+            "Акселерометр + магнитометр"
+        else "Только наклон; горизонтально — пальцем"
+    }
     private var baseline: NativeViewOrientation.GyroAngles? = null
     private var filteredGyro: NativeViewOrientation.GyroAngles? = null
     private var gyroTimestamp = 0L
