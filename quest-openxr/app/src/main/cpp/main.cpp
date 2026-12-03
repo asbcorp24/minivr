@@ -536,6 +536,13 @@ static void drawEmitters(App& a,const XrView& view,const XrVector3f& offset,floa
  }glDisableVertexAttribArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_BLEND);glUseProgram(0);
 }
 
+static void audioState(App& a,int state){
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){auto m=env->GetStaticMethodID(bridge,"audioState","(I)V");if(m)env->CallStaticVoidMethod(bridge,m,(jint)state);if(env->ExceptionCheck())env->ExceptionClear();env->DeleteLocalRef(bridge);}
+    if(attached)vm->DetachCurrentThread();
+}
 static bool updateDepthTexture(App& a, int index) {
     JavaVM* vm = a.android->activity->vm;
     JNIEnv* env = nullptr; bool attached = false;
@@ -547,6 +554,9 @@ static bool updateDepthTexture(App& a, int index) {
     bool success = false;
     if (bridge) {
         loadEmitters(a,env,bridge,index);
+        auto audio=env->GetStaticMethodID(bridge,"enterAudioScene","(IIZ)V");
+        if(audio)env->CallStaticVoidMethod(bridge,audio,(jint)index,(jint)a.tourSceneIndex,(jboolean)a.browsingTours);
+        if(env->ExceptionCheck())env->ExceptionClear();
         jmethodID method = env->GetStaticMethodID(bridge, "loadCatalogDepthMap",
             "(Landroid/content/Context;IIZ)Landroid/graphics/Bitmap;");
         jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
@@ -935,6 +945,7 @@ static void pollEvents(App& a) {
         if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto* changed = reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
             a.sessionState = changed->state;
+            audioState(a,changed->state==XR_SESSION_STATE_FOCUSED?1:0);
             if (changed->state == XR_SESSION_STATE_READY) {
                 XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};                begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 a.sessionRunning = XR_SUCCEEDED(xrBeginSession(a.session, &begin));
@@ -974,6 +985,7 @@ void android_main(android_app* android) {
         pollEvents(a);
         if (a.sessionRunning && a.running) renderFrame(a);
     }
+    audioState(a,2);
     destroySwapchains(a);
     if (a.panoramaTexture) glDeleteTextures(1, &a.panoramaTexture);
     if (a.depthTexture) glDeleteTextures(1, &a.depthTexture);
