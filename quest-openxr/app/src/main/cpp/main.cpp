@@ -117,7 +117,10 @@ static bool createSwapchains(App& a) {
     xrEnumerateSwapchainFormats(a.session, 0, &formatCount, nullptr);
     std::vector<int64_t> formats(formatCount);
     xrEnumerateSwapchainFormats(a.session, formatCount, &formatCount, formats.data());
-    if (std::find(formats.begin(), formats.end(), format) == formats.end()) return false;
+    if (std::find(formats.begin(), formats.end(), format) == formats.end()) {
+        format = GL_SRGB8_ALPHA8;
+        if (std::find(formats.begin(), formats.end(), format) == formats.end()) { LOGE("No compatible swapchain format"); return false; }
+    }
 
     for (const auto& v : a.viewConfig) {
         EyeSwapchain eye;
@@ -185,7 +188,7 @@ static bool initOpenXr(App& a) {
     ici.applicationInfo.applicationVersion = 1;
     std::strncpy(ici.applicationInfo.engineName, "MiniVR Native", XR_MAX_ENGINE_NAME_SIZE - 1);
     ici.applicationInfo.engineVersion = 1;
-    ici.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
+    ici.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
     XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     androidInfo.applicationVM = a.android->activity->vm;
     androidInfo.applicationActivity = a.android->activity->clazz;
@@ -590,6 +593,13 @@ static bool updateDepthTexture(App& a, int index) {
     return success;
 }
 
+static void startCatalog(App& a) {
+    JavaVM* vm=a.android->activity->vm; JNIEnv* env=nullptr; bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){auto m=env->GetStaticMethodID(bridge,"startCatalog","()V");if(m)env->CallStaticVoidMethod(bridge,m);if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();}env->DeleteLocalRef(bridge);}
+    if(attached)vm->DetachCurrentThread();
+}
 static bool updateMenuTexture(App& a) {
     JavaVM* vm = a.android->activity->vm;
     JNIEnv* env = nullptr; bool attached = false;
@@ -759,7 +769,7 @@ static void updateController(App& a) {
 
     if (readButton(a, a.menuToggleAction, a.menuToggleHeld)) {
         a.menuVisible = !a.menuVisible;
-        if (!a.hasPanorama) a.menuVisible = true;
+        if (!a.hasPanorama) { a.menuVisible = true; startCatalog(a); }
         if (a.menuVisible) a.selectedPanoramaIndex = a.panoramaIndex;
         a.menuDirty = true;
         if (a.menuVisible) updateMenuTexture(a);
@@ -869,6 +879,9 @@ static void renderFrame(App& a) {
     XrFrameState fs{XR_TYPE_FRAME_STATE};
     if (XR_FAILED(xrWaitFrame(a.session, &wi, &fs))) return;
     updateController(a);
+    static auto lastMenu = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    if(a.menuVisible && now-lastMenu>std::chrono::seconds(1)){updateMenuTexture(a);lastMenu=now;}
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     if (XR_FAILED(xrBeginFrame(a.session, &bi))) return;
 
@@ -896,18 +909,21 @@ static void renderFrame(App& a) {
             headCenter.z += views[i].pose.position.z/(float)viewCount;
         }
         updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
+        bool validFrame = true;
         projectionViews.resize(viewCount);
         for (uint32_t i = 0; i < viewCount; ++i) {
             auto& eye = a.eyes[i];
             uint32_t index = 0;
             XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            if (XR_FAILED(xrAcquireSwapchainImage(eye.handle, &ai, &index))) continue;
+            if (XR_FAILED(xrAcquireSwapchainImage(eye.handle, &ai, &index))) { validFrame=false; break; }
             XrSwapchainImageWaitInfo swi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             swi.timeout = XR_INFINITE_DURATION;
-            if (XR_FAILED(xrWaitSwapchainImage(eye.handle, &swi))) continue;
+            if (XR_FAILED(xrWaitSwapchainImage(eye.handle, &swi))) { validFrame=false; break; }
             glBindFramebuffer(GL_FRAMEBUFFER, eye.framebuffers[index]);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                 eye.images[index].image, 0);
+            GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+            if(status!=GL_FRAMEBUFFER_COMPLETE){LOGE("Framebuffer incomplete: %x",status);validFrame=false;}
             glViewport(0, 0, (GLsizei)eye.width, (GLsizei)eye.height);
             glClear(GL_COLOR_BUFFER_BIT);
             XrVector3f headOffset{views[i].pose.position.x - a.headOrigin.x,
@@ -918,7 +934,8 @@ static void renderFrame(App& a) {
             if (a.menuVisible && a.hasMenuTexture) drawMenu(a);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            xrReleaseSwapchainImage(eye.handle, &release);
+            glFlush();
+            if(XR_FAILED(xrReleaseSwapchainImage(eye.handle, &release)))validFrame=false;
 
             auto& pv = projectionViews[i];
             pv.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
@@ -928,6 +945,7 @@ static void renderFrame(App& a) {
             pv.subImage.imageRect.extent = {(int32_t)eye.width, (int32_t)eye.height};
             pv.subImage.imageArrayIndex = 0;
         }
+        if(!validFrame)projectionViews.clear();
     }
     XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     layer.space = a.space;
@@ -938,7 +956,9 @@ static void renderFrame(App& a) {
     ei.displayTime = fs.predictedDisplayTime;
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     if (!projectionViews.empty()) { ei.layerCount = 1; ei.layers = layers; }
-    xrEndFrame(a.session, &ei);
+    XrResult frameResult=xrEndFrame(a.session, &ei);
+    static int frames=0;
+    if(frames++<5 || (XR_FAILED(frameResult)&&frames%120==0))LOGI("Frame %d: shouldRender=%d views=%u layers=%u result=%d",frames,fs.shouldRender,viewCount,ei.layerCount,frameResult);
 }
 
 static void pollEvents(App& a) {
@@ -947,10 +967,13 @@ static void pollEvents(App& a) {
         if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto* changed = reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
             a.sessionState = changed->state;
+            LOGI("OpenXR session state: %d",changed->state);
             audioState(a,changed->state==XR_SESSION_STATE_FOCUSED?1:0);
             if (changed->state == XR_SESSION_STATE_READY) {
                 XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};                begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-                a.sessionRunning = XR_SUCCEEDED(xrBeginSession(a.session, &begin));
+                XrResult result=xrBeginSession(a.session, &begin);
+                a.sessionRunning = XR_SUCCEEDED(result);
+                LOGI("xrBeginSession: %d",result);
             } else if (changed->state == XR_SESSION_STATE_STOPPING) {
                 xrEndSession(a.session); a.sessionRunning = false;
             } else if (changed->state == XR_SESSION_STATE_EXITING ||
@@ -970,12 +993,13 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
-    if (!initOpenXr(a)) { LOGE("OpenXR initialization failed"); return; }
-    if (!createSession(a)) { LOGE("OpenXR session/swapchain creation failed"); return; }
+    if (!initOpenXr(a)) { LOGE("OpenXR initialization failed"); ANativeActivity_finish(android->activity); return; }
+    if (!createSession(a)) { LOGE("OpenXR session/swapchain creation failed"); ANativeActivity_finish(android->activity); return; }
     if (!initPanoramaRenderer(a)) LOGE("Panorama renderer initialization failed");
     // Start with the catalogue rather than blocking startup on a large panorama.
     a.menuVisible = true;
     updateMenuTexture(a);
+    startCatalog(a);
     LOGI("MiniVR Quest OpenXR session initialized");
     while (a.running) {
         int events = 0;
