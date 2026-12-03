@@ -150,12 +150,12 @@ class MainActivity : Activity(), SensorEventListener {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> { touchingPanorama = true; lastTouchX = event.x; lastTouchY = event.y }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touchingPanorama = false }
-                    MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1 && !gyro && !scale.isInProgress) {
+                    MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1 && (!gyro || tiltOnly) && !scale.isInProgress) {
                         val dx = event.x - lastTouchX
                         val dy = event.y - lastTouchY
                         renderer.yaw -= dx * .18f
                         // Match MiniVR web dragging: the panorama follows the finger.
-                        renderer.pitch = (renderer.pitch + NativeViewOrientation.dragPitchDelta(dy)).coerceIn(-89f, 89f)
+                        if (!gyro) renderer.pitch = (renderer.pitch + NativeViewOrientation.dragPitchDelta(dy)).coerceIn(-89f, 89f)
                         renderer.motionX = (renderer.motionX + dx * .004f).coerceIn(-.8f, .8f)
                         renderer.motionY = (renderer.motionY + dy * .004f).coerceIn(-.8f, .8f)
                     }
@@ -534,7 +534,7 @@ class MainActivity : Activity(), SensorEventListener {
                 active = { gyro }, toggle = true) { setGyro(!gyro) },
             option("Датчики устройства", "Диагностика ориентации", "i", "Просмотр") {
                 android.app.AlertDialog.Builder(this).setTitle("Датчики ориентации")
-                    .setMessage(sensorInfo() + "\n\nАктивный режим: " + if (gyro) orientationSource else "выключен")
+                    .setMessage(sensorInfo() + "\n\nАктивный режим: " + (if (gyro) orientationSource else "выключен"))
                     .setPositiveButton("OK", null).show()
             },
             option("3D-параллакс", "Объём по карте глубины", "3D", "Просмотр",
@@ -759,7 +759,7 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         if (!gyro) return
         val sample: NativeViewOrientation.GyroAngles
-        if (gyroSensor?.type in rotationTypes.toList()) {
+        if (rotationTypes.any { it == gyroSensor?.type }) {
             if (event.sensor.type != gyroSensor?.type) return
             val matrix = FloatArray(9)
             SensorManager.getRotationMatrixFromVector(matrix, event.values)
