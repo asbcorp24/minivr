@@ -160,6 +160,21 @@ object QuestBridge {
     // Keep useful source resolution for the native tessellated depth renderer.
     // Bound memory on Quest: maximum 2048x1024, preserving the original aspect ratio.
     @JvmStatic
+    fun enterAudioScene(index:Int, sceneIndex:Int, isTour:Boolean) {
+        val scene=runCatching{if(isTour)tourScene(index,sceneIndex)?.second else panoramaDetailForIndex(index)}.getOrNull()
+        QuestAudio.enter(scene?.optString("scene_audio"),scene?.optJSONObject("effects")?.optInt("musicTrackId",0)?:0)
+    }
+    internal fun soundtrack(id:Int):String? = runCatching {
+        val rows=JSONObject(get(URL(BASE+"api/mobile.php?action=music")).toString(Charsets.UTF_8)).optJSONArray("tracks")?:return null
+        (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.firstOrNull{it.optInt("id")==id}?.optString("file_path")
+    }.getOrNull()
+    internal fun audioUrl(path:String?):String? = runCatching {
+        if(path.isNullOrBlank()||path=="null")return null
+        URL(URL(BASE),path).takeIf{it.protocol=="https"}?.toString()
+    }.getOrNull()
+    @JvmStatic fun audioState(state:Int){QuestAudio.state(state)}
+
+    @JvmStatic
     fun emitterData(index:Int, sceneIndex:Int, isTour:Boolean):FloatArray = runCatching {
         val scene=if(isTour) tourScene(index,sceneIndex)?.second else panoramaDetailForIndex(index)
         val fx=scene?.optJSONObject("effects") ?: JSONObject()
