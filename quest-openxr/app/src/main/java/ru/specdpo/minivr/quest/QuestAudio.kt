@@ -1,0 +1,46 @@
+package ru.specdpo.minivr.quest
+
+import android.media.MediaPlayer
+import android.media.AudioAttributes
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
+
+internal object QuestAudio {
+ private val ui=Handler(Looper.getMainLooper())
+ private val worker=Executors.newSingleThreadExecutor()
+ private var music:MediaPlayer?=null
+ private var voice:MediaPlayer?=null
+ private var musicReady=false
+ private var voiceReady=false
+ private var active=false
+ private var trackId=0
+ private var request=0
+ private fun release(p:MediaPlayer?){runCatching{p?.release()}}
+ private fun volume(){runCatching{val v=if(voiceReady&&active).18f else 1f;music?.setVolume(v,v)}}
+ private fun sync(){runCatching{if(musicReady){if(active)music?.start() else music?.pause()}};runCatching{if(voiceReady){if(active)voice?.start() else voice?.pause()}};volume()}
+ private fun load(url:String, narration:Boolean){
+  val p=MediaPlayer()
+  if(narration){release(voice);voice=p;voiceReady=false}else{release(music);music=p;musicReady=false}
+  fun current()=if(narration)voice===p else music===p
+  fun end(){if(!current())return;if(narration){voice=null;voiceReady=false}else{music=null;musicReady=false;trackId=0};release(p);volume()}
+  try{
+   p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(if(narration)AudioAttributes.CONTENT_TYPE_SPEECH else AudioAttributes.CONTENT_TYPE_MUSIC).build())
+   p.setDataSource(url);p.isLooping=!narration
+   p.setOnPreparedListener{if(current()){if(narration)voiceReady=true else musicReady=true;sync()}}
+   p.setOnCompletionListener{end()};p.setOnErrorListener{_,_,_->end();true};p.prepareAsync()
+  }catch(_:Exception){end()}
+ }
+ fun enter(path:String?,id:Int){ui.post{
+  release(voice);voice=null;voiceReady=false;volume()
+  QuestBridge.audioUrl(path)?.let{load(it,true)}
+  if(id>0&&id!=trackId){trackId=id;val token=++request
+   worker.execute{val url=QuestBridge.audioUrl(QuestBridge.soundtrack(id));ui.post{if(token==request){if(url!=null)load(url,false)else trackId=0}}}
+  }
+ }}
+ fun state(state:Int){ui.post{
+  active=state==1
+  if(state==2){request++;trackId=0;release(music);release(voice);music=null;voice=null;musicReady=false;voiceReady=false}
+  else sync()
+ }}
+}
