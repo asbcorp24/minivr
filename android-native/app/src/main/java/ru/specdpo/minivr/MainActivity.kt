@@ -59,6 +59,8 @@ class MainActivity : Activity(), SensorEventListener {
     private var gyro = false
     private var gyroSensor: Sensor? = null
     private var baseline: NativeViewOrientation.GyroAngles? = null
+    private var filteredGyro: NativeViewOrientation.GyroAngles? = null
+    private var gyroTimestamp = 0L
     private var baselineView = Pair(0f, 0f)
     private var lastTouchX = 0f
     private var lastTouchY = 0f
@@ -350,9 +352,10 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.native3DObjects.setModels(emptyList())
         guidedIndex = -1
         overlay.hotspots = emptyList()
-        renderer.yaw = 0f
-        renderer.pitch = 0f
-        renderer.fieldOfView = 75f
+        val hasStart = scene.startYaw != null && scene.startPitch != null && scene.startFov != null
+        renderer.yaw = if (hasStart) scene.startYaw!! else 0f
+        renderer.pitch = if (hasStart) scene.startPitch!! else 0f
+        renderer.fieldOfView = if (hasStart) scene.startFov!! else 75f
         renderer.motionX = 0f
         renderer.motionY = 0f
         updateNavigationButtons()
@@ -498,10 +501,6 @@ class MainActivity : Activity(), SensorEventListener {
             option("Графические эффекты", "Вода, частицы, освещение", "FX", "Просмотр",
                 active = { renderer.effectsEnabled }, toggle = true) {
                 renderer.effectsEnabled = !renderer.effectsEnabled
-            },
-            option("Режим VR / SBS", "Два изображения для гарнитуры", "▣", "Просмотр",
-                active = { renderer.cardboard }, close = true, toggle = true) {
-                setCardboard(!renderer.cardboard)
             },
             option("Приблизить", "Уменьшить угол обзора", "+", "Просмотр") {
                 renderer.fieldOfView = (renderer.fieldOfView - 8).coerceAtLeast(35f)
@@ -698,7 +697,13 @@ class MainActivity : Activity(), SensorEventListener {
         // Euler pitch: the latter flips near an upright phone and depends on the
         // device's natural screen axes (portrait/landscape). Rear-facing -Z is
         // unaffected by rotating the screen around its normal.
-        val direction = NativeViewOrientation.fromRotationMatrix(rotation) ?: return
+        val sample = NativeViewOrientation.fromRotationMatrix(rotation) ?: return
+        val previous = filteredGyro
+        val elapsed = (event.timestamp - gyroTimestamp) / 1_000_000_000f
+        val direction = if (baseline == null || previous == null || elapsed <= 0f || elapsed > 1f) sample
+            else NativeViewOrientation.smooth(previous, sample, elapsed)
+        filteredGyro = direction
+        gyroTimestamp = event.timestamp
         val first = baseline
         if (first == null) {
             baseline = direction
