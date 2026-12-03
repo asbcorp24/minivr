@@ -1,0 +1,917 @@
+#include <android_native_app_glue.h>
+#include <android/log.h>
+#include <android/bitmap.h>
+#include <jni.h>
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+#include <array>
+#include <vector>
+#include <cstring>
+#include <algorithm>
+#include <cmath>
+
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MiniVRQuest", __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MiniVRQuest", __VA_ARGS__)
+
+struct EyeSwapchain {
+    XrSwapchain handle{XR_NULL_HANDLE};
+    uint32_t width{0}, height{0};
+    std::vector<XrSwapchainImageOpenGLESKHR> images;
+    std::vector<GLuint> framebuffers;
+};
+
+struct App {
+    android_app* android{nullptr};
+    EGLDisplay display{EGL_NO_DISPLAY};
+    EGLConfig config{nullptr};
+    EGLContext context{EGL_NO_CONTEXT};
+    EGLSurface surface{EGL_NO_SURFACE};
+    XrInstance instance{XR_NULL_HANDLE};
+    XrSystemId system{XR_NULL_SYSTEM_ID};
+    XrSession session{XR_NULL_HANDLE};
+    XrSpace space{XR_NULL_HANDLE};
+    XrSpace controllerAimSpace{XR_NULL_HANDLE};
+    XrSessionState sessionState{XR_SESSION_STATE_UNKNOWN};
+    bool running{true};
+    bool sessionRunning{false};
+    std::vector<XrViewConfigurationView> viewConfig;
+    std::vector<EyeSwapchain> eyes;
+    GLuint panoramaProgram{0};
+    GLuint panoramaTexture{0};
+    GLuint panoramaVbo{0};
+    GLuint sphericalMeshVbo{0};
+    GLuint sphericalMeshIbo{0};
+    GLsizei sphericalMeshIndexCount{0};
+    float depthStrength{1.25f};
+    GLuint depthTexture{0};
+    GLuint menuTexture{0};
+    GLuint menuProgram{0};
+    bool hasDepthMap{false};
+    bool hasMenuTexture{false};
+    bool menuVisible{false};
+    bool browsingTours{false};
+    bool leftStickHeld{false};
+    bool menuDirty{true};
+    bool menuToggleHeld{false};
+    bool selectHeld{false};
+    XrVector3f headOrigin{0.f,0.f,0.f};
+    bool headOriginSet{false};
+    bool hasPanorama{false};
+    XrActionSet actionSet{XR_NULL_HANDLE};
+    XrAction thumbstickAction{XR_NULL_HANDLE};
+    XrAction menuToggleAction{XR_NULL_HANDLE};
+    XrAction selectAction{XR_NULL_HANDLE};
+    XrAction controllerAimAction{XR_NULL_HANDLE};
+    XrVector2f menuCursor{0.5f,0.5f};
+    bool menuCursorValid{false};
+    XrPath leftHandPath{XR_NULL_PATH};
+    XrPath rightHandPath{XR_NULL_PATH};
+    bool thumbstickHeld{false};
+    int panoramaIndex{0};
+    int selectedPanoramaIndex{0};
+    int tourSceneIndex{0};
+};
+
+static bool createControllerActions(App& a);
+
+static bool initEgl(App& a) {
+    a.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (a.display == EGL_NO_DISPLAY || !eglInitialize(a.display, nullptr, nullptr)) return false;
+    const EGLint attrs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
+    EGLint count = 0;
+    if (!eglChooseConfig(a.display, attrs, &a.config, 1, &count) || count < 1) return false;
+    const EGLint ctxAttrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    a.context = eglCreateContext(a.display, a.config, EGL_NO_CONTEXT, ctxAttrs);
+    const EGLint pbAttrs[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
+    a.surface = eglCreatePbufferSurface(a.display, a.config, pbAttrs);
+    return a.context != EGL_NO_CONTEXT && a.surface != EGL_NO_SURFACE &&
+           eglMakeCurrent(a.display, a.surface, a.surface, a.context);
+}
+
+static void destroySwapchains(App& a) {
+    for (auto& eye : a.eyes) {
+        if (!eye.framebuffers.empty()) glDeleteFramebuffers((GLsizei)eye.framebuffers.size(), eye.framebuffers.data());
+        if (eye.handle != XR_NULL_HANDLE) xrDestroySwapchain(eye.handle);
+    }
+    a.eyes.clear();
+}
+
+static bool createSwapchains(App& a) {
+    uint32_t count = 0;
+    if (XR_FAILED(xrEnumerateViewConfigurationViews(a.instance, a.system,
+            XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0, &count, nullptr)) || count < 2) return false;
+    a.viewConfig.assign(count, {XR_TYPE_VIEW_CONFIGURATION_VIEW});
+    if (XR_FAILED(xrEnumerateViewConfigurationViews(a.instance, a.system,
+            XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, count, &count, a.viewConfig.data()))) return false;
+    int64_t format = GL_RGBA8;
+    uint32_t formatCount = 0;
+    xrEnumerateSwapchainFormats(a.session, 0, &formatCount, nullptr);
+    std::vector<int64_t> formats(formatCount);
+    xrEnumerateSwapchainFormats(a.session, formatCount, &formatCount, formats.data());
+    if (std::find(formats.begin(), formats.end(), format) == formats.end()) return false;
+
+    for (const auto& v : a.viewConfig) {
+        EyeSwapchain eye;
+        eye.width = v.recommendedImageRectWidth;
+        eye.height = v.recommendedImageRectHeight;
+        XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+        ci.format = format; ci.sampleCount = v.recommendedSwapchainSampleCount;
+        ci.width = eye.width; ci.height = eye.height; ci.faceCount = 1; ci.arraySize = 1; ci.mipCount = 1;
+        if (XR_FAILED(xrCreateSwapchain(a.session, &ci, &eye.handle))) return false;
+        uint32_t n = 0;
+        xrEnumerateSwapchainImages(eye.handle, 0, &n, nullptr);
+        eye.images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+        xrEnumerateSwapchainImages(eye.handle, n, &n,
+            reinterpret_cast<XrSwapchainImageBaseHeader*>(eye.images.data()));
+        eye.framebuffers.resize(n);
+        glGenFramebuffers((GLsizei)n, eye.framebuffers.data());
+        a.eyes.push_back(std::move(eye));
+    }
+    return true;
+}
+
+static bool createSession(App& a) {
+    if (!initEgl(a)) return false;
+    XrGraphicsBindingOpenGLESAndroidKHR binding{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
+    binding.display = a.display; binding.config = a.config; binding.context = a.context;
+    XrSessionCreateInfo sci{XR_TYPE_SESSION_CREATE_INFO};
+    sci.next = &binding; sci.systemId = a.system;
+    if (XR_FAILED(xrCreateSession(a.instance, &sci, &a.session))) return false;
+    if (a.actionSet != XR_NULL_HANDLE) {
+        XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        attach.countActionSets = 1; attach.actionSets = &a.actionSet;
+        if (XR_FAILED(xrAttachSessionActionSets(a.session, &attach))) LOGE("Could not attach controller actions");
+    }
+    if (a.controllerAimAction != XR_NULL_HANDLE) {
+        XrActionSpaceCreateInfo aimSpaceInfo{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        aimSpaceInfo.action = a.controllerAimAction;
+        aimSpaceInfo.subactionPath = a.rightHandPath;
+        aimSpaceInfo.poseInActionSpace.orientation.w = 1.f;
+        if (XR_FAILED(xrCreateActionSpace(a.session, &aimSpaceInfo, &a.controllerAimSpace)))
+            LOGE("Could not create controller aim space");
+    }
+    XrReferenceSpaceCreateInfo ri{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    ri.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    ri.poseInReferenceSpace.orientation.w = 1.0f;
+    if (XR_FAILED(xrCreateReferenceSpace(a.session, &ri, &a.space))) return false;
+    return createSwapchains(a);
+}
+
+static bool initOpenXr(App& a) {
+    PFN_xrInitializeLoaderKHR initializeLoader = nullptr;
+    if (XR_SUCCEEDED(xrGetInstanceProcAddr(XR_NULL_HANDLE, "xrInitializeLoaderKHR",
+            reinterpret_cast<PFN_xrVoidFunction*>(&initializeLoader))) && initializeLoader) {
+        XrLoaderInitInfoAndroidKHR loaderInfo{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
+        loaderInfo.applicationVM = a.android->activity->vm;
+        loaderInfo.applicationContext = a.android->activity->clazz;
+        if (XR_FAILED(initializeLoader(reinterpret_cast<const XrLoaderInitInfoBaseHeaderKHR*>(&loaderInfo)))) return false;
+    }
+
+    const char* extensions[] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
+        XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
+    XrInstanceCreateInfo ici{XR_TYPE_INSTANCE_CREATE_INFO};
+    ici.enabledExtensionCount = 2; ici.enabledExtensionNames = extensions;
+    std::strncpy(ici.applicationInfo.applicationName, "MiniVR Quest", XR_MAX_APPLICATION_NAME_SIZE - 1);
+    ici.applicationInfo.applicationVersion = 1;
+    std::strncpy(ici.applicationInfo.engineName, "MiniVR Native", XR_MAX_ENGINE_NAME_SIZE - 1);
+    ici.applicationInfo.engineVersion = 1;
+    ici.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
+    XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
+    androidInfo.applicationVM = a.android->activity->vm;
+    androidInfo.applicationActivity = a.android->activity->clazz;
+    ici.next = &androidInfo;
+    if (XR_FAILED(xrCreateInstance(&ici, &a.instance))) return false;
+    XrSystemGetInfo sgi{XR_TYPE_SYSTEM_GET_INFO};
+    sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+    if (XR_FAILED(xrGetSystem(a.instance, &sgi, &a.system))) return false;
+    if (!createControllerActions(a)) LOGE("Touch controller action setup failed; gaze-only mode remains available");
+    PFN_xrGetOpenGLESGraphicsRequirementsKHR getRequirements = nullptr;
+    if (XR_FAILED(xrGetInstanceProcAddr(a.instance, "xrGetOpenGLESGraphicsRequirementsKHR",
+            reinterpret_cast<PFN_xrVoidFunction*>(&getRequirements))) || !getRequirements) return false;
+    XrGraphicsRequirementsOpenGLESKHR requirements{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
+    if (XR_FAILED(getRequirements(a.instance, a.system, &requirements))) return false;
+    if (requirements.minApiVersionSupported > XR_MAKE_VERSION(3, 0, 0)) {
+        LOGE("Runtime requires OpenGL ES newer than 3.0");
+        return false;
+    }
+    return true;
+}
+
+static GLuint compileShader(GLenum type, const char* source) {
+    GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+    GLint ok = 0; glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[2048]{}; glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+        LOGE("Panorama shader compile failed: %s", log);
+        glDeleteShader(shader); return 0;
+    }
+    return shader;
+}
+
+static bool initPanoramaRenderer(App& a) {
+    static const char* vertex = R"(#version 300 es
+        precision highp float;
+        layout(location=0) in vec2 position;
+        out vec2 uv;
+        void main(){ uv=position*0.5+0.5; gl_Position=vec4(position,0.0,1.0); }
+    )";
+    // Tessellated view patch of the equirectangular sphere. Each grid vertex is
+    // reconstructed on the depth surface, translated by the tracked eye pose,
+    // then projected back into the current eye frustum.
+    static const char* panoramaVertex = R"(#version 300 es
+        precision highp float;
+        layout(location=0) in vec2 position;
+        uniform sampler2D depthMap;
+        uniform int hasDepth;
+        uniform vec3 headOffset;
+        uniform vec4 viewQuat;
+        uniform vec4 fovAngles;
+        uniform float depthStrength;
+        out vec2 panoUv;
+        vec3 rotateQuat(vec4 q, vec3 v) {
+            return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+        }
+        void main() {
+            vec2 uv = position * 0.5 + 0.5;
+            float ax = mix(fovAngles.x, fovAngles.y, uv.x);
+            float ay = mix(fovAngles.w, fovAngles.z, uv.y);
+            vec3 eyeRay = normalize(vec3(tan(ax), tan(ay), -1.0));
+            vec3 worldRay = normalize(rotateQuat(viewQuat, eyeRay));
+            float longitude = atan(worldRay.x, -worldRay.z);
+            float latitude = asin(clamp(worldRay.y, -1.0, 1.0));
+            panoUv = vec2(fract(0.5 + longitude / 6.28318530718),
+                          clamp(0.5 - latitude / 3.14159265359, 0.0, 1.0));
+            float d = hasDepth == 1 ? textureLod(depthMap, panoUv, 0.0).r : 0.5;
+            // MiniVR depth convention: brighter values represent nearer surfaces.
+            float radius = hasDepth == 1 ? 4.0 - (d - 0.5) * depthStrength : 8.0;
+            vec3 worldPoint = worldRay * max(radius, 1.0);
+            vec3 cameraPoint = rotateQuat(vec4(-viewQuat.xyz, viewQuat.w), worldPoint - headOffset);
+            float forward = max(-cameraPoint.z, 0.05);
+            float leftTan = tan(fovAngles.x);
+            float rightTan = tan(fovAngles.y);
+            float downTan = tan(fovAngles.w);
+            float upTan = tan(fovAngles.z);
+            float ndcX = 2.0 * ((cameraPoint.x / forward - leftTan) / (rightTan - leftTan)) - 1.0;
+            float ndcY = 2.0 * ((cameraPoint.y / forward - downTan) / (upTan - downTan)) - 1.0;
+            gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
+        }
+    )";
+    static const char* fragment = R"(#version 300 es
+        precision highp float;
+        in vec2 panoUv;
+        out vec4 color;
+        uniform sampler2D panorama;
+        void main() { color = texture(panorama, panoUv); }
+    )";
+    GLuint vs = compileShader(GL_VERTEX_SHADER, panoramaVertex);
+    GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragment);
+    if (!vs || !fs) return false;
+    a.panoramaProgram = glCreateProgram();
+    glAttachShader(a.panoramaProgram, vs); glAttachShader(a.panoramaProgram, fs);
+    glLinkProgram(a.panoramaProgram);
+    glDeleteShader(vs); glDeleteShader(fs);
+    GLint ok = 0; glGetProgramiv(a.panoramaProgram, GL_LINK_STATUS, &ok);
+    if (!ok) { char log[2048]{}; glGetProgramInfoLog(a.panoramaProgram, sizeof(log), nullptr, log); LOGE("Panorama program link failed: %s", log); return false; }
+    glGenTextures(1, &a.panoramaTexture);
+    glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    static const GLfloat quad[] = {-1.f,-1.f, 1.f,-1.f, -1.f,1.f, 1.f,1.f};
+    glGenBuffers(1, &a.panoramaVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    // 128 x 72 tessellation gives 9,216 depth-displaced vertices per eye.
+    constexpr int meshColumns = 128;
+    constexpr int meshRows = 72;
+    std::vector<GLfloat> meshVertices;
+    meshVertices.reserve(meshColumns * meshRows * 2);
+    for (int y = 0; y < meshRows; ++y) {
+        for (int x = 0; x < meshColumns; ++x) {
+            meshVertices.push_back(-1.0f + 2.0f * (float)x / (float)(meshColumns - 1));
+            meshVertices.push_back(-1.0f + 2.0f * (float)y / (float)(meshRows - 1));
+        }
+    }
+    std::vector<GLushort> meshIndices;
+    meshIndices.reserve((meshRows - 1) * (meshColumns * 2 + 2));
+    for (int y = 0; y < meshRows - 1; ++y) {
+        if (y > 0) meshIndices.push_back((GLushort)(y * meshColumns));
+        for (int x = 0; x < meshColumns; ++x) {
+            meshIndices.push_back((GLushort)(y * meshColumns + x));
+            meshIndices.push_back((GLushort)((y + 1) * meshColumns + x));
+        }
+        if (y < meshRows - 2)
+            meshIndices.push_back((GLushort)((y + 1) * meshColumns + meshColumns - 1));
+    }
+    glGenBuffers(1, &a.sphericalMeshVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, a.sphericalMeshVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(meshVertices.size() * sizeof(GLfloat)),
+                 meshVertices.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &a.sphericalMeshIbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, a.sphericalMeshIbo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(meshIndices.size() * sizeof(GLushort)),
+                 meshIndices.data(), GL_STATIC_DRAW);
+    a.sphericalMeshIndexCount = (GLsizei)meshIndices.size();
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
+    static const char* menuFragment = R"(#version 300 es
+        precision mediump float;
+        in vec2 uv;
+        out vec4 color;
+        uniform sampler2D menuImage;
+        uniform vec2 cursorUv;
+        uniform int showCursor;
+        void main(){
+            vec4 sampleColor = texture(menuImage, vec2(uv.x, 1.0 - uv.y));
+            float d = distance(uv, cursorUv);
+            if (showCursor == 1 && d < 0.014 && d > 0.008) sampleColor = vec4(0.25, 0.96, 1.0, 1.0);
+            color = sampleColor;
+        }
+    )";
+    GLuint menuVs = compileShader(GL_VERTEX_SHADER, vertex);
+    GLuint menuFs = compileShader(GL_FRAGMENT_SHADER, menuFragment);
+    if (!menuVs || !menuFs) return false;
+    a.menuProgram = glCreateProgram();
+    glAttachShader(a.menuProgram, menuVs); glAttachShader(a.menuProgram, menuFs);
+    glLinkProgram(a.menuProgram);
+    glDeleteShader(menuVs); glDeleteShader(menuFs);
+    GLint menuOk = 0; glGetProgramiv(a.menuProgram, GL_LINK_STATUS, &menuOk);
+    if (!menuOk) { LOGE("Menu shader link failed"); return false; }
+    glGenTextures(1, &a.menuTexture);
+    glBindTexture(GL_TEXTURE_2D, a.menuTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    std::vector<uint8_t> transparentMenu(1024u * 512u * 4u, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, transparentMenu.data());
+    a.hasMenuTexture = glGetError() == GL_NO_ERROR;
+
+    glGenTextures(1, &a.depthTexture);
+    glBindTexture(GL_TEXTURE_2D, a.depthTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return a.panoramaVbo != 0 && a.sphericalMeshVbo != 0 && a.sphericalMeshIbo != 0 && a.depthTexture != 0;
+}
+
+static bool loadPanorama(App& a, int requestedIndex) {
+    JavaVM* vm = a.android->activity->vm;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        attached = true;
+    }
+    jclass activityClass = env->GetObjectClass(a.android->activity->clazz);
+    jmethodID getClassLoader = env->GetMethodID(activityClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject classLoader = getClassLoader ? env->CallObjectMethod(a.android->activity->clazz, getClassLoader) : nullptr;
+    jclass loaderClass = classLoader ? env->GetObjectClass(classLoader) : nullptr;
+    jmethodID loadClass = loaderClass ? env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
+    jstring bridgeName = env->NewStringUTF("ru.specdpo.minivr.quest.QuestBridge");
+    jobject bridgeObject = (loadClass && bridgeName) ? env->CallObjectMethod(classLoader, loadClass, bridgeName) : nullptr;
+    jclass bridge = bridgeObject ? reinterpret_cast<jclass>(bridgeObject) : nullptr;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (!bridge) {
+        if (bridgeName) env->DeleteLocalRef(bridgeName);
+        if (loaderClass) env->DeleteLocalRef(loaderClass);
+        if (classLoader) env->DeleteLocalRef(classLoader);
+        env->DeleteLocalRef(activityClass);
+        if(attached) vm->DetachCurrentThread();
+        return false;
+    }
+    jmethodID countMethod = env->GetStaticMethodID(bridge, "catalogCount", "(Z)I");
+    const jint count = countMethod ? env->CallStaticIntMethod(bridge, countMethod,
+        (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE)) : 0;
+    const int safeIndex = count > 0 ? ((requestedIndex % count) + count) % count : requestedIndex;
+    jmethodID method = env->GetStaticMethodID(bridge, "loadCatalogBitmap",
+        "(Landroid/content/Context;IIZ)Landroid/graphics/Bitmap;");
+    if (!method) { env->ExceptionClear(); env->DeleteLocalRef(bridge); if(attached) vm->DetachCurrentThread(); return false; }
+    jobject bitmap = env->CallStaticObjectMethod(bridge, method, a.android->activity->clazz,
+        (jint)safeIndex, (jint)a.tourSceneIndex,
+        (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE));
+    if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
+    bool success = false;
+    if (bitmap) {
+        AndroidBitmapInfo info{};
+        if (AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
+            info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+            info.width >= 512 && info.height >= 256 &&
+            (float)info.width / (float)info.height > 1.8f &&
+            (float)info.width / (float)info.height < 2.2f) {
+            void* pixels = nullptr;
+            if (AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
+                GLint maxTexture = 0; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture);
+                if ((int)info.width <= maxTexture && (int)info.height <= maxTexture) {
+                    glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                    glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)info.width,
+                        (GLsizei)info.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                    success = glGetError() == GL_NO_ERROR;
+                } else LOGE("Panorama exceeds GPU texture limit: %u x %u (max %d)", info.width, info.height, maxTexture);
+                AndroidBitmap_unlockPixels(env, bitmap);
+            }
+        } else LOGE("The first catalog panorama is not a supported 2:1 equirectangular image");
+        env->DeleteLocalRef(bitmap);
+    }
+    env->DeleteLocalRef(bridge);
+    if (bridgeName) env->DeleteLocalRef(bridgeName);
+    if (loaderClass) env->DeleteLocalRef(loaderClass);
+    if (classLoader) env->DeleteLocalRef(classLoader);
+    env->DeleteLocalRef(activityClass);
+    if (attached) vm->DetachCurrentThread();
+    a.hasPanorama = success;
+    if (success) a.panoramaIndex = safeIndex;
+    LOGI("Published panorama %d loaded: %s", safeIndex, success ? "yes" : "no");
+    return success;
+}
+
+
+static jclass bridgeClass(App& a, JNIEnv* env) {
+    jclass activityClass = env->GetObjectClass(a.android->activity->clazz);
+    jmethodID getClassLoader = env->GetMethodID(activityClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject classLoader = getClassLoader ? env->CallObjectMethod(a.android->activity->clazz, getClassLoader) : nullptr;
+    jclass loaderClass = classLoader ? env->GetObjectClass(classLoader) : nullptr;
+    jmethodID loadClass = loaderClass ? env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
+    jstring name = env->NewStringUTF("ru.specdpo.minivr.quest.QuestBridge");
+    jobject object = (loadClass && name) ? env->CallObjectMethod(classLoader, loadClass, name) : nullptr;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    jclass result = object ? reinterpret_cast<jclass>(object) : nullptr;
+    if (name) env->DeleteLocalRef(name);    if (loaderClass) env->DeleteLocalRef(loaderClass);
+    if (classLoader) env->DeleteLocalRef(classLoader);
+    env->DeleteLocalRef(activityClass);
+    return result;
+}
+
+static bool updateDepthTexture(App& a, int index) {
+    JavaVM* vm = a.android->activity->vm;
+    JNIEnv* env = nullptr; bool attached = false;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        attached = true;
+    }
+    jclass bridge = bridgeClass(a, env);
+    bool success = false;
+    if (bridge) {
+        jmethodID method = env->GetStaticMethodID(bridge, "loadCatalogDepthMap",
+            "(Landroid/content/Context;IIZ)Landroid/graphics/Bitmap;");
+        jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
+            a.android->activity->clazz, (jint)index, (jint)a.tourSceneIndex,
+            (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE)) : nullptr;
+        if (env->ExceptionCheck()) { env->ExceptionClear(); }
+        if (bitmap) {
+            AndroidBitmapInfo info{};
+            void* pixels = nullptr;
+            if (AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
+                info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+                info.width >= 256 && info.height >= 128 &&
+                (float)info.width / (float)info.height > 1.9f &&
+                (float)info.width / (float)info.height < 2.1f &&
+                AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
+                glBindTexture(GL_TEXTURE_2D, a.depthTexture);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)info.width, (GLsizei)info.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                success = glGetError() == GL_NO_ERROR;
+                AndroidBitmap_unlockPixels(env, bitmap);
+            }
+            env->DeleteLocalRef(bitmap);
+        }
+        env->DeleteLocalRef(bridge);
+    }
+    if (attached) vm->DetachCurrentThread();
+    a.hasDepthMap = success;
+    LOGI("Depth map for panorama %d: %s", index, success ? "loaded" : "not available");
+    return success;
+}
+
+static bool updateMenuTexture(App& a) {
+    JavaVM* vm = a.android->activity->vm;
+    JNIEnv* env = nullptr; bool attached = false;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        attached = true;
+    }
+    jclass bridge = bridgeClass(a, env);
+    bool success = false;
+    if (bridge) {
+        jmethodID method = env->GetStaticMethodID(bridge, "menuBitmap",
+            "(Landroid/content/Context;IZZ)Landroid/graphics/Bitmap;");
+        jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
+            a.android->activity->clazz, (jint)a.selectedPanoramaIndex,
+            (jboolean)(a.menuVisible ? JNI_TRUE : JNI_FALSE),
+            (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE)) : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (bitmap) {
+            AndroidBitmapInfo info{}; void* pixels = nullptr;
+            if (AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
+                info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+                info.width == 1024 && info.height == 512 &&
+                AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
+                glBindTexture(GL_TEXTURE_2D, a.menuTexture);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                success = glGetError() == GL_NO_ERROR;
+                AndroidBitmap_unlockPixels(env, bitmap);
+            }
+            env->DeleteLocalRef(bitmap);
+        }
+        env->DeleteLocalRef(bridge);
+    }
+    if (attached) vm->DetachCurrentThread();
+    a.hasMenuTexture = success;
+    a.menuDirty = false;
+    return success;
+}
+
+static void drawMenu(App& a) {
+    glUseProgram(a.menuProgram);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.menuTexture);
+    glUniform1i(glGetUniformLocation(a.menuProgram, "menuImage"), 0);
+    glUniform2f(glGetUniformLocation(a.menuProgram, "cursorUv"), a.menuCursor.x, a.menuCursor.y);
+    glUniform1i(glGetUniformLocation(a.menuProgram, "showCursor"), a.menuCursorValid ? 1 : 0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDisable(GL_BLEND);
+    glUseProgram(0);
+}
+
+static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffset) {
+    if (!a.hasPanorama) { glClearColor(0.008f,0.018f,0.04f,1.f); glClear(GL_COLOR_BUFFER_BIT); return; }
+    glUseProgram(a.panoramaProgram);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
+    glUniform1i(glGetUniformLocation(a.panoramaProgram, "panorama"), 0);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, a.depthTexture);
+    glUniform1i(glGetUniformLocation(a.panoramaProgram, "depthMap"), 1);
+    glUniform1i(glGetUniformLocation(a.panoramaProgram, "hasDepth"), a.hasDepthMap ? 1 : 0);
+    glUniform3f(glGetUniformLocation(a.panoramaProgram, "headOffset"), headOffset.x, headOffset.y, headOffset.z);
+    glUniform1f(glGetUniformLocation(a.panoramaProgram, "depthStrength"), a.depthStrength);
+    const auto& q = view.pose.orientation;
+    glUniform4f(glGetUniformLocation(a.panoramaProgram, "viewQuat"), q.x, q.y, q.z, q.w);
+    glUniform4f(glGetUniformLocation(a.panoramaProgram, "fovAngles"),
+        view.fov.angleLeft, view.fov.angleRight, view.fov.angleUp, view.fov.angleDown);
+    glBindBuffer(GL_ARRAY_BUFFER, a.sphericalMeshVbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, a.sphericalMeshIbo);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glDrawElements(GL_TRIANGLE_STRIP, a.sphericalMeshIndexCount, GL_UNSIGNED_SHORT, nullptr);
+    glDisableVertexAttribArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    glUseProgram(0);
+}
+
+
+static bool createControllerActions(App& a) {
+    XrActionSetCreateInfo setInfo{XR_TYPE_ACTION_SET_CREATE_INFO};
+    std::strncpy(setInfo.actionSetName, "minivr_controls", XR_MAX_ACTION_SET_NAME_SIZE - 1);
+    std::strncpy(setInfo.localizedActionSetName, "MiniVR controls", XR_MAX_LOCALIZED_ACTION_SET_NAME_SIZE - 1);
+    setInfo.priority = 0;
+    if (XR_FAILED(xrCreateActionSet(a.instance, &setInfo, &a.actionSet))) return false;
+
+    if (XR_FAILED(xrStringToPath(a.instance, "/user/hand/left", &a.leftHandPath)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right", &a.rightHandPath))) return false;
+    const XrPath hands[] = {a.leftHandPath, a.rightHandPath};
+    XrActionCreateInfo stickInfo{XR_TYPE_ACTION_CREATE_INFO};
+    stickInfo.actionType = XR_ACTION_TYPE_VECTOR2F_INPUT;
+    stickInfo.countSubactionPaths = 2;
+    stickInfo.subactionPaths = hands;
+    std::strncpy(stickInfo.actionName, "panorama_browse", XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(stickInfo.localizedActionName, "Browse panoramas", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (XR_FAILED(xrCreateAction(a.actionSet, &stickInfo, &a.thumbstickAction))) return false;
+
+    XrActionCreateInfo buttonInfo{XR_TYPE_ACTION_CREATE_INFO};
+    buttonInfo.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    buttonInfo.countSubactionPaths = 1;
+    buttonInfo.subactionPaths = &a.rightHandPath;
+    std::strncpy(buttonInfo.actionName, "menu_toggle", XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(buttonInfo.localizedActionName, "Open panorama menu", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (XR_FAILED(xrCreateAction(a.actionSet, &buttonInfo, &a.menuToggleAction))) return false;
+    std::strncpy(buttonInfo.actionName, "select_item", XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(buttonInfo.localizedActionName, "Select item", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (XR_FAILED(xrCreateAction(a.actionSet, &buttonInfo, &a.selectAction))) return false;
+
+    XrActionCreateInfo aimInfo{XR_TYPE_ACTION_CREATE_INFO};
+    aimInfo.actionType = XR_ACTION_TYPE_POSE_INPUT;
+    aimInfo.countSubactionPaths = 1;
+    aimInfo.subactionPaths = &a.rightHandPath;
+    std::strncpy(aimInfo.actionName, "controller_aim", XR_MAX_ACTION_NAME_SIZE - 1);
+    std::strncpy(aimInfo.localizedActionName, "Controller pointer", XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
+    if (XR_FAILED(xrCreateAction(a.actionSet, &aimInfo, &a.controllerAimAction))) return false;
+
+    XrPath profile = XR_NULL_PATH, leftStick = XR_NULL_PATH, rightStick = XR_NULL_PATH;
+    XrPath menuButton = XR_NULL_PATH, triggerButton = XR_NULL_PATH, aimPose = XR_NULL_PATH;
+    if (XR_FAILED(xrStringToPath(a.instance, "/interaction_profiles/oculus/touch_controller", &profile)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/left/input/thumbstick", &leftStick)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/thumbstick", &rightStick)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/b/click", &menuButton)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/trigger/click", &triggerButton)) ||
+        XR_FAILED(xrStringToPath(a.instance, "/user/hand/right/input/aim/pose", &aimPose))) return false;
+    XrActionSuggestedBinding bindings[] = {
+        {a.thumbstickAction, leftStick}, {a.thumbstickAction, rightStick},
+        {a.menuToggleAction, menuButton}, {a.selectAction, triggerButton},
+        {a.controllerAimAction, aimPose}
+    };
+    XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+    suggested.interactionProfile = profile;
+    suggested.countSuggestedBindings = 5;
+    suggested.suggestedBindings = bindings;
+    const XrResult result = xrSuggestInteractionProfileBindings(a.instance, &suggested);
+    if (XR_FAILED(result)) LOGE("Touch controller bindings unavailable: %d", result);
+    return true;
+}
+
+static bool readButton(App& a, XrAction action, bool& held) {
+    if (action == XR_NULL_HANDLE) return false;
+    XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
+    get.action = action;
+    get.subactionPath = a.rightHandPath;
+    XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+    if (XR_FAILED(xrGetActionStateBoolean(a.session, &get, &state)) || !state.isActive) {
+        held = false;
+        return false;
+    }
+    const bool pressed = state.currentState == XR_TRUE;
+    const bool edge = pressed && !held;
+    held = pressed;
+    return edge;}
+
+static void updateController(App& a) {
+    if (a.actionSet == XR_NULL_HANDLE || !a.sessionRunning) return;
+    XrActiveActionSet active{a.actionSet, XR_NULL_PATH};
+    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+    sync.countActiveActionSets = 1;
+    sync.activeActionSets = &active;
+    if (XR_FAILED(xrSyncActions(a.session, &sync))) return;
+
+    if (readButton(a, a.menuToggleAction, a.menuToggleHeld)) {
+        a.menuVisible = !a.menuVisible;
+        if (a.menuVisible) a.selectedPanoramaIndex = a.panoramaIndex;
+        a.menuDirty = true;
+        if (a.menuVisible) updateMenuTexture(a);
+    }
+
+    if (a.menuVisible) {
+        XrActionStateGetInfo leftGet{XR_TYPE_ACTION_STATE_GET_INFO};
+        leftGet.action = a.thumbstickAction;
+        leftGet.subactionPath = a.leftHandPath;
+        XrActionStateVector2f leftStick{XR_TYPE_ACTION_STATE_VECTOR2F};
+        if (XR_SUCCEEDED(xrGetActionStateVector2f(a.session, &leftGet, &leftStick)) && leftStick.isActive) {
+            const float y = leftStick.currentState.y;
+            if (std::abs(y) < 0.25f) a.leftStickHeld = false;
+            else if (std::abs(y) >= 0.72f && !a.leftStickHeld) {
+                a.leftStickHeld = true;
+                a.browsingTours = y > 0.f;
+                a.selectedPanoramaIndex = 0;
+                a.menuDirty = true;
+                updateMenuTexture(a);
+            }
+        }
+    }
+
+    XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
+    get.action = a.thumbstickAction;
+    get.subactionPath = a.rightHandPath;
+    XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};
+    if (XR_SUCCEEDED(xrGetActionStateVector2f(a.session, &get, &stick)) && stick.isActive) {
+        const float x = stick.currentState.x;
+        if (std::abs(x) < 0.25f) a.thumbstickHeld = false;
+        else if (std::abs(x) >= 0.72f && !a.thumbstickHeld) {
+            a.thumbstickHeld = true;
+            if (a.menuVisible) {
+                a.selectedPanoramaIndex += x > 0.f ? 1 : -1;
+                a.menuDirty = true;
+                updateMenuTexture(a);
+            } else if (a.browsingTours) {
+                a.tourSceneIndex += x > 0.f ? 1 : -1;
+                if (loadPanorama(a, a.panoramaIndex)) updateDepthTexture(a, a.panoramaIndex);
+            } else if (loadPanorama(a, a.panoramaIndex + (x > 0.f ? 1 : -1))) {
+                updateDepthTexture(a, a.panoramaIndex);
+            }
+        }
+    }
+
+    if (a.menuVisible && readButton(a, a.selectAction, a.selectHeld)) {
+        if (a.browsingTours) a.tourSceneIndex = 0;
+        if (loadPanorama(a, a.selectedPanoramaIndex)) updateDepthTexture(a, a.panoramaIndex);
+        a.menuVisible = false;
+        a.menuDirty = true;
+        a.selectHeld = false;
+    } else if (!a.menuVisible) {
+        // Keep the edge detector armed while the menu is closed.
+        readButton(a, a.selectAction, a.selectHeld);
+    }
+}
+
+static XrVector3f cross3(const XrVector3f& a, const XrVector3f& b) {
+    return {a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x};
+}
+
+static XrVector3f rotateVector(const XrQuaternionf& q, const XrVector3f& v) {
+    XrVector3f qv{q.x,q.y,q.z};
+    XrVector3f inner = cross3(qv,v);
+    inner.x += q.w*v.x; inner.y += q.w*v.y; inner.z += q.w*v.z;
+    XrVector3f outer = cross3(qv,inner);
+    return {v.x+2.f*outer.x, v.y+2.f*outer.y, v.z+2.f*outer.z};
+}
+
+static XrVector3f inverseRotateVector(const XrQuaternionf& q, const XrVector3f& v) {
+    XrQuaternionf inverse{-q.x,-q.y,-q.z,q.w};
+    return rotateVector(inverse,v);
+}
+
+static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose,
+                             const XrVector3f& headCenter, const XrFovf& fov) {
+    a.menuCursorValid = false;
+    if (!a.menuVisible || a.controllerAimSpace == XR_NULL_HANDLE) return;
+    XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+    if (XR_FAILED(xrLocateSpace(a.controllerAimSpace, a.space, displayTime, &location))) return;
+    const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+                                          XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if ((location.locationFlags & required) != required) return;
+    XrVector3f relative{location.pose.position.x-headCenter.x,
+                        location.pose.position.y-headCenter.y,
+                        location.pose.position.z-headCenter.z};
+    const XrVector3f rayOrigin = inverseRotateVector(headPose.orientation, relative);
+    const XrVector3f rayWorld = rotateVector(location.pose.orientation, {0.f,0.f,-1.f});
+    const XrVector3f rayDirection = inverseRotateVector(headPose.orientation, rayWorld);
+    if (rayDirection.z >= -0.001f) return;
+    constexpr float panelDistance = 1.5f;
+    const float t = (-panelDistance-rayOrigin.z)/rayDirection.z;
+    if (t <= 0.f) return;
+    const float x = rayOrigin.x + rayDirection.x*t;
+    const float y = rayOrigin.y + rayDirection.y*t;
+    const float horizontal = std::atan2(x,panelDistance);
+    const float vertical = std::atan2(y,panelDistance);
+    const float u = (horizontal-fov.angleLeft)/(fov.angleRight-fov.angleLeft);
+    const float v = (vertical-fov.angleDown)/(fov.angleUp-fov.angleDown);
+    if (u < 0.f || u > 1.f || v < 0.f || v > 1.f) return;
+    a.menuCursor = {u,v};
+    a.menuCursorValid = true;
+}
+
+static void renderFrame(App& a) {
+    XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
+    XrFrameState fs{XR_TYPE_FRAME_STATE};
+    if (XR_FAILED(xrWaitFrame(a.session, &wi, &fs))) return;
+    updateController(a);
+    XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
+    if (XR_FAILED(xrBeginFrame(a.session, &bi))) return;
+
+    std::vector<XrView> views(a.eyes.size(), {XR_TYPE_VIEW});
+    XrViewState vs{XR_TYPE_VIEW_STATE};
+    XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
+    li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    li.displayTime = fs.predictedDisplayTime; li.space = a.space;
+    uint32_t viewCount = 0;
+    const XrResult located = xrLocateViews(a.session, &li, &vs,
+        (uint32_t)views.size(), &viewCount, views.data());
+
+    std::vector<XrCompositionLayerProjectionView> projectionViews;
+    if (XR_SUCCEEDED(located) && viewCount == a.eyes.size()) {
+        if (!a.headOriginSet && viewCount >= 2) {
+            a.headOrigin.x = (views[0].pose.position.x + views[1].pose.position.x) * 0.5f;
+            a.headOrigin.y = (views[0].pose.position.y + views[1].pose.position.y) * 0.5f;
+            a.headOrigin.z = (views[0].pose.position.z + views[1].pose.position.z) * 0.5f;
+            a.headOriginSet = true;
+        }
+        XrVector3f headCenter{0.f,0.f,0.f};
+        for (uint32_t i=0;i<viewCount;i++) {
+            headCenter.x += views[i].pose.position.x/(float)viewCount;
+            headCenter.y += views[i].pose.position.y/(float)viewCount;
+            headCenter.z += views[i].pose.position.z/(float)viewCount;
+        }
+        updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
+        projectionViews.resize(viewCount);
+        for (uint32_t i = 0; i < viewCount; ++i) {
+            auto& eye = a.eyes[i];
+            uint32_t index = 0;
+            XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            if (XR_FAILED(xrAcquireSwapchainImage(eye.handle, &ai, &index))) continue;
+            XrSwapchainImageWaitInfo swi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+            swi.timeout = XR_INFINITE_DURATION;
+            if (XR_FAILED(xrWaitSwapchainImage(eye.handle, &swi))) continue;
+            glBindFramebuffer(GL_FRAMEBUFFER, eye.framebuffers[index]);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                eye.images[index].image, 0);
+            glViewport(0, 0, (GLsizei)eye.width, (GLsizei)eye.height);
+            glClear(GL_COLOR_BUFFER_BIT);
+            XrVector3f headOffset{views[i].pose.position.x - a.headOrigin.x,
+                                  views[i].pose.position.y - a.headOrigin.y,
+                                  views[i].pose.position.z - a.headOrigin.z};
+            drawPanorama(a, views[i], headOffset);
+            if (a.menuVisible && a.hasMenuTexture) drawMenu(a);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+            xrReleaseSwapchainImage(eye.handle, &release);
+
+            auto& pv = projectionViews[i];
+            pv.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+            pv.pose = views[i].pose; pv.fov = views[i].fov;
+            pv.subImage.swapchain = eye.handle;
+            pv.subImage.imageRect.offset = {0, 0};
+            pv.subImage.imageRect.extent = {(int32_t)eye.width, (int32_t)eye.height};
+            pv.subImage.imageArrayIndex = 0;
+        }
+    }
+    XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    layer.space = a.space;
+    layer.viewCount = (uint32_t)projectionViews.size();
+    layer.views = projectionViews.data();
+    XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
+    ei.displayTime = fs.predictedDisplayTime;
+    ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    if (!projectionViews.empty()) { ei.layerCount = 1; const XrCompositionLayerBaseHeader* layers[] = {
+        reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer)}; ei.layers = layers; }
+    xrEndFrame(a.session, &ei);
+}
+
+static void pollEvents(App& a) {
+    XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+    while (xrPollEvent(a.instance, &event) == XR_SUCCESS) {
+        if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+            auto* changed = reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
+            a.sessionState = changed->state;
+            if (changed->state == XR_SESSION_STATE_READY) {
+                XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};                begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+                a.sessionRunning = XR_SUCCEEDED(xrBeginSession(a.session, &begin));
+            } else if (changed->state == XR_SESSION_STATE_STOPPING) {
+                xrEndSession(a.session); a.sessionRunning = false;
+            } else if (changed->state == XR_SESSION_STATE_EXITING ||
+                       changed->state == XR_SESSION_STATE_LOSS_PENDING) a.running = false;
+        }
+        event = {XR_TYPE_EVENT_DATA_BUFFER};
+    }
+}
+
+static void handleCmd(android_app* app, int32_t cmd) {
+    auto* a = static_cast<App*>(app->userData);
+    if (!a) return;
+    if (cmd == APP_CMD_DESTROY) a->running = false;
+}
+
+void android_main(android_app* android) {
+    app_dummy();
+    App a; a.android = android;
+    android->userData = &a; android->onAppCmd = handleCmd;
+    if (!initOpenXr(a)) { LOGE("OpenXR initialization failed"); return; }
+    if (!createSession(a)) { LOGE("OpenXR session/swapchain creation failed"); return; }
+    if (!initPanoramaRenderer(a)) LOGE("Panorama renderer initialization failed");
+    if (loadPanorama(a, 0)) updateDepthTexture(a, a.panoramaIndex);
+    LOGI("MiniVR Quest OpenXR session initialized");
+    while (a.running) {
+        int events = 0;
+        android_poll_source* source = nullptr;
+        const int timeout = a.sessionRunning ? 0 : 100;
+        while (ALooper_pollOnce(timeout, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
+            if (source) source->process(android, source);
+            if (android->destroyRequested) { a.running = false; break; }
+            source = nullptr;
+        }
+        pollEvents(a);
+        if (a.sessionRunning && a.running) renderFrame(a);
+    }
+    destroySwapchains(a);
+    if (a.panoramaTexture) glDeleteTextures(1, &a.panoramaTexture);
+    if (a.depthTexture) glDeleteTextures(1, &a.depthTexture);
+    if (a.menuTexture) glDeleteTextures(1, &a.menuTexture);
+    if (a.menuProgram) glDeleteProgram(a.menuProgram);
+    if (a.panoramaVbo) glDeleteBuffers(1, &a.panoramaVbo);
+    if (a.sphericalMeshVbo) glDeleteBuffers(1, &a.sphericalMeshVbo);
+    if (a.sphericalMeshIbo) glDeleteBuffers(1, &a.sphericalMeshIbo);
+    if (a.panoramaProgram) glDeleteProgram(a.panoramaProgram);
+    if (a.controllerAimSpace != XR_NULL_HANDLE) xrDestroySpace(a.controllerAimSpace);
+    if (a.space != XR_NULL_HANDLE) xrDestroySpace(a.space);
+    if (a.session != XR_NULL_HANDLE) xrDestroySession(a.session);
+    if (a.actionSet != XR_NULL_HANDLE) xrDestroyActionSet(a.actionSet);
+    if (a.instance != XR_NULL_HANDLE) xrDestroyInstance(a.instance);
+    if (a.display != EGL_NO_DISPLAY) {
+        eglMakeCurrent(a.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (a.surface != EGL_NO_SURFACE) eglDestroySurface(a.display, a.surface);
+        if (a.context != EGL_NO_CONTEXT) eglDestroyContext(a.display, a.context);
+        eglTerminate(a.display);
+    }
+    LOGI("MiniVR Quest shutdown");
+}

@@ -1,0 +1,312 @@
+package ru.specdpo.minivr.quest
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Small HTTPS bridge used by the native OpenXR renderer.
+ * It deliberately reads only published entries returned by the existing MiniVR mobile API.
+ */
+object QuestBridge {
+    private const val BASE = "https://vr.specdpo.ru/"
+
+    private fun get(url: URL): ByteArray {
+        require(url.protocol == "https") { "MiniVR media must use HTTPS" }
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 12000
+            readTimeout = 45000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "MiniVR-Quest/0.1")
+        }
+        try {
+            check(connection.responseCode == 200) { "MiniVR HTTP ${connection.responseCode}" }
+            return connection.inputStream.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                var total = 0
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    require(total <= 120 * 1024 * 1024) { "Panorama file is too large" }
+                    output.write(buffer, 0, n)
+                }
+                output.toByteArray()
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private val panoramaDetails = ConcurrentHashMap<Int, JSONObject>()
+    private val tourDetails = ConcurrentHashMap<Int, JSONObject>()
+
+    private fun panoramaJson(id: Int): JSONObject = panoramaDetails[id] ?: run {
+        val value = JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
+            .getJSONObject("panorama")
+        panoramaDetails.putIfAbsent(id, value) ?: value
+    }
+
+    private fun tourJson(id: Int): JSONObject = tourDetails[id] ?: run {
+        val value = JSONObject(get(URL(BASE + "api/mobile.php?action=tour&id=$id")).toString(Charsets.UTF_8))
+        tourDetails.putIfAbsent(id, value) ?: value
+    }
+
+    @Volatile private var cachedPanoramaIds: List<Int>? = null
+
+    private fun panoramaIds(): List<Int> {
+        cachedPanoramaIds?.let { return it }
+        val catalog = JSONObject(get(URL(BASE + "api/mobile.php?action=catalog")).toString(Charsets.UTF_8))
+        val rows = catalog.optJSONArray("panoramas") ?: return emptyList()
+        val ids = (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            if (row.optString("projection", "360") == "360" &&
+                row.optString("stereo", "mono") == "mono") row.optInt("id").takeIf { it > 0 }
+            else null
+        }
+        cachedPanoramaIds = ids
+        return ids
+    }
+
+    @JvmStatic
+    fun panoramaCount(): Int = runCatching { panoramaIds().size }.getOrDefault(0)
+
+    @Volatile private var cachedTourIds: List<Int>? = null
+
+    private fun tourIds(): List<Int> {
+        cachedTourIds?.let { return it }
+        val catalog = JSONObject(get(URL(BASE + "api/mobile.php?action=catalog")).toString(Charsets.UTF_8))
+        val rows = catalog.optJSONArray("tours") ?: return emptyList()
+        val ids = (0 until rows.length()).mapNotNull { i ->
+            rows.optJSONObject(i)?.optInt("id")?.takeIf { it > 0 }
+        }
+        cachedTourIds = ids
+        return ids
+    }
+
+    @JvmStatic
+    fun catalogCount(isTour: Boolean): Int =
+        runCatching { if (isTour) tourIds().size else panoramaIds().size }.getOrDefault(0)
+
+    private fun tourScene(index: Int, sceneIndex: Int = 0): Pair<Int, JSONObject>? {
+        val ids = tourIds()
+        if (ids.isEmpty()) return null
+        val tourId = ids[((index % ids.size) + ids.size) % ids.size]
+        val data = tourJson(tourId)
+        val scenes = data.optJSONArray("scenes") ?: return null
+        if (scenes.length() == 0) return null
+        val tour = data.optJSONObject("tour")
+        val rows = (0 until scenes.length()).map { scenes.getJSONObject(it) }
+        val startId = tour?.optInt("start_scene_id", 0) ?: 0
+        val startAt = rows.indexOfFirst { it.optInt("id") == startId }.let { if (it < 0) 0 else it }
+        val ordered = rows.drop(startAt) + rows.take(startAt)
+        return Pair(tourId, ordered[((sceneIndex % ordered.size) + ordered.size) % ordered.size])
+    }
+
+    private fun downloadBitmap(context: Context, path: String, cacheName: String): Bitmap? {
+        val cached = File(context.cacheDir, cacheName)
+        if (!cached.exists() || cached.length() == 0L) {
+            val bytes = get(URL(URL(BASE), path))
+            val temp = File.createTempFile("quest-media-", ".part", context.cacheDir)
+            try {
+                temp.writeBytes(bytes)
+                if (!temp.renameTo(cached)) {
+                    cached.delete()
+                    check(temp.renameTo(cached)) { "Cannot cache media" }
+                }
+            } finally { temp.delete() }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(cached.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > 8192 || bounds.outHeight / sample > 4096) sample *= 2
+        return BitmapFactory.decodeFile(cached.absolutePath, BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        })
+    }
+
+    @JvmStatic
+    fun loadCatalogBitmap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
+        if (!isTour) {
+            val ids = panoramaIds()
+            if (ids.isEmpty()) return null
+            val index = ((requestedIndex % ids.size) + ids.size) % ids.size
+            val id = ids[index]
+            val detail = panoramaJson(id)
+            val image = detail.optString("image")
+            if (image.isBlank() || image == "null") return null
+            return downloadBitmap(context, image, "quest-panorama-$id.img")
+        }
+        val selected = tourScene(requestedIndex, sceneIndex) ?: return null
+        val sceneId = selected.second.optInt("id")
+        val image = selected.second.optString("image")
+        if (image.isBlank() || image == "null") return null
+        return downloadBitmap(context, image, "quest-tour-${selected.first}-scene-$sceneId.img")
+    }
+
+    // Keep useful source resolution for the native tessellated depth renderer.
+    // Bound memory on Quest: maximum 2048x1024, preserving the original aspect ratio.
+    private fun prepareDepthBitmap(source: Bitmap): Bitmap {
+        val scale = minOf(1.0, 2048.0 / source.width, 1024.0 / source.height)
+        val width = (source.width * scale).toInt().coerceAtLeast(1)
+        val height = (source.height * scale).toInt().coerceAtLeast(1)
+        return if (width == source.width && height == source.height) source
+        else Bitmap.createScaledBitmap(source, width, height, true).also { source.recycle() }
+    }
+
+    @JvmStatic
+    fun loadCatalogDepthMap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
+        val scene = if (isTour) tourScene(requestedIndex, sceneIndex)?.second else {
+            val ids = panoramaIds()
+            if (ids.isEmpty()) null else {
+                val id = ids[((requestedIndex % ids.size) + ids.size) % ids.size]
+                panoramaJson(id)
+            }
+        } ?: return null
+        val effects = scene.optJSONObject("effects") ?: return null
+        if (!effects.optBoolean("parallaxEnabled", false)) return null
+        val path = effects.optString("parallaxDepth")
+        if (path.isBlank() || path == "null") return null
+        val cacheKey = if (isTour) "quest-tour-depth-${scene.optInt("id")}.png"
+            else "quest-depth-${scene.optInt("id")}.png"
+        val source = downloadBitmap(context, path, cacheKey) ?: return null
+        return prepareDepthBitmap(source)
+    }
+
+    private fun panoramaDetail(context: Context, requestedIndex: Int): JSONObject? {
+        val ids = panoramaIds()
+        if (ids.isEmpty()) return null
+        val index = ((requestedIndex % ids.size) + ids.size) % ids.size
+        val id = ids[index]
+        return panoramaJson(id)
+    }
+
+    @JvmStatic
+    fun panoramaTitle(index: Int): String {
+        return runCatching {
+            val ids = panoramaIds()
+            if (ids.isEmpty()) "Нет опубликованных панорам"
+            else {
+                val id = ids[((index % ids.size) + ids.size) % ids.size]
+                panoramaJson(id).optString("title", "Панорама $id")
+            }
+        }.getOrDefault("MiniVR")
+    }
+
+    @JvmStatic
+    fun loadDepthMap(context: Context, requestedIndex: Int): Bitmap? {
+        val ids = panoramaIds()
+        if (ids.isEmpty()) return null
+        val index = ((requestedIndex % ids.size) + ids.size) % ids.size
+        val id = ids[index]
+        val detail = panoramaDetail(context, index) ?: return null
+        val effects = detail.optJSONObject("effects") ?: return null
+        if (!effects.optBoolean("parallaxEnabled", false)) return null
+        val path = effects.optString("parallaxDepth")
+        if (path.isBlank() || path == "null") return null
+        val cached = File(context.cacheDir, "quest-depth-$id.png")
+        if (!cached.exists() || cached.length() == 0L) {
+            val bytes = get(URL(URL(BASE), path))
+            val temp = File.createTempFile("quest-depth-", ".part", context.cacheDir)
+            try {
+                temp.writeBytes(bytes)
+                if (!temp.renameTo(cached)) {
+                    cached.delete()
+                    check(temp.renameTo(cached)) { "Cannot cache depth map" }
+                }
+            } finally { temp.delete() }
+        }
+        val source = BitmapFactory.decodeFile(cached.absolutePath) ?: return null
+        return prepareDepthBitmap(source)
+    }
+
+    @JvmStatic
+    fun menuBitmap(context: Context, selectedIndex: Int, visible: Boolean, isTour: Boolean): Bitmap {
+        val bitmap = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888)
+        if (!visible) return bitmap
+        val canvas = Canvas(bitmap)
+        val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(226, 9, 20, 32) }
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 65, 205, 226); style = Paint.Style.STROKE; strokeWidth = 4f
+        }
+        canvas.drawRoundRect(RectF(72f, 42f, 952f, 470f), 32f, 32f, panel)
+        canvas.drawRoundRect(RectF(72f, 42f, 952f, 470f), 32f, 32f, border)
+        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 52f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(192, 222, 235); textSize = 30f; typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(88, 225, 239); textSize = 34f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        val ids = runCatching { if (isTour) tourIds() else panoramaIds() }.getOrDefault(emptyList())
+        val safeIndex = if (ids.isEmpty()) 0 else ((selectedIndex % ids.size) + ids.size) % ids.size
+        val itemTitle = runCatching {
+            if (ids.isEmpty()) if (isTour) "Нет опубликованных экскурсий" else "Нет опубликованных панорам"
+            else if (isTour) {
+                val id = ids[safeIndex]
+                tourJson(id).optJSONObject("tour")?.optString("title", "Экскурсия $id") ?: "Экскурсия $id"
+            } else {
+                val id = ids[safeIndex]
+                panoramaJson(id).optString("title", "Панорама $id")
+            }
+        }.getOrDefault(if (isTour) "Экскурсия" else "Панорама")
+        canvas.drawText("MINIVR  /  QUEST 3", 118f, 120f, accent)
+        canvas.drawText(if (isTour) "Выбор экскурсии" else "Выбор панорамы", 118f, 190f, title)
+        canvas.drawText(itemTitle.take(38), 118f, 268f, body)
+        canvas.drawText(if (ids.isEmpty()) "Каталог пока пуст" else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
+        body.textSize = 25f
+        canvas.drawText("Левый стик ↑/↓ — панорамы или экскурсии", 118f, 394f, body)
+        canvas.drawText("Правый стик ←/→ — листать   Курок — открыть   B — закрыть", 118f, 432f, body)
+        return bitmap
+    }
+
+    @JvmStatic
+    fun loadPanorama(context: Context, requestedIndex: Int): Bitmap? {
+        val ids = panoramaIds()
+        if (ids.isEmpty()) return null
+        val index = ((requestedIndex % ids.size) + ids.size) % ids.size
+        val id = ids[index]
+        val cached = File(context.cacheDir, "quest-panorama-$id.jpg")
+        if (!cached.exists() || cached.length() == 0L) {
+            val detailBytes = get(URL(BASE + "api/mobile.php?action=panorama&id=$id"))
+            val detail = JSONObject(detailBytes.toString(Charsets.UTF_8)).getJSONObject("panorama")
+            val image = detail.getString("image")
+            val imageUrl = URL(URL(BASE), image)
+            val bytes = get(imageUrl)
+            val temp = File.createTempFile("quest-panorama-", ".part", context.cacheDir)
+            try {
+                temp.writeBytes(bytes)
+                if (!temp.renameTo(cached)) {
+                    cached.delete()
+                    check(temp.renameTo(cached)) { "Cannot cache panorama" }
+                }
+            } finally {
+                temp.delete()
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(cached.absolutePath, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 8192 || bounds.outHeight / sample > 4096) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(cached.absolutePath, options)
+    }
+}
