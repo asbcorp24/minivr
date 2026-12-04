@@ -41,6 +41,8 @@ struct App {
     XrSessionState sessionState{XR_SESSION_STATE_UNKNOWN};
     bool running{true};
     bool sessionRunning{false};
+    bool resumed{false};
+    bool windowReady{false};
     std::vector<XrViewConfigurationView> viewConfig;
     std::vector<EyeSwapchain> eyes;
     GLuint panoramaProgram{0};
@@ -364,7 +366,8 @@ static bool initPanoramaRenderer(App& a) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     std::vector<uint8_t> transparentMenu(1024u * 512u * 4u, 0);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, transparentMenu.data());
-    a.hasMenuTexture = glGetError() == GL_NO_ERROR;
+    a.hasMenuTexture = false; // Transparent placeholder is not a usable menu.
+    LOGI("GL resources: panorama=%u menu=%u texture=%u",a.panoramaProgram,a.menuProgram,a.menuTexture);
 
     glGenTextures(1, &a.depthTexture);
     glBindTexture(GL_TEXTURE_2D, a.depthTexture);
@@ -457,7 +460,8 @@ static jclass bridgeClass(App& a, JNIEnv* env) {
     jmethodID loadClass = loaderClass ? env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
     jstring name = env->NewStringUTF("ru.specdpo.minivr.quest.QuestBridge");
     jobject object = (loadClass && name) ? env->CallObjectMethod(classLoader, loadClass, name) : nullptr;
-    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (env->ExceptionCheck()) { LOGE("QuestBridge class loader exception"); env->ExceptionDescribe(); env->ExceptionClear(); }
+    if(!object) LOGE("QuestBridge class not found");
     jclass result = object ? reinterpret_cast<jclass>(object) : nullptr;
     if (name) env->DeleteLocalRef(name);    if (loaderClass) env->DeleteLocalRef(loaderClass);
     if (classLoader) env->DeleteLocalRef(classLoader);
@@ -604,7 +608,7 @@ static bool updateMenuTexture(App& a) {
     JavaVM* vm = a.android->activity->vm;
     JNIEnv* env = nullptr; bool attached = false;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) { LOGE("Menu JNI attach failed"); return false; }
         attached = true;
     }
     jclass bridge = bridgeClass(a, env);
@@ -614,22 +618,30 @@ static bool updateMenuTexture(App& a) {
             "(Landroid/content/Context;IZZ)Landroid/graphics/Bitmap;");
         jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
             a.android->activity->clazz, (jint)a.selectedPanoramaIndex,
-            (jboolean)(a.menuVisible ? JNI_TRUE : JNI_FALSE),
-            (jboolean)(a.browsingTours ? JNI_TRUE : JNI_FALSE)) : nullptr;
-        if (env->ExceptionCheck()) env->ExceptionClear();
+            (jboolean)a.menuVisible, (jboolean)a.browsingTours) : nullptr;
+        if (env->ExceptionCheck()) { LOGE("Menu JNI exception"); env->ExceptionDescribe(); env->ExceptionClear(); }
+        if (!method) LOGE("menuBitmap method not found");
+        if (!bitmap) LOGE("menuBitmap returned null");
         if (bitmap) {
             AndroidBitmapInfo info{}; void* pixels = nullptr;
-            if (AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
-                info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
-                info.width == 1024 && info.height == 512 &&
-                AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
-                glBindTexture(GL_TEXTURE_2D, a.menuTexture);
-                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-                success = glGetError() == GL_NO_ERROR;
-                AndroidBitmap_unlockPixels(env, bitmap);
+            int result=AndroidBitmap_getInfo(env, bitmap, &info);
+            if(result!=ANDROID_BITMAP_RESULT_SUCCESS || info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width!=1024 || info.height!=512) {
+                LOGE("Menu bitmap info result=%d size=%ux%u format=%d stride=%u",result,info.width,info.height,info.format,info.stride);
+            } else {
+                result=AndroidBitmap_lockPixels(env, bitmap, &pixels);
+                if(result==ANDROID_BITMAP_RESULT_SUCCESS && pixels) {
+                    for(int n=0;n<16 && glGetError()!=GL_NO_ERROR;n++) {}
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, a.menuTexture);
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                    glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                    GLenum error=glGetError();
+                    success = error == GL_NO_ERROR && a.menuTexture!=0 && a.menuProgram!=0;
+                    if(!success) LOGE("Menu texture upload error=%x texture=%u program=%u",error,a.menuTexture,a.menuProgram);
+                    AndroidBitmap_unlockPixels(env, bitmap);
+                } else LOGE("Menu bitmap lock failed: %d",result);
             }
             env->DeleteLocalRef(bitmap);
         }
@@ -640,6 +652,25 @@ static bool updateMenuTexture(App& a) {
     LOGI("Catalogue texture: %s", success ? "ready" : "failed");
     a.menuDirty = false;
     return success;
+}
+
+// A shader-free test panel works even when JNI or menu shaders fail.
+static void drawDiagnosticPanel(const EyeSwapchain& eye) {
+    glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST);
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(.025f,.065f,.095f,1.f); glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_SCISSOR_TEST);
+    const int w=(int)eye.width,h=(int)eye.height;
+    glScissor(w/5,h/3,w*3/5,h/3);
+    glClearColor(.10f,.65f,.75f,1.f); glClear(GL_COLOR_BUFFER_BIT);
+    glScissor(w/5+8,h/3+8,w*3/5-16,h/3-16);
+    glClearColor(.07f,.13f,.19f,1.f); glClear(GL_COLOR_BUFFER_BIT);
+    for(int i=0;i<3;i++){
+        glScissor(w/3,h/2-i*h/24,w/3,h/60);
+        glClearColor(i==0?1.f:.4f,.8f,.9f,1.f);glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glDisable(GL_SCISSOR_TEST);
 }
 
 static void drawMenu(App& a) {
@@ -877,13 +908,15 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
 static void renderFrame(App& a) {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
-    if (XR_FAILED(xrWaitFrame(a.session, &wi, &fs))) return;
+    XrResult waitResult=xrWaitFrame(a.session, &wi, &fs);
+    if (XR_FAILED(waitResult)) { LOGE("xrWaitFrame: %d",waitResult); return; }
     updateController(a);
     static auto lastMenu = std::chrono::steady_clock::now();
     auto now = std::chrono::steady_clock::now();
     if(a.menuVisible && now-lastMenu>std::chrono::seconds(1)){updateMenuTexture(a);lastMenu=now;}
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
-    if (XR_FAILED(xrBeginFrame(a.session, &bi))) return;
+    XrResult beginResult=xrBeginFrame(a.session, &bi);
+    if (XR_FAILED(beginResult)) { LOGE("xrBeginFrame: %d",beginResult); return; }
 
     std::vector<XrView> views(a.eyes.size(), {XR_TYPE_VIEW});
     XrViewState vs{XR_TYPE_VIEW_STATE};
@@ -932,6 +965,7 @@ static void renderFrame(App& a) {
             drawPanorama(a, views[i], headOffset);
             drawEmitters(a,views[i],headOffset,(float)eye.height);
             if (a.menuVisible && a.hasMenuTexture) drawMenu(a);
+            else if (!a.hasPanorama) drawDiagnosticPanel(eye);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             glFlush();
@@ -986,6 +1020,11 @@ static void pollEvents(App& a) {
 static void handleCmd(android_app* app, int32_t cmd) {
     auto* a = static_cast<App*>(app->userData);
     if (!a) return;
+    LOGI("Android command: %d",cmd);
+    if(cmd==APP_CMD_RESUME) a->resumed=true;
+    if(cmd==APP_CMD_PAUSE) a->resumed=false;
+    if(cmd==APP_CMD_INIT_WINDOW) a->windowReady=true;
+    if(cmd==APP_CMD_TERM_WINDOW) a->windowReady=false;
     if (cmd == APP_CMD_DESTROY) a->running = false;
 }
 
@@ -993,9 +1032,18 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
+    LOGI("MiniVR Quest build 0.1.1 diagnostic");
+    // Process Android lifecycle before creating an immersive session.
+    while(a.running && !android->destroyRequested && (!a.resumed || !a.windowReady)){
+        int events=0;android_poll_source* source=nullptr;
+        int result=ALooper_pollOnce(100,nullptr,&events,reinterpret_cast<void**>(&source));
+        if(result>=0 && source)source->process(android,source);
+    }
+    if(!a.running || android->destroyRequested)return;
     if (!initOpenXr(a)) { LOGE("OpenXR initialization failed"); ANativeActivity_finish(android->activity); return; }
     if (!createSession(a)) { LOGE("OpenXR session/swapchain creation failed"); ANativeActivity_finish(android->activity); return; }
     if (!initPanoramaRenderer(a)) LOGE("Panorama renderer initialization failed");
+    LOGI("GL version: %s",reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     // Start with the catalogue rather than blocking startup on a large panorama.
     a.menuVisible = true;
     updateMenuTexture(a);
@@ -1004,8 +1052,9 @@ void android_main(android_app* android) {
     while (a.running) {
         int events = 0;
         android_poll_source* source = nullptr;
-        const int timeout = a.sessionRunning ? 0 : 100;
+        int timeout = a.sessionRunning ? 0 : 25;
         while (ALooper_pollOnce(timeout, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
+            timeout=0;
             if (source) source->process(android, source);
             if (android->destroyRequested) { a.running = false; break; }
             source = nullptr;
