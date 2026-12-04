@@ -267,6 +267,7 @@ object QuestBridge {
                 val fx=detail.optJSONObject("effects")?:JSONObject()
                 sceneStrength=(fx.optDouble("parallaxStrength",75.0)/100.0).toFloat().coerceIn(0f,1f)
                 sceneNonlinear=if(fx.optBoolean("parallaxNonlinear",true))(fx.optDouble("parallaxNonlinearStrength",50.0)/100.0).toFloat().coerceIn(0f,1f)else 0f
+                val loadDepth = {
                 mediaWorkers.execute {
                     sceneToken.set(token)
                     try {
@@ -281,6 +282,8 @@ object QuestBridge {
                     }
                     } finally {sceneToken.remove()}
                 }
+                }
+                var depthScheduled=false
                 val manifest=detail.optString("tiles_manifest")
                 if(manifest.isNotBlank()&&manifest!="null"){
                     runCatching {
@@ -296,6 +299,7 @@ object QuestBridge {
                                 mediaLoading.set(false)
                                 lastLoadError="Качество: ${level.optInt("width")} px"
                             }
+                            if(!depthScheduled){depthScheduled=true;loadDepth()}
                         }
                     }.onFailure{if(generation.get()==token)android.util.Log.w("MiniVRQuest","Tile level failed; retaining available image",it)}
                 }
@@ -303,6 +307,7 @@ object QuestBridge {
                     val image=loadSelectedBitmap(app,index,scene,tour)
                     if(image!=null){offer(token,index,scene,tour,image);shown=true}
                 }
+                if(generation.get()==token && shown && !depthScheduled)loadDepth()
                 if(generation.get()==token)lastLoadError=if(shown)"" else "Изображение недоступно"
             }catch(e:Exception){if(generation.get()==token){lastLoadError="Ошибка: "+(e.message?:e.javaClass.simpleName);android.util.Log.e("MiniVRQuest",lastLoadError,e)}}
             finally{sceneToken.remove();synchronized(mediaLock){if(generation.get()==token)mediaLoading.set(false)}}
