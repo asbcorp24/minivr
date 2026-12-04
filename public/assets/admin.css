@@ -142,3 +142,5 @@ body.tour-geo-picker-open{overflow:hidden}
 .scene-audio-guide audio{width:100%;max-width:520px}
 .scene-audio-guide audio[hidden]{display:none}
 @media(max-width:650px){.scene-audio-guide{padding:10px}.scene-audio-guide-controls{align-items:stretch;flex-direction:column}.scene-audio-guide-controls input,.scene-audio-guide-controls button{width:100%;min-width:0}}
+
+.image-drop{display:grid;gap:6px;border:1px dashed #347086;padding:12px;border-radius:8px;background:#061722;text-align:center;min-width:0}.image-drop.drag-active{border-color:#52eaff;background:#124352;box-shadow:inset 0 0 0 2px #52eaff}.image-drop input[type=file]{margin:0;min-width:0;padding:7px}.image-drop [data-drop-status]{color:#9bd8e5;overflow-wrap:anywhere;font-size:12px}
