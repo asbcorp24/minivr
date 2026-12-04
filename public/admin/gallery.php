@@ -4,6 +4,8 @@ session_start();
 require_once __DIR__.'/../../src/db.php';
 require_once __DIR__.'/../../src/panorama-thumbnails.php';
 require_once __DIR__.'/../../src/panorama-cleanup.php';
+require_once __DIR__.'/../../src/upload.php';
+require_once __DIR__.'/../../src/tiles.php';
 
 if (!($_SESSION['admin'] ?? false)) { header('Location:/admin/'); exit; }
 if (empty($_SESSION['panorama_gallery_csrf'])) $_SESSION['panorama_gallery_csrf']=bin2hex(random_bytes(32));
@@ -79,6 +81,38 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 $error='Не удалось сохранить панораму и её теги.';
             }
         }
+    } elseif ($action==='replace_image') {
+        $pending=null;
+        try {
+            $file=$_FILES['image']??[];
+            if(($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK)throw new RuntimeException('Выберите изображение. Проверьте ограничение размера загрузки.');
+            $name=storeUploadedImage($file,UPLOAD_DIR);
+            $pending='/uploads/'.$name;
+            if(!@getimagesize(UPLOAD_DIR.'/'.$name))throw new RuntimeException('Не удалось прочитать изображение.');
+            panoramaCreateThumbnails($pending);
+            if($current['projection']==='360'&&$current['stereo']==='mono')buildPanoramaTiles(UPLOAD_DIR.'/'.$name,__DIR__.'/../tiles/'.pathinfo($name,PATHINFO_FILENAME));
+            $effects=json_decode((string)$current['effects'],true);
+            if(!is_array($effects))$effects=[];
+            foreach(['parallaxDepth','parallaxDepthOriginal','parallaxFoliageMask','parallaxWaterMask'] as $key)$effects[$key]=null;
+            $effects['parallaxEnabled']=false;
+            $effects['parallaxMicroMotion']=false;
+            $effects['parallaxWaterMotion']=false;
+            foreach(['masks','waterPolygon','flowArrows','lamps'] as $key)$effects[$key]=[];
+            $db->beginTransaction();
+            $q=$db->prepare('UPDATE panoramas SET image=?,preview=?,effects=? WHERE id=? AND image=?');
+            $q->execute([$pending,panoramaThumbnailUrl($pending,'card'),json_encode($effects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),$id,$current['image']]);
+            if($q->rowCount()!==1)throw new RuntimeException('Панорама была изменена другим запросом. Обновите страницу.');
+            $db->commit();
+            $pending=null;
+            try{panoramaRemoveUnreferenced($db,(string)$current['image']);}catch(Throwable $cleanup){error_log('MiniVR gallery image cleanup: '.$cleanup->getMessage());}
+            header('Location:/admin/gallery.php?id='.$id.'&replaced=1');exit;
+        }catch(Throwable $e){
+            if($db->inTransaction())$db->rollBack();
+            if($pending!==null){try{panoramaRemoveUnreferenced($db,$pending);}catch(Throwable $cleanup){error_log('MiniVR gallery upload cleanup: '.$cleanup->getMessage());}}
+            error_log('MiniVR gallery replacement: '.$e->getMessage());
+            $error='Не удалось заменить изображение: '.$e->getMessage();
+            $_GET['id']=$id;
+        }
     } elseif ($action==='delete') {
         $image=(string)$current['image'];
         try {
@@ -109,6 +143,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
 }
 
+if (isset($_GET['replaced'])) $message='Изображение заменено. Карта глубины и маски сброшены; при необходимости создайте их заново.';
 if (isset($_GET['saved'])) $message='Изменения сохранены.';
 if (isset($_GET['deleted'])) $message='Панорама удалена.';
 $panos=$db->query('SELECT id,title,description,image,preview,published,projection,stereo,effects FROM panoramas ORDER BY id DESC')->fetchAll();
@@ -284,6 +319,13 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 </form>
 <div class="gallery-side"><small>ДЕЙСТВИЯ С ИЗОБРАЖЕНИЕМ</small><h3 id="gallery-delete-title"><?=galleryH((string)$selected['title'])?></h3>
 <p id="gallery-format">Формат: <?=galleryH((string)$selected['projection'])?> · <?=galleryH((string)$selected['stereo'])?></p>
+<form id="gallery-replace-form" method="post" enctype="multipart/form-data" action="/admin/gallery.php" onsubmit="return confirm('Заменить изображение выбранной панорамы? Несохранённые изменения формы будут потеряны. Карта глубины и маски будут сброшены.')">
+<input type="hidden" name="csrf" value="<?=galleryH($_SESSION['panorama_gallery_csrf'])?>">
+<input type="hidden" name="id" value="<?=(int)$selected['id']?>">
+<input type="hidden" name="action" value="replace_image">
+<label class="image-drop" data-image-drop>Новое изображение<input name="image" type="file" accept="image/jpeg,image/png,image/webp" required><span data-drop-status role="status">Перетащите JPG, PNG или WEBP сюда</span></label>
+<button type="submit" style="width:100%;margin-top:6px">ЗАМЕНИТЬ РИСУНОК</button>
+</form>
 <p>Удаление убирает панораму из каталога и экскурсий. Если исходный файл больше нигде не используется, он также удаляется с сервера.</p>
 <form id="gallery-delete-form" method="post" action="/admin/gallery.php" onsubmit="return confirm('Удалить эту панораму? Она также будет удалена из связанных экскурсий. Это действие нельзя отменить.')">
 <input type="hidden" name="csrf" value="<?=galleryH($_SESSION['panorama_gallery_csrf'])?>">
@@ -333,6 +375,11 @@ function showGalleryItem(index,updateUrl=true){
  if(!galleryItems.length)return;
  galleryIndex=(index+galleryItems.length)%galleryItems.length;
  const item=galleryItems[galleryIndex];
+ const replacement=document.getElementById('gallery-replace-form');
+ if(replacement && replacement.elements.namedItem('id').value!==String(item.id)){
+   replacement.reset();
+   replacement.elements.namedItem('id').value=item.id;
+ }
  image.src=item.src;image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;editTags.value=(item.tags||[]).join(', ');deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
  updateParallaxPanel(item);
  position.textContent=(galleryIndex+1)+' / '+galleryItems.length;
@@ -356,4 +403,4 @@ document.addEventListener('minivr:depth-saved',event=>{
 </script>
 <script type="module" src="/assets/depth-generator.js?v=gallery-1"></script>
 <?php endif;?>
-</div></main></body></html>
+</div></main><script src="/assets/image-drop.js" defer></script></body></html>
