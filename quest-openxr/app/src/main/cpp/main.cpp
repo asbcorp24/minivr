@@ -60,7 +60,8 @@ struct App {
     float stickX{0.f},stickY{0.f},lookX{0.f},lookY{0.f};
     float lookYaw{0.f},lookPitch{0.f};
     bool grabActive{false},rayValid{false};
-    XrVector3f grabDirection{},rayStart{},rayEnd{};
+    XrVector3f grabDirection{},rayStart{},rayEnd{},lookMotion{};
+    float grabDeltaX{0.f},grabDeltaY{0.f};
     GLuint rayProgram{0};
     XrVector3f virtualOffset{0.f,0.f,0.f};
     std::chrono::steady_clock::time_point sceneStarted=std::chrono::steady_clock::now();
@@ -857,7 +858,7 @@ static void pollMedia(App& a){
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
         if(loadPanorama(a,a.pendingIndex)){
-            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;a.grabActive=false;a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
     }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
     if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
@@ -955,9 +956,10 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
                              const XrVector3f& headCenter, const XrFovf& fov) {
     a.menuCursorValid = false;
     a.rayValid=false;
+    a.grabDeltaX=a.grabDeltaY=0.f;
     if (a.controllerAimSpace == XR_NULL_HANDLE) {a.grabActive=false;return;}
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
-    if (XR_FAILED(xrLocateSpace(a.controllerAimSpace, a.space, displayTime, &location))) return;
+    if (XR_FAILED(xrLocateSpace(a.controllerAimSpace, a.space, displayTime, &location))) {a.grabActive=false;return;}
     const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
                                           XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     if ((location.locationFlags & required) != required) {a.grabActive=false;return;}
@@ -970,8 +972,9 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
         if(a.selectHeld && !a.mediaPending){
             if(a.grabActive){
                 float yaw=std::atan2(rayWorld.x,-rayWorld.z),oldYaw=std::atan2(a.grabDirection.x,-a.grabDirection.z);
-                a.lookYaw+=std::remainder(yaw-oldYaw,6.2831853f);
-                a.lookPitch+=std::asin(std::clamp(a.grabDirection.y,-1.f,1.f))-std::asin(std::clamp(rayWorld.y,-1.f,1.f));
+                a.grabDeltaX=std::remainder(yaw-oldYaw,6.2831853f);
+                a.grabDeltaY=std::asin(std::clamp(a.grabDirection.y,-1.f,1.f))-std::asin(std::clamp(rayWorld.y,-1.f,1.f));
+                a.lookYaw+=a.grabDeltaX;a.lookPitch+=a.grabDeltaY;
             }
             a.grabDirection=rayWorld;a.grabActive=true;
         }else a.grabActive=false;
@@ -1103,7 +1106,14 @@ static void renderFrame(App& a) {
         if(distance>.55f){target.x*=.55f/distance;target.z*=.55f/distance;}
         a.virtualOffset=target;
         // A small temporary lateral shift makes stick rotation visibly depth-aware.
-        XrVector3f motion=rotateVector(views[0].pose.orientation,{lx*.18f,ly*.12f,0.f});
+        float mx=std::clamp(lx-a.grabDeltaX/std::max(dt,.005f)*.5f,-1.f,1.f);
+        float my=std::clamp(ly+a.grabDeltaY/std::max(dt,.005f)*.5f,-1.f,1.f);
+        XrVector3f desired=rotateVector(views[0].pose.orientation,{mx*.18f,my*.12f,0.f});
+        float smoothing=1.f-std::exp(-dt*10.f);
+        a.lookMotion.x+=(desired.x-a.lookMotion.x)*smoothing;
+        a.lookMotion.y+=(desired.y-a.lookMotion.y)*smoothing;
+        a.lookMotion.z+=(desired.z-a.lookMotion.z)*smoothing;
+        const auto motion=a.lookMotion;
         bool validFrame = true;
         projectionViews.resize(viewCount);
         for (uint32_t i = 0; i < viewCount; ++i) {
