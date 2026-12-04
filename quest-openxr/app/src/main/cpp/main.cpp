@@ -1032,7 +1032,7 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
-    LOGI("MiniVR Quest build 0.1.1 diagnostic");
+    LOGI("MiniVR Quest build 0.1.2 Kotlin bridge");
     // Process Android lifecycle before creating an immersive session.
     while(a.running && !android->destroyRequested && (!a.resumed || !a.windowReady)){
         int events=0;android_poll_source* source=nullptr;
