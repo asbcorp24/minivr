@@ -57,7 +57,11 @@ struct App {
     bool inTour{false};
     bool tourMenu{false};
     int activeTourIndex{0};
-    float stickX{0.f},stickY{0.f};
+    float stickX{0.f},stickY{0.f},lookX{0.f},lookY{0.f};
+    float lookYaw{0.f},lookPitch{0.f};
+    bool grabActive{false},rayValid{false};
+    XrVector3f grabDirection{},rayStart{},rayEnd{};
+    GLuint rayProgram{0};
     XrVector3f virtualOffset{0.f,0.f,0.f};
     std::chrono::steady_clock::time_point sceneStarted=std::chrono::steady_clock::now();
     bool progressiveTour{false};
@@ -355,8 +359,7 @@ static bool initPanoramaRenderer(App& a) {
         uniform int showCursor;
         void main(){
             vec4 sampleColor = texture(menuImage, vec2(uv.x, 1.0 - uv.y));
-            float d = distance(uv, cursorUv);
-            if (showCursor == 1 && d < 0.014 && d > 0.008) sampleColor = vec4(0.25, 0.96, 1.0, 1.0);
+            if (showCursor == 1) sampleColor.rgb += vec3(0.1,0.4,0.5)*exp(-distance(uv,cursorUv)*90.);
             color = sampleColor;
         }
     )";
@@ -854,7 +857,7 @@ static void pollMedia(App& a){
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
         if(loadPanorama(a,a.pendingIndex)){
-            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;a.grabActive=false;a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
     }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
     if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
@@ -865,13 +868,14 @@ static void pollMedia(App& a){
 }
 static void updateController(App& a) {
     pollMedia(a);
+    a.stickX=a.stickY=a.lookX=a.lookY=0.f;
     if(a.actionSet==XR_NULL_HANDLE||!a.sessionRunning)return;
     XrActiveActionSet active{a.actionSet,XR_NULL_PATH};
     XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;
     if(XR_FAILED(xrSyncActions(a.session,&sync)))return;
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
-    if(a.mediaPending){a.stickX=0.f;a.stickY=0.f;return;}
+    if(a.mediaPending){a.grabActive=false;return;}
     if(toggle){a.menuVisible=!a.menuVisible;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}a.tourMenu=a.menuVisible&&a.inTour;menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
     a.stickX=0.f;a.stickY=0.f;
     if(!a.menuVisible){
@@ -907,12 +911,12 @@ static void updateController(App& a) {
     XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};get.action=a.thumbstickAction;get.subactionPath=a.rightHandPath;
     XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};
     if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&get,&stick))&&stick.isActive){
+        if(!a.menuVisible){a.lookX=stick.currentState.x;a.lookY=stick.currentState.y;return;}
         float x=stick.currentState.x;if(std::abs(x)<.25f)a.thumbstickHeld=false;
         else if(std::abs(x)>.72f&&!a.thumbstickHeld){
             a.thumbstickHeld=true;int delta=x>0?1:-1;
             if(a.menuVisible){int count=menuCall(a,"visibleCount");if(count>0)a.selectedPanoramaIndex=(a.selectedPanoramaIndex+delta+count)%count;updateMenuTexture(a);}
-            else if(a.inTour){a.browsingTours=true;requestMedia(a,a.activeTourIndex,a.tourSceneIndex+delta);}
-            else {int count=menuCall(a,"visibleCount");if(count>0){a.selectedPanoramaIndex=(a.selectedPanoramaIndex+delta+count)%count;requestMedia(a,menuCall(a,"visibleIndex",a.selectedPanoramaIndex),0);}}
+
         }
     }
     if(!a.menuVisible||!select)return;
@@ -950,17 +954,33 @@ static XrVector3f inverseRotateVector(const XrQuaternionf& q, const XrVector3f& 
 static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose,
                              const XrVector3f& headCenter, const XrFovf& fov) {
     a.menuCursorValid = false;
-    if (!a.menuVisible || a.controllerAimSpace == XR_NULL_HANDLE) return;
+    a.rayValid=false;
+    if (a.controllerAimSpace == XR_NULL_HANDLE) {a.grabActive=false;return;}
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
     if (XR_FAILED(xrLocateSpace(a.controllerAimSpace, a.space, displayTime, &location))) return;
     const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
                                           XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-    if ((location.locationFlags & required) != required) return;
+    if ((location.locationFlags & required) != required) {a.grabActive=false;return;}
     XrVector3f relative{location.pose.position.x-headCenter.x,
                         location.pose.position.y-headCenter.y,
                         location.pose.position.z-headCenter.z};
     const XrVector3f rayOrigin = inverseRotateVector(headPose.orientation, relative);
     const XrVector3f rayWorld = rotateVector(location.pose.orientation, {0.f,0.f,-1.f});
+    if(!a.menuVisible){
+        if(a.selectHeld && !a.mediaPending){
+            if(a.grabActive){
+                float yaw=std::atan2(rayWorld.x,-rayWorld.z),oldYaw=std::atan2(a.grabDirection.x,-a.grabDirection.z);
+                a.lookYaw+=std::remainder(yaw-oldYaw,6.2831853f);
+                a.lookPitch+=std::asin(std::clamp(a.grabDirection.y,-1.f,1.f))-std::asin(std::clamp(rayWorld.y,-1.f,1.f));
+            }
+            a.grabDirection=rayWorld;a.grabActive=true;
+        }else a.grabActive=false;
+        return;
+    }
+    a.grabActive=false;
+    a.rayStart=location.pose.position;
+    a.rayEnd={a.rayStart.x+rayWorld.x*3.f,a.rayStart.y+rayWorld.y*3.f,a.rayStart.z+rayWorld.z*3.f};
+    a.rayValid=true;
     const XrVector3f rayDirection = inverseRotateVector(headPose.orientation, rayWorld);
     if (rayDirection.z >= -0.001f) return;
     constexpr float panelDistance = menuDistance;
@@ -972,10 +992,51 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
     const float u = 0.5f+x/(2.f*menuHalfWidth*a.panelScale);
     const float v = 0.5f+y/(2.f*menuHalfHeight*a.panelScale);
     if (u < 0.f || u > 1.f || v < 0.f || v > 1.f) return;
+    a.rayEnd={a.rayStart.x+rayWorld.x*t,a.rayStart.y+rayWorld.y*t,a.rayStart.z+rayWorld.z*t};
     a.menuCursor = {u,v};
     a.menuCursorValid = true;
 }
 
+static XrQuaternionf multiplyQuat(const XrQuaternionf& a,const XrQuaternionf& b){
+    return {a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,
+            a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,
+            a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,
+            a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};
+}
+static void drawControllerRay(App& a,const XrView& view){
+    if(!a.rayValid)return;
+    if(!a.rayProgram){
+        const char* vs=R"(#version 300 es
+        layout(location=0) in vec2 position;
+        uniform vec2 startPoint,endPoint;
+        out vec2 uv;
+        void main(){uv=position*.5+.5;vec2 d=endPoint-startPoint;vec2 n=normalize(vec2(-d.y,d.x)+vec2(1e-7,0.));gl_Position=vec4(mix(startPoint,endPoint,uv.x)+n*position.y*.012,0.,1.);}
+        )";
+        const char* fs=R"(#version 300 es
+        precision mediump float;
+        in vec2 uv;out vec4 color;
+        void main(){float d=abs(uv.y*2.-1.);float core=1.-smoothstep(.08,.24,d);float glow=1.-smoothstep(.1,1.,d);color=vec4(mix(vec3(.05,.65,1.),vec3(.85,1.,1.),core),max(core,glow*.45));}
+        )";
+        GLuint v=compileShader(GL_VERTEX_SHADER,vs),f=compileShader(GL_FRAGMENT_SHADER,fs);
+        if(!v||!f){if(v)glDeleteShader(v);if(f)glDeleteShader(f);return;}
+        GLuint p=glCreateProgram();glAttachShader(p,v);glAttachShader(p,f);glLinkProgram(p);glDeleteShader(v);glDeleteShader(f);
+        GLint ok=0;glGetProgramiv(p,GL_LINK_STATUS,&ok);if(!ok){glDeleteProgram(p);return;}a.rayProgram=p;
+    }
+    auto local=[&](XrVector3f p){return inverseRotateVector(view.pose.orientation,{p.x-view.pose.position.x,p.y-view.pose.position.y,p.z-view.pose.position.z});};
+    auto p=local(a.rayStart),q=local(a.rayEnd);
+    if(p.z>-.05f&&q.z>-.05f)return;
+    auto clip=[](XrVector3f& x,const XrVector3f& y){if(x.z>-.05f){float t=(-.05f-x.z)/(y.z-x.z);x={x.x+(y.x-x.x)*t,x.y+(y.y-x.y)*t,-.05f};}};
+    clip(p,q);clip(q,p);
+    float l=std::tan(view.fov.angleLeft),r=std::tan(view.fov.angleRight),b=std::tan(view.fov.angleDown),t=std::tan(view.fov.angleUp);
+    auto project=[&](XrVector3f v){return XrVector2f{2.f*(v.x/-v.z-l)/(r-l)-1.f,2.f*(v.y/-v.z-b)/(t-b)-1.f};};
+    auto x=project(p),y=project(q);
+    glUseProgram(a.rayProgram);
+    glUniform2f(glGetUniformLocation(a.rayProgram,"startPoint"),x.x,x.y);
+    glUniform2f(glGetUniformLocation(a.rayProgram,"endPoint"),y.x,y.y);
+    glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    glBindBuffer(GL_ARRAY_BUFFER,a.panoramaVbo);glEnableVertexAttribArray(0);glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,nullptr);
+    glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_BLEND);glUseProgram(0);
+}
 static void renderFrame(App& a) {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs{XR_TYPE_FRAME_STATE};
@@ -1020,6 +1081,16 @@ static void renderFrame(App& a) {
         if(a.menuVisible||!a.hasDepthMap||a.mediaPending){sx=0;sy=0;}
         float stickLength=std::sqrt(sx*sx+sy*sy);
         if(stickLength>1.f){sx/=stickLength;sy/=stickLength;}
+        updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
+        float lx=std::abs(a.lookX)>.15f?a.lookX:0.f,ly=std::abs(a.lookY)>.15f?a.lookY:0.f;
+        if(!a.menuVisible&&!a.mediaPending){
+            a.lookYaw-=lx*dt*1.4f;a.lookPitch+=ly*dt*1.1f;
+        }else lx=ly=0.f;
+        a.lookYaw=std::remainder(a.lookYaw,6.2831853f);
+        a.lookPitch=std::clamp(a.lookPitch,-1.2f,1.2f);
+        XrQuaternionf yaw{0.f,std::sin(a.lookYaw*.5f),0.f,std::cos(a.lookYaw*.5f)};
+        XrQuaternionf pitch{std::sin(a.lookPitch*.5f),0.f,0.f,std::cos(a.lookPitch*.5f)};
+        auto sceneRotation=multiplyQuat(yaw,pitch);
         // Bounded horizontal movement relative to viewing direction.
         XrVector3f forward=rotateVector(views[0].pose.orientation,{0.f,0.f,-1.f});
         float horizontal=std::sqrt(forward.x*forward.x+forward.z*forward.z);
@@ -1031,7 +1102,8 @@ static void renderFrame(App& a) {
         float distance=std::sqrt(target.x*target.x+target.z*target.z);
         if(distance>.55f){target.x*=.55f/distance;target.z*=.55f/distance;}
         a.virtualOffset=target;
-        updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
+        // A small temporary lateral shift makes stick rotation visibly depth-aware.
+        XrVector3f motion=rotateVector(views[0].pose.orientation,{lx*.18f,ly*.12f,0.f});
         bool validFrame = true;
         projectionViews.resize(viewCount);
         for (uint32_t i = 0; i < viewCount; ++i) {
@@ -1053,13 +1125,18 @@ static void renderFrame(App& a) {
                                   views[i].pose.position.y - a.headOrigin.y,
                                   views[i].pose.position.z - a.headOrigin.z};
             XrVector3f shifted{headOffset.x+a.virtualOffset.x,headOffset.y+a.virtualOffset.y,headOffset.z+a.virtualOffset.z};
-            drawPanorama(a, views[i], shifted);
-            drawEmitters(a,views[i],shifted,(float)eye.height);
+            XrView sceneView=views[i];
+            sceneView.pose.orientation=multiplyQuat(sceneRotation,views[i].pose.orientation);
+            shifted={shifted.x+motion.x,shifted.y+motion.y,shifted.z+motion.z};
+            shifted=rotateVector(sceneRotation,shifted);
+            drawPanorama(a,sceneView,shifted);
+            drawEmitters(a,sceneView,shifted,(float)eye.height);
             if (a.menuVisible && a.hasMenuTexture) {
                 const XrVector3f relative{views[i].pose.position.x-headCenter.x,views[i].pose.position.y-headCenter.y,views[i].pose.position.z-headCenter.z};
                 drawMenu(a,views[i],inverseRotateVector(views[i].pose.orientation,relative).x);
             }
             else if (!a.hasPanorama) drawDiagnosticPanel(eye);
+            if(a.menuVisible)drawControllerRay(a,views[i]);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             glFlush();
@@ -1126,7 +1203,7 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
-    LOGI("MiniVR Quest build 0.1.7 tour and persistent stick depth");
+    LOGI("MiniVR Quest build 0.1.8 grab and laser");
     // Process Android lifecycle before creating an immersive session.
     while(a.running && !android->destroyRequested && (!a.resumed || !a.windowReady)){
         int events=0;android_poll_source* source=nullptr;
@@ -1162,6 +1239,7 @@ void android_main(android_app* android) {
     if (a.depthTexture) glDeleteTextures(1, &a.depthTexture);
     if (a.menuTexture) glDeleteTextures(1, &a.menuTexture);
     if (a.menuProgram) glDeleteProgram(a.menuProgram);
+    if (a.rayProgram) glDeleteProgram(a.rayProgram);
     if (a.panoramaVbo) glDeleteBuffers(1, &a.panoramaVbo);
     if (a.sphericalMeshVbo) glDeleteBuffers(1, &a.sphericalMeshVbo);
     if (a.sphericalMeshIbo) glDeleteBuffers(1, &a.sphericalMeshIbo);
