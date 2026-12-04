@@ -583,7 +583,7 @@ object QuestBridge {
             rect(18f,460f,125f,38f,dark);text("← Страница",25f,486f,16f)
             rect(151f,460f,125f,38f,dark);text("Страница →",158f,486f,16f)
             text("${tourPage+1}/${maxOf(1,(rows.size+7)/8)}",290f,486f,19f,cyan)
-            text(lastLoadError.ifBlank{"B — скрыть · левый стик — 3D"},400f,486f,17f,Color.WHITE,600f)
+            text(lastLoadError.ifBlank{"B — меню · стики — 3D/обзор"},400f,486f,17f,Color.WHITE,600f)
             return bitmap
         }
         val tabs=listOf("Панорамы","Экскурсии","Избранное","Настройки","Обновить")
@@ -618,7 +618,7 @@ object QuestBridge {
             rect(116f,466f,90f,35f,dark);text("→",146f,490f,23f,cyan)
             rect(214f,466f,135f,35f,dark);text("★ Избранное",221f,489f,16f,cyan)
             text("${page+1}/${maxOf(1,(rows.size+11)/12)} · ${rows.size}",365f,489f,16f,cyan)
-            text(lastLoadError.ifBlank{depthStatus+" · B — меню"},540f,489f,16f,Color.WHITE,465f)
+            text(lastLoadError.ifBlank{depthStatus+" · B — меню · стики — 3D/обзор"},540f,489f,16f,Color.WHITE,465f)
         }
         return bitmap
     }
