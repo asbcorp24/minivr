@@ -360,6 +360,7 @@ object QuestBridge {
 
     private val thumbnails=android.util.LruCache<String,Bitmap>(48)
     private val thumbPending=ConcurrentHashMap.newKeySet<String>()
+    private val thumbFailed=ConcurrentHashMap<String,Long>()
     private val thumbWorkers=java.util.concurrent.Executors.newFixedThreadPool(2)
     private val favorites=ConcurrentHashMap.newKeySet<String>()
     @Volatile private var prefsLoaded=false
@@ -386,6 +387,7 @@ object QuestBridge {
     }
     @JvmStatic fun menuAction(context:Context,action:Int,tour:Boolean,index:Int):Int {
         when(action){
+            11 -> return if(settings)1 else 0
             1 -> {favoriteOnly=false;settings=false;query="";return 0}
             2 -> {favoriteOnly=false;settings=false;query="";return 0}
             3 -> {favoriteOnly=!favoriteOnly;settings=false;return 0}
@@ -408,7 +410,7 @@ object QuestBridge {
         val url=row.optString(if(tour)"cover" else "preview")
         if(url.isBlank()||url=="null"||!url.contains("-card.")&&!url.contains("-thumb.")&&!tour)return null
         synchronized(thumbnails){thumbnails.get(url)?.let{return it}}
-        if(thumbPending.size<24 && thumbPending.add(url)){
+        if(System.currentTimeMillis()-(thumbFailed[url]?:0L)>60000L && thumbPending.size<24 && thumbPending.add(url)){
             val app=context.applicationContext
             thumbWorkers.execute {
                 try{
@@ -419,7 +421,7 @@ object QuestBridge {
                     while(opts.outWidth/sample>480||opts.outHeight/sample>240)sample*=2
                     val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})
                     if(bitmap!=null)synchronized(thumbnails){thumbnails.put(url,bitmap)}
-                }catch(e:Exception){android.util.Log.w("MiniVRQuest","Thumbnail unavailable: ${e.message}")}
+                }catch(e:Exception){thumbFailed[url]=System.currentTimeMillis();android.util.Log.w("MiniVRQuest","Thumbnail unavailable: ${e.message}")}
                 finally{thumbPending.remove(url)}
             }
         }
