@@ -30,12 +30,15 @@ object QuestBridge {
         Thread {
             try {
                 val data = JSONObject(get(URL(BASE + "api/mobile.php?action=catalog")).toString(Charsets.UTF_8))
-                cachedPanoramaIds = null; cachedTourIds = null
+                require(data.optJSONArray("panoramas") != null && data.optJSONArray("tours") != null) { "Invalid catalogue JSON" }
                 catalogSnapshot = data
+                cachedPanoramaIds = null; cachedTourIds = null
+                lastLoadError = ""
+                android.util.Log.i("MiniVRQuest", "Catalogue loaded: panoramas=${data.optJSONArray("panoramas")?.length()}, tours=${data.optJSONArray("tours")?.length()}")
                 catalogStatus = "Каталог загружен"
             } catch (e: Exception) {
-                catalogStatus = "Ошибка связи. B — повторить"
-                android.util.Log.e("MiniVRQuest", "Catalogue request failed", e)
+                catalogStatus = "Ошибка: "+(e.message ?: e.javaClass.simpleName).take(38)
+                android.util.Log.e("MiniVRQuest", "Catalogue request failed: ${e.javaClass.name}: ${e.message}", e)
             } finally { catalogLoading.set(false) }
         }.start()
     }
@@ -45,11 +48,15 @@ object QuestBridge {
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 12000
             readTimeout = 45000
-            instanceFollowRedirects = true
+            instanceFollowRedirects = false
+            setRequestProperty("Accept", "*/*")
+            useCaches = false
             setRequestProperty("User-Agent", "MiniVR-Quest/0.1")
         }
         try {
-            check(connection.responseCode == 200) { "MiniVR HTTP ${connection.responseCode}" }
+            val code = connection.responseCode
+            android.util.Log.i("MiniVRQuest", "HTTP $code ${url.host}${url.path}?${url.query.orEmpty()} type=${connection.contentType}")
+            check(code == 200) { "HTTP $code ${connection.responseMessage}" }
             return connection.inputStream.use { input ->
                 val output = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(64 * 1024)
@@ -337,7 +344,9 @@ object QuestBridge {
         canvas.drawText(if (ids.isEmpty()) catalogStatus else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
         body.textSize = 25f
         canvas.drawText("Левый стик ↑/↓ — панорамы или экскурсии", 118f, 394f, body)
-        canvas.drawText("Правый стик ←/→ — листать   Курок — открыть   B — закрыть", 118f, 432f, body)
+        canvas.drawText("Правый стик ←/→ — листать; курок — открыть", 118f, 424f, body)
+        body.textSize = 22f
+        canvas.drawText("B — меню / повтор загрузки каталога", 118f, 452f, body)
         return bitmap
     }
 
