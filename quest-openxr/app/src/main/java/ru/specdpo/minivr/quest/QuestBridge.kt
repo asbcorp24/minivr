@@ -358,43 +358,119 @@ object QuestBridge {
         return prepareDepthBitmap(source)
     }
 
+    private val thumbnails=android.util.LruCache<String,Bitmap>(48)
+    private val thumbPending=ConcurrentHashMap.newKeySet<String>()
+    private val thumbWorkers=java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val favorites=ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var prefsLoaded=false
+    @Volatile private var favoriteOnly=false
+    @Volatile private var query=""
+    @Volatile private var settings=false
+    @JvmStatic fun menuScale():Float=panelScale
+    @Volatile private var panelScale=1f
+    private fun favoriteKey(tour:Boolean,id:Int)= "${if(tour)"t" else "p"}:$id"
+    private fun rowsFor(tour:Boolean):List<JSONObject>{
+        val rows=catalogSnapshot?.optJSONArray(if(tour)"tours" else "panoramas")?:return emptyList()
+        val valid=if(tour)tourIds().toSet() else panoramaIds().toSet()
+        return (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.filter{it.optInt("id") in valid}
+    }
+    private fun visibleRows(tour:Boolean):List<JSONObject> = rowsFor(tour).filter {
+        (!favoriteOnly || favoriteKey(tour,it.optInt("id")) in favorites) &&
+        (query.isBlank() || (it.optString("title")+" "+it.optString("description")+" "+it.optString("tags")).contains(query,true))
+    }
+    @JvmStatic fun visibleCount(tour:Boolean):Int=visibleRows(tour).size
+    @JvmStatic fun visibleIndex(tour:Boolean,index:Int):Int {
+        val rows=visibleRows(tour);if(rows.isEmpty())return -1
+        val id=rows[Math.floorMod(index,rows.size)].optInt("id")
+        return (if(tour)tourIds() else panoramaIds()).indexOf(id)
+    }
+    @JvmStatic fun menuAction(context:Context,action:Int,tour:Boolean,index:Int):Int {
+        when(action){
+            1 -> {favoriteOnly=false;settings=false;query="";return 0}
+            2 -> {favoriteOnly=false;settings=false;query="";return 0}
+            3 -> {favoriteOnly=!favoriteOnly;settings=false;return 0}
+            4 -> {settings=!settings;return index}
+            5 -> {startCatalog();return index}
+            6 -> {val rows=visibleRows(tour);val row=rows.getOrNull(Math.floorMod(index,maxOf(1,rows.size)))?:return index
+                val key=favoriteKey(tour,row.optInt("id"));if(!favorites.add(key))favorites.remove(key)
+                context.getSharedPreferences("minivr-menu",0).edit().putStringSet("favorites",HashSet(favorites)).apply()
+                return if(favoriteOnly)0 else index}
+            7 -> {panelScale=(panelScale-.15f).coerceAtLeast(.75f)}
+            8 -> {panelScale=(panelScale+.15f).coerceAtMost(1.3f)}
+            9 -> {query="";return 0}
+            in 100..199 -> {val chars="АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
+                val ch=chars.getOrNull(action-100);if(ch!=null&&query.length<40)query+=ch;return 0}
+            10 -> {query=query.dropLast(1);return 0}
+        }
+        return index
+    }
+    private fun thumb(context:Context,row:JSONObject,tour:Boolean):Bitmap? {
+        val url=row.optString(if(tour)"cover" else "preview")
+        if(url.isBlank()||url=="null"||!url.contains("-card.")&&!url.contains("-thumb.")&&!tour)return null
+        synchronized(thumbnails){thumbnails.get(url)?.let{return it}}
+        if(thumbPending.size<24 && thumbPending.add(url)){
+            val app=context.applicationContext
+            thumbWorkers.execute {
+                try{
+                    val bytes=get(URL(URL(BASE),url))
+                    val opts=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                    BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
+                    var sample=1
+                    while(opts.outWidth/sample>480||opts.outHeight/sample>240)sample*=2
+                    val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})
+                    if(bitmap!=null)synchronized(thumbnails){thumbnails.put(url,bitmap)}
+                }catch(e:Exception){android.util.Log.w("MiniVRQuest","Thumbnail unavailable: ${e.message}")}
+                finally{thumbPending.remove(url)}
+            }
+        }
+        return null
+    }
     @JvmStatic
     fun menuBitmap(context: Context, selectedIndex: Int, visible: Boolean, isTour: Boolean): Bitmap {
-        val bitmap = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888)
-        if (!visible) return bitmap
-        val canvas = Canvas(bitmap)
-        val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(226, 9, 20, 32) }
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(235, 65, 205, 226); style = Paint.Style.STROKE; strokeWidth = 4f
+        val bitmap=Bitmap.createBitmap(2048,1024,Bitmap.Config.ARGB_8888)
+        if(!visible)return bitmap
+        if(!prefsLoaded){favorites.addAll(context.getSharedPreferences("minivr-menu",0).getStringSet("favorites",emptySet())?:emptySet());prefsLoaded=true}
+        val canvas=Canvas(bitmap);canvas.scale(2f,2f)
+        val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        fun rect(x:Float,y:Float,w:Float,h:Float,color:Int,r:Float=8f){paint.color=color;canvas.drawRoundRect(RectF(x,y,x+w,y+h),r,r,paint)}
+        fun text(s:String,x:Float,y:Float,size:Float,color:Int=Color.WHITE,maxWidth:Float=1000f){
+            paint.color=color;paint.textSize=size;paint.typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            val n=paint.breakText(s,true,maxWidth,null);canvas.drawText(if(n<s.length)s.take(maxOf(0,n-1))+"…" else s,x,y,paint)
         }
-        canvas.drawRoundRect(RectF(72f, 42f, 952f, 470f), 32f, 32f, panel)
-        canvas.drawRoundRect(RectF(72f, 42f, 952f, 470f), 32f, 32f, border)
-        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE; textSize = 52f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        val cyan=Color.rgb(83,221,239);val dark=Color.rgb(11,29,42);val active=Color.rgb(20,78,95)
+        rect(0f,0f,1024f,512f,Color.argb(245,5,15,24))
+        text("MINI VR",18f,28f,24f,cyan)
+        val tabs=listOf("Панорамы","Экскурсии","Избранное","Настройки","Обновить")
+        tabs.forEachIndexed { i,s->val x=158f+i*166f;rect(x,6f,160f,32f,if((i==0&&!isTour&&!favoriteOnly&&!settings)||(i==1&&isTour&&!favoriteOnly&&!settings)||(i==2&&favoriteOnly)||(i==3&&settings))active else dark);text(s,x+9f,27f,16f,cyan,145f)}
+        val rows=visibleRows(isTour);val selected=if(rows.isEmpty())0 else Math.floorMod(selectedIndex,rows.size);val page=selected/12
+        if(settings){
+            text("Размер меню",32f,95f,25f);text("Расстояние 2,5 м",32f,130f,18f,cyan)
+            rect(32f,160f,200f,50f,dark);text("− Уменьшить",45f,191f,20f)
+            rect(250f,160f,200f,50f,dark);text("+ Увеличить",263f,191f,20f)
+            text("Масштаб: ${(panelScale*100).toInt()}%",32f,248f,20f)
+        }else{
+            rect(18f,46f,988f,30f,dark);text("Поиск: "+query,27f,67f,17f,cyan,780f)
+            text("Очистить",910f,67f,16f,cyan)
+            for(i in 0..11){
+                val row=rows.getOrNull(page*12+i)?:continue
+                val x=18f+(i%4)*249f;val y=84f+(i/4)*108f
+                rect(x,y,240f,102f,if(page*12+i==selected)active else dark)
+                val img=thumb(context,row,isTour)
+                if(img!=null)canvas.drawBitmap(img,null,RectF(x+4,y+4,x+236,y+74),paint)
+                else text(if(isTour)"ЭКСКУРСИЯ" else "360°",x+74,y+45,22f,cyan)
+                text(row.optString("title"),x+7,y+94,15f,Color.WHITE,225f)
+                if(favoriteKey(isTour,row.optInt("id")) in favorites)text("★",x+213,y+25,20f,Color.YELLOW)
+            }
+            if(rows.isEmpty())text(catalogStatus,32f,150f,22f,cyan,950f)
+            val chars="АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
+            chars.forEachIndexed{i,ch->val x=18f+(i%35)*27.5f;val y=412f+(i/35)*24f;rect(x,y,25f,22f,dark,3f);text(ch.toString(),x+4,y+17,15f)}
+            rect(981f,436f,25f,22f,dark);text("⌫",983f,452f,15f)
+            rect(18f,466f,90f,35f,dark);text("←",48f,490f,23f,cyan)
+            rect(116f,466f,90f,35f,dark);text("→",146f,490f,23f,cyan)
+            rect(214f,466f,135f,35f,dark);text("★ Избранное",221f,489f,16f,cyan)
+            text("${page+1}/${maxOf(1,(rows.size+11)/12)} · ${rows.size}",365f,489f,16f,cyan)
+            text(lastLoadError.ifBlank{"Курок — открыть · B — меню"},540f,489f,16f,Color.WHITE,465f)
         }
-        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(192, 222, 235); textSize = 30f; typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        }
-        val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(88, 225, 239); textSize = 34f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        }
-        val ids = runCatching { if (isTour) tourIds() else panoramaIds() }.getOrDefault(emptyList())
-        val safeIndex = if (ids.isEmpty()) 0 else ((selectedIndex % ids.size) + ids.size) % ids.size
-        val rows = catalogSnapshot?.optJSONArray(if (isTour) "tours" else "panoramas")
-        val selectedId = ids.getOrNull(safeIndex)
-        val itemTitle = if (selectedId == null) catalogStatus else
-            (0 until (rows?.length() ?: 0)).mapNotNull { rows?.optJSONObject(it) }
-                .firstOrNull { it.optInt("id") == selectedId }?.optString("title")
-                ?: "Материал $selectedId"
-        canvas.drawText("MINIVR  /  QUEST 3", 118f, 120f, accent)
-        canvas.drawText(if (isTour) "Выбор экскурсии" else "Выбор панорамы", 118f, 190f, title)
-        canvas.drawText((lastLoadError.ifBlank { itemTitle }).take(46), 118f, 268f, body)
-        canvas.drawText(if (ids.isEmpty()) catalogStatus else "${safeIndex + 1} из ${ids.size}", 118f, 330f, accent)
-        body.textSize = 25f
-        canvas.drawText("Левый стик ↑/↓ — панорамы или экскурсии", 118f, 394f, body)
-        canvas.drawText("Правый стик ←/→ — листать; курок — открыть", 118f, 424f, body)
-        body.textSize = 22f
-        canvas.drawText("B — меню / повтор загрузки каталога", 118f, 452f, body)
         return bitmap
     }
 
