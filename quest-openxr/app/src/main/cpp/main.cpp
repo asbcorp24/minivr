@@ -230,7 +230,8 @@ static bool initPanoramaRenderer(App& a) {
         precision highp float;
         layout(location=0) in vec2 position;
         out vec2 uv;
-        void main(){ uv=position*0.5+0.5; gl_Position=vec4(position,0.0,1.0); }
+        uniform vec4 panelBounds;
+        void main(){ uv=position*0.5+0.5; gl_Position=vec4(mix(panelBounds.xy,panelBounds.zw,uv),0.0,1.0); }
     )";
     // Tessellated view patch of the equirectangular sphere. Each grid vertex is
     // reconstructed on the depth surface, translated by the tracked eye pose,
@@ -673,8 +674,18 @@ static void drawDiagnosticPanel(const EyeSwapchain& eye) {
     glDisable(GL_SCISSOR_TEST);
 }
 
-static void drawMenu(App& a) {
+static constexpr float menuDistance=2.5f;
+static constexpr float menuHalfWidth=0.95f;
+static constexpr float menuHalfHeight=0.475f;
+static void drawMenu(App& a,const XrView& view,float eyeX) {
     glUseProgram(a.menuProgram);
+    const auto& f=view.fov;
+    const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),b=std::tan(f.angleDown),t=std::tan(f.angleUp);
+    const float x0=2.f*((-menuHalfWidth-eyeX)/menuDistance-l)/(r-l)-1.f;
+    const float x1=2.f*(( menuHalfWidth-eyeX)/menuDistance-l)/(r-l)-1.f;
+    const float y0=2.f*(-menuHalfHeight/menuDistance-b)/(t-b)-1.f;
+    const float y1=2.f*( menuHalfHeight/menuDistance-b)/(t-b)-1.f;
+    glUniform4f(glGetUniformLocation(a.menuProgram,"panelBounds"),x0,y0,x1,y1);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.menuTexture);
     glUniform1i(glGetUniformLocation(a.menuProgram, "menuImage"), 0);
     glUniform2f(glGetUniformLocation(a.menuProgram, "cursorUv"), a.menuCursor.x, a.menuCursor.y);
@@ -851,7 +862,7 @@ static void updateController(App& a) {
         if (loadPanorama(a, a.selectedPanoramaIndex)) { updateDepthTexture(a, a.panoramaIndex); a.menuVisible = false; }
         else { a.menuVisible = true; updateMenuTexture(a); }
         a.menuDirty = true;
-        a.selectHeld = false;
+        // Keep the trigger edge latched until release.
     } else if (!a.menuVisible) {
         // Keep the edge detector armed while the menu is closed.
         readButton(a, a.selectAction, a.selectHeld);
@@ -891,15 +902,14 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
     const XrVector3f rayWorld = rotateVector(location.pose.orientation, {0.f,0.f,-1.f});
     const XrVector3f rayDirection = inverseRotateVector(headPose.orientation, rayWorld);
     if (rayDirection.z >= -0.001f) return;
-    constexpr float panelDistance = 1.5f;
+    constexpr float panelDistance = menuDistance;
     const float t = (-panelDistance-rayOrigin.z)/rayDirection.z;
     if (t <= 0.f) return;
     const float x = rayOrigin.x + rayDirection.x*t;
     const float y = rayOrigin.y + rayDirection.y*t;
-    const float horizontal = std::atan2(x,panelDistance);
-    const float vertical = std::atan2(y,panelDistance);
-    const float u = (horizontal-fov.angleLeft)/(fov.angleRight-fov.angleLeft);
-    const float v = (vertical-fov.angleDown)/(fov.angleUp-fov.angleDown);
+    (void)fov;
+    const float u = 0.5f+x/(2.f*menuHalfWidth);
+    const float v = 0.5f+y/(2.f*menuHalfHeight);
     if (u < 0.f || u > 1.f || v < 0.f || v > 1.f) return;
     a.menuCursor = {u,v};
     a.menuCursorValid = true;
@@ -964,7 +974,10 @@ static void renderFrame(App& a) {
                                   views[i].pose.position.z - a.headOrigin.z};
             drawPanorama(a, views[i], headOffset);
             drawEmitters(a,views[i],headOffset,(float)eye.height);
-            if (a.menuVisible && a.hasMenuTexture) drawMenu(a);
+            if (a.menuVisible && a.hasMenuTexture) {
+                const XrVector3f relative{views[i].pose.position.x-headCenter.x,views[i].pose.position.y-headCenter.y,views[i].pose.position.z-headCenter.z};
+                drawMenu(a,views[i],inverseRotateVector(views[i].pose.orientation,relative).x);
+            }
             else if (!a.hasPanorama) drawDiagnosticPanel(eye);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -1032,7 +1045,7 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
-    LOGI("MiniVR Quest build 0.1.2 Kotlin bridge");
+    LOGI("MiniVR Quest build 0.1.3 distant menu");
     // Process Android lifecycle before creating an immersive session.
     while(a.running && !android->destroyRequested && (!a.resumed || !a.windowReady)){
         int events=0;android_poll_source* source=nullptr;
