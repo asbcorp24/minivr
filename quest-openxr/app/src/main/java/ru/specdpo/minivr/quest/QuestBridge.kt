@@ -29,7 +29,9 @@ object QuestBridge {
         catalogStatus = "Загрузка каталога…"
         Thread {
             try {
-                val data = JSONObject(get(URL(BASE + "api/mobile.php?action=catalog")).toString(Charsets.UTF_8))
+                val bytes = get(URL(BASE + "api/mobile.php?action=catalog"))
+                android.util.Log.i("MiniVRQuest", "Catalogue payload: ${bytes.size} bytes")
+                val data = JSONObject(bytes.toString(Charsets.UTF_8))
                 require(data.optJSONArray("panoramas") != null && data.optJSONArray("tours") != null) { "Invalid catalogue JSON" }
                 catalogSnapshot = data
                 cachedPanoramaIds = null; cachedTourIds = null
@@ -495,7 +497,7 @@ object QuestBridge {
     }
     private fun visibleRows(tour:Boolean):List<JSONObject> = rowsFor(tour).filter {
         (!favoriteOnly || favoriteKey(tour,it.optInt("id")) in favorites) &&
-        (query.isBlank() || (it.optString("title")+" "+it.optString("description")+" "+it.optString("tags")).contains(query,true))
+        (query.isBlank() || (it.optString("title")+" "+it.optString("tags")).contains(query,true))
     }
     @JvmStatic fun visibleCount(tour:Boolean):Int=visibleRows(tour).size
     @JvmStatic fun visibleIndex(tour:Boolean,index:Int):Int {
