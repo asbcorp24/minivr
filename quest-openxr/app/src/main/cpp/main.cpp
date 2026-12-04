@@ -51,7 +51,11 @@ struct App {
     GLuint sphericalMeshVbo{0};
     GLuint sphericalMeshIbo{0};
     GLsizei sphericalMeshIndexCount{0};
-    float depthStrength{1.25f};
+    float depthStrength{.75f};
+    float depthNonlinear{.5f};
+    bool progressiveActive{false};
+    bool progressiveTour{false};
+    bool progressiveDepthApplied{false};
     GLuint depthTexture{0};
     GLuint menuTexture{0};
     GLuint menuProgram{0};
@@ -240,50 +244,46 @@ static bool initPanoramaRenderer(App& a) {
     // Tessellated view patch of the equirectangular sphere. Each grid vertex is
     // reconstructed on the depth surface, translated by the tracked eye pose,
     // then projected back into the current eye frustum.
+    // Inverse ray mapping fills every pixel, including the longitude seam.
     static const char* panoramaVertex = R"(#version 300 es
         precision highp float;
         layout(location=0) in vec2 position;
-        uniform sampler2D depthMap;
-        uniform int hasDepth;
-        uniform vec3 headOffset;
-        uniform vec4 viewQuat;
-        uniform vec4 fovAngles;
-        uniform float depthStrength;
-        out vec2 panoUv;
-        vec3 rotateQuat(vec4 q, vec3 v) {
-            return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
-        }
-        void main() {
-            vec2 uv = position * 0.5 + 0.5;
-            float ax = mix(fovAngles.x, fovAngles.y, uv.x);
-            float ay = mix(fovAngles.w, fovAngles.z, uv.y);
-            vec3 eyeRay = normalize(vec3(tan(ax), tan(ay), -1.0));
-            vec3 worldRay = normalize(rotateQuat(viewQuat, eyeRay));
-            float longitude = atan(worldRay.x, -worldRay.z);
-            float latitude = asin(clamp(worldRay.y, -1.0, 1.0));
-            panoUv = vec2(fract(0.5 + longitude / 6.28318530718),
-                          clamp(0.5 - latitude / 3.14159265359, 0.0, 1.0));
-            float d = hasDepth == 1 ? textureLod(depthMap, panoUv, 0.0).r : 0.5;
-            // MiniVR depth convention: brighter values represent nearer surfaces.
-            float radius = hasDepth == 1 ? 4.0 - (d - 0.5) * depthStrength : 8.0;
-            vec3 worldPoint = worldRay * max(radius, 1.0);
-            vec3 cameraPoint = rotateQuat(vec4(-viewQuat.xyz, viewQuat.w), worldPoint - headOffset);
-            float forward = max(-cameraPoint.z, 0.05);
-            float leftTan = tan(fovAngles.x);
-            float rightTan = tan(fovAngles.y);
-            float downTan = tan(fovAngles.w);
-            float upTan = tan(fovAngles.z);
-            float ndcX = 2.0 * ((cameraPoint.x / forward - leftTan) / (rightTan - leftTan)) - 1.0;
-            float ndcY = 2.0 * ((cameraPoint.y / forward - downTan) / (upTan - downTan)) - 1.0;
-            gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
-        }
+        out vec2 screenUv;
+        void main(){screenUv=position*.5+.5;gl_Position=vec4(position,0.,1.);}
     )";
     static const char* fragment = R"(#version 300 es
         precision highp float;
-        in vec2 panoUv;
+        in vec2 screenUv;
         out vec4 color;
-        uniform sampler2D panorama;
-        void main() { color = texture(panorama, panoUv); }
+        uniform sampler2D panorama,depthMap;
+        uniform int hasDepth;
+        uniform vec3 headOffset;
+        uniform vec4 viewQuat,fovAngles;
+        uniform float depthStrength,depthNonlinear;
+        vec3 rot(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+        vec2 uvFor(vec3 v){
+            v=normalize(v);
+            return vec2(fract(.5+atan(v.x,-v.z)/6.28318530718),clamp(.5-asin(clamp(v.y,-1.,1.))/3.14159265359,0.,1.));
+        }
+        void main(){
+            vec4 f=tan(fovAngles);
+            vec3 ray=normalize(rot(viewQuat,normalize(vec3(mix(f.x,f.y,screenUv.x),mix(f.w,f.z,screenUv.y),-1.))));
+            vec2 uv=uvFor(ray);
+            if(hasDepth==1 && depthStrength>0.001){
+                vec3 origin=headOffset*depthStrength;
+                float len=length(origin);
+                origin*=min(1.,.45/max(len,.0001));
+                for(int i=0;i<3;i++){
+                    float d=texture(depthMap,uv).r;
+                    d=mix(d,pow(clamp(d,0.,1.),.55),depthNonlinear);
+                    float radius=1./mix(.045,1.25,d*d);
+                    float b=dot(origin,ray);
+                    float t=-b+sqrt(max(.0001,b*b+radius*radius-dot(origin,origin)));
+                    uv=uvFor(origin+ray*t);
+                }
+            }
+            color=texture(panorama,uv);
+        }
     )";
     GLuint vs = compileShader(GL_VERTEX_SHADER, panoramaVertex);
     GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragment);
@@ -716,17 +716,15 @@ static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffse
     glUniform1i(glGetUniformLocation(a.panoramaProgram, "hasDepth"), a.hasDepthMap ? 1 : 0);
     glUniform3f(glGetUniformLocation(a.panoramaProgram, "headOffset"), headOffset.x, headOffset.y, headOffset.z);
     glUniform1f(glGetUniformLocation(a.panoramaProgram, "depthStrength"), a.depthStrength);
+    glUniform1f(glGetUniformLocation(a.panoramaProgram, "depthNonlinear"), a.depthNonlinear);
     const auto& q = view.pose.orientation;
     glUniform4f(glGetUniformLocation(a.panoramaProgram, "viewQuat"), q.x, q.y, q.z, q.w);
     glUniform4f(glGetUniformLocation(a.panoramaProgram, "fovAngles"),
         view.fov.angleLeft, view.fov.angleRight, view.fov.angleUp, view.fov.angleDown);
-    glBindBuffer(GL_ARRAY_BUFFER, a.sphericalMeshVbo);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, a.sphericalMeshIbo);
-    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    glDrawElements(GL_TRIANGLE_STRIP, a.sphericalMeshIndexCount, GL_UNSIGNED_SHORT, nullptr);
-    glDisableVertexAttribArray(0);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ARRAY_BUFFER,a.panoramaVbo);
+    glEnableVertexAttribArray(0);glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,nullptr);
+    glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+    glDisableVertexAttribArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);
     glUseProgram(0);
 }
 
@@ -814,7 +812,7 @@ static int menuCall(App& a,const char* name,int arg=0){
         if(!std::strcmp(name,"requestMedia")){
             auto m=env->GetStaticMethodID(bridge,name,"(Landroid/content/Context;IIZ)Z");
             if(m)result=env->CallStaticBooleanMethod(bridge,m,a.android->activity->clazz,(jint)arg,(jint)a.pendingScene,(jboolean)a.browsingTours)?1:0;
-        }else if(!std::strcmp(name,"mediaState")){
+        }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")){
             auto m=env->GetStaticMethodID(bridge,name,"()I");if(m)result=env->CallStaticIntMethod(bridge,m);
         }else if(!std::strcmp(name,"visibleCount")){
             auto m=env->GetStaticMethodID(bridge,name,"(Z)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jboolean)a.browsingTours);
@@ -823,7 +821,9 @@ static int menuCall(App& a,const char* name,int arg=0){
         }else{
             auto m=env->GetStaticMethodID(bridge,"menuAction","(Landroid/content/Context;IZI)I");
             if(m)result=env->CallStaticIntMethod(bridge,m,a.android->activity->clazz,(jint)arg,(jboolean)a.browsingTours,(jint)a.selectedPanoramaIndex);
-            if(!env->ExceptionCheck()){auto scale=env->GetStaticMethodID(bridge,"menuScale","()F");if(scale)a.panelScale=env->CallStaticFloatMethod(bridge,scale);}
+            if(!env->ExceptionCheck()){auto scale=env->GetStaticMethodID(bridge,"menuScale","()F");if(scale)a.panelScale=env->CallStaticFloatMethod(bridge,scale);
+                auto strength=env->GetStaticMethodID(bridge,"depthStrength","()F");if(strength)a.depthStrength=env->CallStaticFloatMethod(bridge,strength);
+                auto nonlinear=env->GetStaticMethodID(bridge,"depthNonlinear","()F");if(nonlinear)a.depthNonlinear=env->CallStaticFloatMethod(bridge,nonlinear);}
         }
         if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();result=-1;}
         env->DeleteLocalRef(bridge);
@@ -833,18 +833,25 @@ static int menuCall(App& a,const char* name,int arg=0){
 static void requestMedia(App& a,int index,int scene){
     if(a.mediaPending||index<0)return;
     a.pendingScene=scene;
-    if(menuCall(a,"requestMedia",index)==1){a.pendingIndex=index;a.mediaPending=true;a.menuVisible=true;updateMenuTexture(a);}
+    if(menuCall(a,"requestMedia",index)==1){a.pendingIndex=index;a.mediaPending=true;a.progressiveActive=true;a.progressiveTour=a.browsingTours;a.progressiveDepthApplied=false;a.menuVisible=true;updateMenuTexture(a);}
 }
 static void pollMedia(App& a){
-    if(!a.mediaPending)return;
-    int state=menuCall(a,"mediaState");if(state==0)return;
-    a.mediaPending=false;
+    if(!a.progressiveActive)return;
+    static auto last=std::chrono::steady_clock::now();
+    auto now=std::chrono::steady_clock::now();if(now-last<std::chrono::milliseconds(100))return;last=now;
+    int state=menuCall(a,"mediaState");
+    bool browsing=a.browsingTours;int scene=a.tourSceneIndex;
+    a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
-        int previous=a.tourSceneIndex;a.tourSceneIndex=a.pendingScene;
-        if(loadPanorama(a,a.pendingIndex)){updateDepthTexture(a,a.panoramaIndex);a.menuVisible=false;return;}
-        a.tourSceneIndex=previous;
+        if(loadPanorama(a,a.pendingIndex)){
+            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=false;}
+        }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
+    }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
+    if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
+        updateDepthTexture(a,a.pendingIndex);a.progressiveDepthApplied=true;menuCall(a,"action",14);
     }
-    a.menuVisible=true;updateMenuTexture(a);
+    a.browsingTours=browsing;
+    if(!a.mediaPending&&a.progressiveActive)a.tourSceneIndex=a.pendingScene;else a.tourSceneIndex=scene;
 }
 static void updateController(App& a) {
     pollMedia(a);
@@ -884,7 +891,7 @@ static void updateController(App& a) {
     if(a.menuCursorValid){
         float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
         if(y>=6&&y<=38&&x>=158){int tab=(int)((x-158)/166);if(tab>=0&&tab<5){action(tab+1);return;}}
-        if(menuCall(a,"action",11)==1){if(y>=160&&y<=210&&x>=32&&x<=450)action(x<232?7:8);return;}
+        if(menuCall(a,"action",11)==1){if(y>=160&&y<=210&&x>=32&&x<=450)action(x<232?7:8);if(y>=280&&y<=330&&x>=32&&x<=450)action(x<232?12:13);return;}
         if(y>=46&&y<=76&&x>=900){action(9);return;}
         if(y>=412&&y<460&&x>=18){int row=(int)((y-412)/24),col=(int)((x-18)/27.5f);if(x>=981&&row==1){action(10);return;}if(col>=0&&col<35){action(100+row*35+col);return;}}
         if(y>=466&&y<=501){if(x>=214&&x<=349){action(6);return;}if(x>=18&&x<=206){int count=menuCall(a,"visibleCount");if(count>0){int page=a.selectedPanoramaIndex/12+(x<108?-1:1);int pages=(count+11)/12;page=(page+pages)%pages;a.selectedPanoramaIndex=page*12;updateMenuTexture(a);}return;}}
@@ -1070,7 +1077,7 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
-    LOGI("MiniVR Quest build 0.1.4 spatial catalogue");
+    LOGI("MiniVR Quest build 0.1.5 progressive depth");
     // Process Android lifecycle before creating an immersive session.
     while(a.running && !android->destroyRequested && (!a.resumed || !a.windowReady)){
         int events=0;android_poll_source* source=nullptr;
