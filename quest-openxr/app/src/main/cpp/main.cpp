@@ -59,6 +59,10 @@ struct App {
     bool hasMenuTexture{false};
     bool menuVisible{true};
     bool browsingTours{false};
+    bool mediaPending{false};
+    int pendingIndex{0};
+    int pendingScene{0};
+    float panelScale{1.f};
     bool leftStickHeld{false};
     bool menuDirty{true};
     bool menuToggleHeld{false};
@@ -626,7 +630,7 @@ static bool updateMenuTexture(App& a) {
         if (bitmap) {
             AndroidBitmapInfo info{}; void* pixels = nullptr;
             int result=AndroidBitmap_getInfo(env, bitmap, &info);
-            if(result!=ANDROID_BITMAP_RESULT_SUCCESS || info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width!=1024 || info.height!=512) {
+            if(result!=ANDROID_BITMAP_RESULT_SUCCESS || info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width!=2048 || info.height!=1024) {
                 LOGE("Menu bitmap info result=%d size=%ux%u format=%d stride=%u",result,info.width,info.height,info.format,info.stride);
             } else {
                 result=AndroidBitmap_lockPixels(env, bitmap, &pixels);
@@ -636,7 +640,7 @@ static bool updateMenuTexture(App& a) {
                     glBindTexture(GL_TEXTURE_2D, a.menuTexture);
                     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
                     glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
-                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2048, 1024, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
                     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
                     GLenum error=glGetError();
                     success = error == GL_NO_ERROR && a.menuTexture!=0 && a.menuProgram!=0;
@@ -681,10 +685,10 @@ static void drawMenu(App& a,const XrView& view,float eyeX) {
     glUseProgram(a.menuProgram);
     const auto& f=view.fov;
     const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),b=std::tan(f.angleDown),t=std::tan(f.angleUp);
-    const float x0=2.f*((-menuHalfWidth-eyeX)/menuDistance-l)/(r-l)-1.f;
-    const float x1=2.f*(( menuHalfWidth-eyeX)/menuDistance-l)/(r-l)-1.f;
-    const float y0=2.f*(-menuHalfHeight/menuDistance-b)/(t-b)-1.f;
-    const float y1=2.f*( menuHalfHeight/menuDistance-b)/(t-b)-1.f;
+    const float x0=2.f*((-menuHalfWidth*a.panelScale-eyeX)/menuDistance-l)/(r-l)-1.f;
+    const float x1=2.f*(( menuHalfWidth*a.panelScale-eyeX)/menuDistance-l)/(r-l)-1.f;
+    const float y0=2.f*(-menuHalfHeight*a.panelScale/menuDistance-b)/(t-b)-1.f;
+    const float y1=2.f*( menuHalfHeight*a.panelScale/menuDistance-b)/(t-b)-1.f;
     glUniform4f(glGetUniformLocation(a.menuProgram,"panelBounds"),x0,y0,x1,y1);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.menuTexture);
     glUniform1i(glGetUniformLocation(a.menuProgram, "menuImage"), 0);
@@ -801,72 +805,93 @@ static bool readButton(App& a, XrAction action, bool& held) {
     held = pressed;
     return edge;}
 
+// Kotlin performs network and decode work; only texture upload runs here.
+static int menuCall(App& a,const char* name,int arg=0){
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return -1;attached=true;}
+    int result=-1;jclass bridge=bridgeClass(a,env);
+    if(bridge){
+        if(!std::strcmp(name,"requestMedia")){
+            auto m=env->GetStaticMethodID(bridge,name,"(Landroid/content/Context;IIZ)Z");
+            if(m)result=env->CallStaticBooleanMethod(bridge,m,a.android->activity->clazz,(jint)arg,(jint)a.pendingScene,(jboolean)a.browsingTours)?1:0;
+        }else if(!std::strcmp(name,"mediaState")){
+            auto m=env->GetStaticMethodID(bridge,name,"()I");if(m)result=env->CallStaticIntMethod(bridge,m);
+        }else if(!std::strcmp(name,"visibleCount")){
+            auto m=env->GetStaticMethodID(bridge,name,"(Z)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jboolean)a.browsingTours);
+        }else if(!std::strcmp(name,"visibleIndex")){
+            auto m=env->GetStaticMethodID(bridge,name,"(ZI)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jboolean)a.browsingTours,(jint)arg);
+        }else{
+            auto m=env->GetStaticMethodID(bridge,"menuAction","(Landroid/content/Context;IZI)I");
+            if(m)result=env->CallStaticIntMethod(bridge,m,a.android->activity->clazz,(jint)arg,(jboolean)a.browsingTours,(jint)a.selectedPanoramaIndex);
+            if(!env->ExceptionCheck()){auto scale=env->GetStaticMethodID(bridge,"menuScale","()F");if(scale)a.panelScale=env->CallStaticFloatMethod(bridge,scale);}
+        }
+        if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();result=-1;}
+        env->DeleteLocalRef(bridge);
+    }
+    if(attached)vm->DetachCurrentThread();return result;
+}
+static void requestMedia(App& a,int index,int scene){
+    if(a.mediaPending||index<0)return;
+    a.pendingScene=scene;
+    if(menuCall(a,"requestMedia",index)==1){a.pendingIndex=index;a.mediaPending=true;a.menuVisible=true;updateMenuTexture(a);}
+}
+static void pollMedia(App& a){
+    if(!a.mediaPending)return;
+    int state=menuCall(a,"mediaState");if(state==0)return;
+    a.mediaPending=false;
+    if(state==1){
+        int previous=a.tourSceneIndex;a.tourSceneIndex=a.pendingScene;
+        if(loadPanorama(a,a.pendingIndex)){updateDepthTexture(a,a.panoramaIndex);a.menuVisible=false;return;}
+        a.tourSceneIndex=previous;
+    }
+    a.menuVisible=true;updateMenuTexture(a);
+}
 static void updateController(App& a) {
-    if (a.actionSet == XR_NULL_HANDLE || !a.sessionRunning) return;
-    XrActiveActionSet active{a.actionSet, XR_NULL_PATH};
-    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
-    sync.countActiveActionSets = 1;
-    sync.activeActionSets = &active;
-    if (XR_FAILED(xrSyncActions(a.session, &sync))) return;
-
-    if (readButton(a, a.menuToggleAction, a.menuToggleHeld)) {
-        a.menuVisible = !a.menuVisible;
-        if (!a.hasPanorama) { a.menuVisible = true; startCatalog(a); }
-        if (a.menuVisible) a.selectedPanoramaIndex = a.panoramaIndex;
-        a.menuDirty = true;
-        if (a.menuVisible) updateMenuTexture(a);
-    }
-
-    if (a.menuVisible) {
-        XrActionStateGetInfo leftGet{XR_TYPE_ACTION_STATE_GET_INFO};
-        leftGet.action = a.thumbstickAction;
-        leftGet.subactionPath = a.leftHandPath;
-        XrActionStateVector2f leftStick{XR_TYPE_ACTION_STATE_VECTOR2F};
-        if (XR_SUCCEEDED(xrGetActionStateVector2f(a.session, &leftGet, &leftStick)) && leftStick.isActive) {
-            const float y = leftStick.currentState.y;
-            if (std::abs(y) < 0.25f) a.leftStickHeld = false;
-            else if (std::abs(y) >= 0.72f && !a.leftStickHeld) {
-                a.leftStickHeld = true;
-                a.browsingTours = y > 0.f;
-                a.selectedPanoramaIndex = 0;
-                a.menuDirty = true;
-                updateMenuTexture(a);
-            }
+    pollMedia(a);
+    if(a.actionSet==XR_NULL_HANDLE||!a.sessionRunning)return;
+    XrActiveActionSet active{a.actionSet,XR_NULL_PATH};
+    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;
+    if(XR_FAILED(xrSyncActions(a.session,&sync)))return;
+    bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
+    bool select=readButton(a,a.selectAction,a.selectHeld);
+    if(a.mediaPending)return;
+    if(toggle){a.menuVisible=!a.menuVisible;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}if(a.menuVisible)updateMenuTexture(a);}
+    auto action=[&](int code){
+        if(code==1||code==2)a.browsingTours=code==2;
+        int value=menuCall(a,"action",code);if(value>=0)a.selectedPanoramaIndex=value;updateMenuTexture(a);
+    };
+    if(a.menuVisible){
+        XrActionStateGetInfo leftGet{XR_TYPE_ACTION_STATE_GET_INFO};leftGet.action=a.thumbstickAction;leftGet.subactionPath=a.leftHandPath;
+        XrActionStateVector2f left{XR_TYPE_ACTION_STATE_VECTOR2F};
+        if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&leftGet,&left))&&left.isActive){
+            float y=left.currentState.y;if(std::abs(y)<.25f)a.leftStickHeld=false;
+            else if(std::abs(y)>.72f&&!a.leftStickHeld){a.leftStickHeld=true;action(y>0?2:1);}
         }
     }
-
-    XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
-    get.action = a.thumbstickAction;
-    get.subactionPath = a.rightHandPath;
+    XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};get.action=a.thumbstickAction;get.subactionPath=a.rightHandPath;
     XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};
-    if (XR_SUCCEEDED(xrGetActionStateVector2f(a.session, &get, &stick)) && stick.isActive) {
-        const float x = stick.currentState.x;
-        if (std::abs(x) < 0.25f) a.thumbstickHeld = false;
-        else if (std::abs(x) >= 0.72f && !a.thumbstickHeld) {
-            a.thumbstickHeld = true;
-            if (a.menuVisible) {
-                a.selectedPanoramaIndex += x > 0.f ? 1 : -1;
-                a.menuDirty = true;
-                updateMenuTexture(a);
-            } else if (a.browsingTours) {
-                a.tourSceneIndex += x > 0.f ? 1 : -1;
-                if (loadPanorama(a, a.panoramaIndex)) updateDepthTexture(a, a.panoramaIndex);
-            } else if (loadPanorama(a, a.panoramaIndex + (x > 0.f ? 1 : -1))) {
-                updateDepthTexture(a, a.panoramaIndex);
-            }
+    if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&get,&stick))&&stick.isActive){
+        float x=stick.currentState.x;if(std::abs(x)<.25f)a.thumbstickHeld=false;
+        else if(std::abs(x)>.72f&&!a.thumbstickHeld){
+            a.thumbstickHeld=true;int delta=x>0?1:-1;
+            if(a.menuVisible){int count=menuCall(a,"visibleCount");if(count>0)a.selectedPanoramaIndex=(a.selectedPanoramaIndex+delta+count)%count;updateMenuTexture(a);}
+            else if(a.browsingTours)requestMedia(a,a.panoramaIndex,a.tourSceneIndex+delta);
+            else {int count=menuCall(a,"visibleCount");if(count>0){a.selectedPanoramaIndex=(a.selectedPanoramaIndex+delta+count)%count;requestMedia(a,menuCall(a,"visibleIndex",a.selectedPanoramaIndex),0);}}
         }
     }
-
-    if (a.menuVisible && readButton(a, a.selectAction, a.selectHeld)) {
-        if (a.browsingTours) a.tourSceneIndex = 0;
-        if (loadPanorama(a, a.selectedPanoramaIndex)) { updateDepthTexture(a, a.panoramaIndex); a.menuVisible = false; }
-        else { a.menuVisible = true; updateMenuTexture(a); }
-        a.menuDirty = true;
-        // Keep the trigger edge latched until release.
-    } else if (!a.menuVisible) {
-        // Keep the edge detector armed while the menu is closed.
-        readButton(a, a.selectAction, a.selectHeld);
+    if(!a.menuVisible||!select)return;
+    if(!a.menuCursorValid && menuCall(a,"action",11)==1)return;
+    if(a.menuCursorValid){
+        float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
+        if(y>=6&&y<=38&&x>=158){int tab=(int)((x-158)/166);if(tab>=0&&tab<5){action(tab+1);return;}}
+        if(menuCall(a,"action",11)==1){if(y>=160&&y<=210&&x>=32&&x<=450)action(x<232?7:8);return;}
+        if(y>=46&&y<=76&&x>=900){action(9);return;}
+        if(y>=412&&y<460&&x>=18){int row=(int)((y-412)/24),col=(int)((x-18)/27.5f);if(x>=981&&row==1){action(10);return;}if(col>=0&&col<35){action(100+row*35+col);return;}}
+        if(y>=466&&y<=501){if(x>=214&&x<=349){action(6);return;}if(x>=18&&x<=206){int count=menuCall(a,"visibleCount");if(count>0){int page=a.selectedPanoramaIndex/12+(x<108?-1:1);int pages=(count+11)/12;page=(page+pages)%pages;a.selectedPanoramaIndex=page*12;updateMenuTexture(a);}return;}}
+        if(y>=84&&y<402&&x>=18&&x<1014){int col=(int)((x-18)/249),row=(int)((y-84)/108);int index=(a.selectedPanoramaIndex/12)*12+row*4+col;int count=menuCall(a,"visibleCount");if(index>=0&&index<count)a.selectedPanoramaIndex=index;else return;}
+        else return;
     }
+    requestMedia(a,menuCall(a,"visibleIndex",a.selectedPanoramaIndex),0);
 }
 
 static XrVector3f cross3(const XrVector3f& a, const XrVector3f& b) {
@@ -908,8 +933,8 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
     const float x = rayOrigin.x + rayDirection.x*t;
     const float y = rayOrigin.y + rayDirection.y*t;
     (void)fov;
-    const float u = 0.5f+x/(2.f*menuHalfWidth);
-    const float v = 0.5f+y/(2.f*menuHalfHeight);
+    const float u = 0.5f+x/(2.f*menuHalfWidth*a.panelScale);
+    const float v = 0.5f+y/(2.f*menuHalfHeight*a.panelScale);
     if (u < 0.f || u > 1.f || v < 0.f || v > 1.f) return;
     a.menuCursor = {u,v};
     a.menuCursorValid = true;
@@ -1045,7 +1070,7 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
-    LOGI("MiniVR Quest build 0.1.3 distant menu");
+    LOGI("MiniVR Quest build 0.1.4 spatial catalogue");
     // Process Android lifecycle before creating an immersive session.
     while(a.running && !android->destroyRequested && (!a.resumed || !a.windowReady)){
         int events=0;android_poll_source* source=nullptr;
