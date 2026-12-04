@@ -30,9 +30,18 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                     $name=bin2hex(random_bytes(16)).'.apk';
                     $newPath=$dir.'/'.$name;
                     if (!move_uploaded_file($file['tmp_name'],$newPath)) throw new RuntimeException('Не удалось сохранить APK.');
-                    $db->prepare("INSERT INTO app_downloads(platform,filename,version,notes,bytes,updated_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)
-                        ON CONFLICT(platform) DO UPDATE SET filename=excluded.filename,version=excluded.version,notes=excluded.notes,bytes=excluded.bytes,updated_at=CURRENT_TIMESTAMP")
-                        ->execute([$platform,$name,$version,$notes,filesize($newPath)]);
+                    // Compatible with SQLite versions before 3.24 (no UPSERT syntax).
+                    $db->beginTransaction();
+                    try {
+                        $db->prepare('INSERT OR IGNORE INTO app_downloads(platform,filename,version,notes,bytes) VALUES(?,?,?,?,?)')
+                            ->execute([$platform,$name,$version,$notes,filesize($newPath)]);
+                        $db->prepare('UPDATE app_downloads SET filename=?,version=?,notes=?,bytes=?,updated_at=CURRENT_TIMESTAMP WHERE platform=?')
+                            ->execute([$name,$version,$notes,filesize($newPath),$platform]);
+                        $db->commit();
+                    } catch (Throwable $dbError) {
+                        if ($db->inTransaction()) $db->rollBack();
+                        throw $dbError;
+                    }
                     $newPath=null;
                     if ($old) @unlink($old);
                 } else {
