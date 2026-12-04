@@ -854,11 +854,11 @@ static void pollMedia(App& a){
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
         if(loadPanorama(a,a.pendingIndex)){
-            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=false;a.virtualOffset={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=false;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");}
+            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
     }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
     if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
-        updateDepthTexture(a,a.pendingIndex);a.progressiveDepthApplied=true;menuCall(a,"action",14);
+        updateDepthTexture(a,a.pendingIndex);a.progressiveDepthApplied=true;menuCall(a,"action",14);if(a.menuVisible)updateMenuTexture(a);
     }
     a.browsingTours=browsing;
     if(!a.mediaPending&&a.progressiveActive)a.tourSceneIndex=a.pendingScene;else a.tourSceneIndex=scene;
@@ -871,15 +871,15 @@ static void updateController(App& a) {
     if(XR_FAILED(xrSyncActions(a.session,&sync)))return;
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
-    if(a.mediaPending)return;
+    if(a.mediaPending){a.stickX=0.f;a.stickY=0.f;return;}
     if(toggle){a.menuVisible=!a.menuVisible;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}a.tourMenu=a.menuVisible&&a.inTour;menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
     a.stickX=0.f;a.stickY=0.f;
     if(!a.menuVisible){
         XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};g.action=a.thumbstickAction;g.subactionPath=a.leftHandPath;
         XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
         if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&g,&v))&&v.isActive){a.stickX=v.currentState.x;a.stickY=v.currentState.y;}
-        if(a.inTour){int duration=menuCall(a,"tourDuration");if(duration>0&&std::chrono::steady_clock::now()-a.sceneStarted>=std::chrono::seconds(duration)){a.browsingTours=true;requestMedia(a,a.activeTourIndex,a.tourSceneIndex+1);a.sceneStarted=std::chrono::steady_clock::now();return;}}
-    }
+        }
+    if(a.inTour){int duration=menuCall(a,"tourDuration");if(duration>0&&std::chrono::steady_clock::now()-a.sceneStarted>=std::chrono::seconds(duration)){a.browsingTours=true;requestMedia(a,a.activeTourIndex,a.tourSceneIndex+1);a.sceneStarted=std::chrono::steady_clock::now();return;}}
     if(a.tourMenu&&a.menuVisible){
         if(select&&a.menuCursorValid){
             float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
@@ -1012,17 +1012,25 @@ static void renderFrame(App& a) {
             headCenter.y += views[i].pose.position.y/(float)viewCount;
             headCenter.z += views[i].pose.position.z/(float)viewCount;
         }
-        // Bounded, smoothly returning virtual translation, not artificial head rotation.
+        // Bounded persistent virtual translation, not artificial head rotation.
         static auto moveLast=std::chrono::steady_clock::now();
         auto moveNow=std::chrono::steady_clock::now();
         float dt=std::min(.05f,std::chrono::duration<float>(moveNow-moveLast).count());moveLast=moveNow;
         float sx=std::abs(a.stickX)>.15f?a.stickX:0.f,sy=std::abs(a.stickY)>.15f?a.stickY:0.f;
         if(a.menuVisible||!a.hasDepthMap||a.mediaPending){sx=0;sy=0;}
-        XrVector3f target=rotateVector(views[0].pose.orientation,{sx*.32f,0.f,-sy*.32f});
-        float blend=1.f-std::exp(-dt*7.f);
-        a.virtualOffset.x+=(target.x-a.virtualOffset.x)*blend;
-        a.virtualOffset.y+=(target.y-a.virtualOffset.y)*blend;
-        a.virtualOffset.z+=(target.z-a.virtualOffset.z)*blend;
+        float stickLength=std::sqrt(sx*sx+sy*sy);
+        if(stickLength>1.f){sx/=stickLength;sy/=stickLength;}
+        // Bounded horizontal movement relative to viewing direction.
+        XrVector3f forward=rotateVector(views[0].pose.orientation,{0.f,0.f,-1.f});
+        float horizontal=std::sqrt(forward.x*forward.x+forward.z*forward.z);
+        if(horizontal>.001f){forward.x/=horizontal;forward.z/=horizontal;}
+        else{forward.x=0.f;forward.z=-1.f;}
+        XrVector3f target=a.virtualOffset;
+        target.x+=(-forward.z*sx+forward.x*sy)*dt*.65f;
+        target.z+=(forward.x*sx+forward.z*sy)*dt*.65f;
+        float distance=std::sqrt(target.x*target.x+target.z*target.z);
+        if(distance>.55f){target.x*=.55f/distance;target.z*=.55f/distance;}
+        a.virtualOffset=target;
         updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
         bool validFrame = true;
         projectionViews.resize(viewCount);
@@ -1046,7 +1054,7 @@ static void renderFrame(App& a) {
                                   views[i].pose.position.z - a.headOrigin.z};
             XrVector3f shifted{headOffset.x+a.virtualOffset.x,headOffset.y+a.virtualOffset.y,headOffset.z+a.virtualOffset.z};
             drawPanorama(a, views[i], shifted);
-            drawEmitters(a,views[i],headOffset,(float)eye.height);
+            drawEmitters(a,views[i],shifted,(float)eye.height);
             if (a.menuVisible && a.hasMenuTexture) {
                 const XrVector3f relative{views[i].pose.position.x-headCenter.x,views[i].pose.position.y-headCenter.y,views[i].pose.position.z-headCenter.z};
                 drawMenu(a,views[i],inverseRotateVector(views[i].pose.orientation,relative).x);
@@ -1118,7 +1126,7 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
-    LOGI("MiniVR Quest build 0.1.6 tour and stick depth");
+    LOGI("MiniVR Quest build 0.1.7 tour and persistent stick depth");
     // Process Android lifecycle before creating an immersive session.
     while(a.running && !android->destroyRequested && (!a.resumed || !a.windowReady)){
         int events=0;android_poll_source* source=nullptr;
