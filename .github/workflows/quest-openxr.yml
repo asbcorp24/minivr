@@ -37,6 +37,15 @@ jobs:
       - name: Build Quest 3 OpenXR APK
         working-directory: quest-openxr
         run: gradle --no-daemon :app:assembleDebug
+      - name: Verify Kotlin JNI bridge is packaged in APK
+        run: |
+          APK=quest-openxr/app/build/outputs/apk/debug/app-debug.apk
+          DEXDUMP="$ANDROID_HOME/build-tools/35.0.0/dexdump"
+          TMP="$(mktemp -d)"
+          unzip -j "$APK" 'classes*.dex' -d "$TMP"
+          for dex in "$TMP"/classes*.dex; do "$DEXDUMP" "$dex"; done > "$TMP/classes.txt"
+          grep -F "Lru/specdpo/minivr/quest/QuestBridge;" "$TMP/classes.txt"
+          grep -F "Lru/specdpo/minivr/quest/QuestAudio;" "$TMP/classes.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: MiniVR-Quest3-OpenXR-debug
