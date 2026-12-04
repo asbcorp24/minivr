@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QToolBar, QInputDialog
 from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
+from image_bank import ImageBank, BankDialog
+
 DEFAULT_URL = "https://vr.specdpo.ru"
 
 class SitePage(QWebEnginePage):
@@ -23,6 +25,28 @@ class SitePage(QWebEnginePage):
             return True
         self.window.statusBar().showMessage("Переход за пределы сервера заблокирован", 5000)
         return False
+    def chooseFiles(self, mode, oldFiles, acceptedMimeTypes):
+        # Qt hands chosen paths directly to the real HTML file input. No base64,
+        # script bridge or automatic upload is required.
+        allowed = any(str(t).lower().startswith("image/") or str(t).lower() in (".jpg",".jpeg",".png",".webp") for t in acceptedMimeTypes)
+        if not self.window.same_origin(self.url()) or self.url().path() not in ("/admin/panorama.php","/admin/gallery.php") or not allowed:
+            return super().chooseFiles(mode, oldFiles, acceptedMimeTypes)
+        choice = QMessageBox(self.window)
+        choice.setWindowTitle("Выбор изображения")
+        choice.setText("Откуда выбрать изображение?")
+        bank = choice.addButton("Из банка", QMessageBox.ButtonRole.AcceptRole)
+        disk = choice.addButton("С компьютера", QMessageBox.ButtonRole.ActionRole)
+        choice.addButton(QMessageBox.StandardButton.Cancel)
+        choice.exec()
+        if choice.clickedButton() == bank:
+            dialog = BankDialog(self.window.bank, self.window,
+                multiple=mode==QWebEnginePage.FileSelectionMode.FileSelectOpenMultiple, picking=True)
+            if dialog.exec():
+                return dialog.paths
+            return []
+        if choice.clickedButton() == disk:
+            return super().chooseFiles(mode, oldFiles, acceptedMimeTypes)
+        return []
     def createWindow(self, kind):
         # Open admin links in the same desktop client, keeping the same authenticated session.
         return self
@@ -32,6 +56,7 @@ class Window(QMainWindow):
         super().__init__()
         self.setWindowTitle("MiniVR — управление панорамами")
         self.resize(1500, 950)
+        self.bank = ImageBank()
         self.config = QSettings("MiniVR", "DesktopPanorama")
         self.base = QUrl(self.config.value("server", DEFAULT_URL))
         self.profile = QWebEngineProfile("MiniVRDesktop", self)
@@ -48,6 +73,7 @@ class Window(QMainWindow):
         bar.setMovable(False)
         self.addToolBar(bar)
         for title, fn in [
+            ("Банк изображений", self.open_bank),
             ("Панорамы", lambda: self.go("/admin/")),
             ("Загрузить", lambda: self.go("/admin/panorama.php")),
             ("Галерея", lambda: self.go("/admin/gallery.php")),
@@ -63,6 +89,8 @@ class Window(QMainWindow):
         self.view.loadProgress.connect(lambda n:self.statusBar().showMessage(f"Загрузка страницы: {n}%"))
         self.view.loadFinished.connect(lambda ok:self.statusBar().showMessage("Готово" if ok else "Не удалось загрузить страницу",5000))
         self.go("/admin/")
+    def open_bank(self):
+        BankDialog(self.bank,self).exec()
     def same_origin(self, url):
         return (url.scheme(),url.host(),url.port(443))==(self.base.scheme(),self.base.host(),self.base.port(443))
     def go(self, path):
@@ -88,6 +116,8 @@ class Window(QMainWindow):
 
 if __name__=="__main__":
     app=QApplication(sys.argv)
+    app.setApplicationName("MiniVR Desktop")
+    app.setOrganizationName("MiniVR")
     app.setStyle("Fusion")
     window=Window();window.show()
     sys.exit(app.exec())
