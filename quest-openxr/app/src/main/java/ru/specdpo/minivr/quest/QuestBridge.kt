@@ -179,39 +179,114 @@ object QuestBridge {
 
     private data class Prepared(val index:Int,val scene:Int,val tour:Boolean,val image:Bitmap?,val depth:Bitmap?)
     @Volatile private var prepared:Prepared?=null
+    @Volatile private var depthReady=false
+    @Volatile private var depthStatus="3D: не загружено"
+    @Volatile private var sceneStrength=.75f
+    @Volatile private var sceneNonlinear=.5f
+    @Volatile private var userStrength=1f
+    @JvmStatic fun depthStrength():Float=sceneStrength*userStrength
+    @JvmStatic fun depthNonlinear():Float=sceneNonlinear
     private val mediaLoading=java.util.concurrent.atomic.AtomicBoolean(false)
+    private val mediaLock=Any()
+    private val generation=java.util.concurrent.atomic.AtomicInteger()
+    private val mediaWorkers=java.util.concurrent.Executors.newFixedThreadPool(3)
+    private val tileWorkers=java.util.concurrent.Executors.newFixedThreadPool(4)
+    private fun tileLevel(context:Context,manifest:String,level:JSONObject,size:Int,token:Int):Bitmap? {
+        val w=level.optInt("width");val h=level.optInt("height")
+        val cols=level.optInt("cols");val rows=level.optInt("rows");val n=level.optInt("level",-1)
+        if(w !in 512..8192 || h !in 256..4096 || size !in 128..1024 || n<0 || cols!=(w+size-1)/size || rows!=(h+size-1)/size || cols*rows>512)return null
+        if(generation.get()!=token)return null
+        val result=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+        val canvas=Canvas(result)
+        try {
+            // Bounded batches avoid retaining an entire level of decoded tiles in memory.
+            for(y in 0 until rows){
+                for(start in 0 until cols step 4){
+                    if(generation.get()!=token)throw java.io.IOException("Cancelled")
+                    val tasks=(start until minOf(cols,start+4)).map{x->
+                        tileWorkers.submit<Bitmap?> {
+                            if(generation.get()!=token)null else {
+                                val url=manifest.substringBeforeLast('/')+"/$n/${x}_${y}.jpg"
+                                val key="tile-"+java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString(""){"%02x".format(it)}+".jpg"
+                                downloadBitmap(context,url,key)
+                            }
+                        }
+                    }
+                    for((offset,task) in tasks.withIndex()){
+                        val tile=task.get()?:throw java.io.IOException("Missing tile")
+                        canvas.drawBitmap(tile,((start+offset)*size).toFloat(),(y*size).toFloat(),null);tile.recycle()
+                    }
+                }
+            }
+            return result
+        }catch(e:Exception){result.recycle();throw e}
+    }
+    private fun offer(token:Int,index:Int,scene:Int,tour:Boolean,image:Bitmap){
+        synchronized(mediaLock){
+            if(generation.get()!=token){image.recycle();return}
+            val old=prepared
+            old?.image?.recycle()
+            prepared=Prepared(index,scene,tour,image,old?.depth)
+        }
+    }
     @JvmStatic fun requestMedia(context:Context,index:Int,scene:Int,tour:Boolean):Boolean {
         if(!mediaLoading.compareAndSet(false,true))return false
-        prepared=null
-        lastLoadError="Загрузка панорамы…"
+        val token=generation.incrementAndGet()
+        synchronized(mediaLock){prepared?.image?.recycle();prepared?.depth?.recycle();prepared=null;depthReady=false}
+        lastLoadError="Загрузка панорамы…";depthStatus="3D: загрузка";sceneStrength=.75f;sceneNonlinear=.5f
         val app=context.applicationContext
-        Thread {
-            var image:Bitmap?=null
-            var depth:Bitmap?=null
-            try {
-                image=loadSelectedBitmap(app,index,scene,tour)
-                if(image==null)lastLoadError="Изображение недоступно"
-                else {
-                    lastLoadError="Загрузка карты глубины…"
-                    depth=runCatching { fetchCatalogDepthMap(app,index,scene,tour) }.onFailure {
-                        android.util.Log.w("MiniVRQuest","Depth unavailable",it)
-                    }.getOrNull()
-                    lastLoadError=""
+        mediaWorkers.execute {
+            var shown=false
+            try{
+                val detail=if(tour)tourScene(index,scene)?.second else panoramaDetailForIndex(index)
+                require(detail!=null){"Панорама недоступна"}
+                val fx=detail.optJSONObject("effects")?:JSONObject()
+                sceneStrength=(fx.optDouble("parallaxStrength",75.0)/100.0).toFloat().coerceIn(0f,1f)
+                sceneNonlinear=if(fx.optBoolean("parallaxNonlinear",true))(fx.optDouble("parallaxNonlinearStrength",50.0)/100.0).toFloat().coerceIn(0f,1f)else 0f
+                mediaWorkers.execute {
+                    val depth=runCatching{fetchCatalogDepthMap(app,index,scene,tour)}.onFailure{android.util.Log.w("MiniVRQuest","Depth unavailable",it)}.getOrNull()
+                    synchronized(mediaLock){
+                        if(generation.get()==token){
+                            val old=prepared
+                            prepared=Prepared(index,scene,tour,old?.image,depth)
+                            depthStatus=if(depth!=null)"3D: карта готова" else "3D: нет карты / выключен"
+                            depthReady=true
+                        }else depth?.recycle()
+                    }
                 }
-            } catch(e:Exception) {
-                lastLoadError="Ошибка: "+(e.message?:e.javaClass.simpleName)
-                android.util.Log.e("MiniVRQuest",lastLoadError,e)
-            } finally {
-                prepared=Prepared(index,scene,tour,image,depth)
-                mediaLoading.set(false)
-            }
-        }.start()
+                val manifest=detail.optString("tiles_manifest")
+                if(manifest.isNotBlank()&&manifest!="null"){
+                    runCatching {
+                        val data=JSONObject(get(URL(URL(BASE),manifest)).toString(Charsets.UTF_8))
+                        val levels=data.getJSONArray("levels")
+                        val sorted=(0 until levels.length()).map{levels.getJSONObject(it)}.filter{it.optInt("width")<=8192}.sortedBy{it.optInt("width")}
+                        for(level in sorted){
+                            if(generation.get()!=token)break
+                            val image=tileLevel(app,manifest,level,data.optInt("tileSize",512),token)?:continue
+                            offer(token,index,scene,tour,image);shown=true
+                            mediaLoading.set(false)
+                            lastLoadError="Качество: ${level.optInt("width")} px"
+                        }
+                    }.onFailure{android.util.Log.w("MiniVRQuest","Tile level failed",it)}
+                }
+                if(!shown&&generation.get()==token){
+                    val image=loadSelectedBitmap(app,index,scene,tour)
+                    if(image!=null){offer(token,index,scene,tour,image);shown=true}
+                }
+                if(generation.get()==token)lastLoadError=if(shown)"" else "Изображение недоступно"
+            }catch(e:Exception){if(generation.get()==token){lastLoadError="Ошибка: "+(e.message?:e.javaClass.simpleName);android.util.Log.e("MiniVRQuest",lastLoadError,e)}}
+            finally{if(generation.get()==token)mediaLoading.set(false)}
+        }
         return true
     }
-    @JvmStatic fun mediaState():Int = if(mediaLoading.get())0 else if(prepared?.image!=null)1 else -1
-    @JvmStatic
-    fun loadCatalogBitmap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
-        return prepared?.takeIf { it.index==requestedIndex && it.scene==sceneIndex && it.tour==isTour }?.image
+    @JvmStatic fun mediaState():Int = if(prepared?.image!=null)1 else if(mediaLoading.get())0 else -1
+    @JvmStatic fun depthState():Int = if(depthReady)1 else 0
+    @JvmStatic fun loadCatalogBitmap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
+        synchronized(mediaLock){
+            val p=prepared?.takeIf{it.index==requestedIndex&&it.scene==sceneIndex&&it.tour==isTour}?:return null
+            prepared=p.copy(image=null)
+            return p.image
+        }
     }
     private fun loadSelectedBitmap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
         if (!isTour) {
@@ -289,9 +364,12 @@ object QuestBridge {
 
     @JvmStatic
     fun loadCatalogDepthMap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
-        val result=prepared?.takeIf { it.index==requestedIndex && it.scene==sceneIndex && it.tour==isTour }
-        prepared=null
-        return result?.depth
+        synchronized(mediaLock){
+            val result=prepared?.takeIf { it.index==requestedIndex && it.scene==sceneIndex && it.tour==isTour }?:return null
+            depthReady=false
+            prepared=result.copy(depth=null)
+            return result.depth
+        }
     }
     private fun fetchCatalogDepthMap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
         val scene = if (isTour) tourScene(requestedIndex, sceneIndex)?.second else {
@@ -388,6 +466,8 @@ object QuestBridge {
     @JvmStatic fun menuAction(context:Context,action:Int,tour:Boolean,index:Int):Int {
         when(action){
             11 -> return if(settings)1 else 0
+            12 -> {userStrength=(userStrength-.25f).coerceAtLeast(0f)}
+            13 -> {userStrength=(userStrength+.25f).coerceAtMost(2f)}
             1 -> {favoriteOnly=false;settings=false;query="";return 0}
             2 -> {favoriteOnly=false;settings=false;query="";return 0}
             3 -> {favoriteOnly=!favoriteOnly;settings=false;return 0}
@@ -450,6 +530,9 @@ object QuestBridge {
             rect(32f,160f,200f,50f,dark);text("− Уменьшить",45f,191f,20f)
             rect(250f,160f,200f,50f,dark);text("+ Увеличить",263f,191f,20f)
             text("Масштаб: ${(panelScale*100).toInt()}%",32f,248f,20f)
+            rect(32f,280f,200f,50f,dark);text("− 3D",45f,311f,20f)
+            rect(250f,280f,200f,50f,dark);text("+ 3D",263f,311f,20f)
+            text("Сила 3D: ${(userStrength*100).toInt()}% · "+depthStatus,32f,365f,20f,cyan)
         }else{
             rect(18f,46f,988f,30f,dark);text("Поиск: "+query,27f,67f,17f,cyan,780f)
             text("Очистить",910f,67f,16f,cyan)
@@ -471,7 +554,7 @@ object QuestBridge {
             rect(116f,466f,90f,35f,dark);text("→",146f,490f,23f,cyan)
             rect(214f,466f,135f,35f,dark);text("★ Избранное",221f,489f,16f,cyan)
             text("${page+1}/${maxOf(1,(rows.size+11)/12)} · ${rows.size}",365f,489f,16f,cyan)
-            text(lastLoadError.ifBlank{"Курок — открыть · B — меню"},540f,489f,16f,Color.WHITE,465f)
+            text(lastLoadError.ifBlank{depthStatus+" · B — меню"},540f,489f,16f,Color.WHITE,465f)
         }
         return bitmap
     }
