@@ -34,9 +34,9 @@ function sceneObjects(PDO $db,int $panoramaId):array {
  return $items;
 }
 if($action==='catalog'){
- $panoramas=$db->query('SELECT id,title,description,image,preview,projection,stereo FROM panoramas WHERE published=1 ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC);
- $tours=$db->query('SELECT id,title,description,cover FROM tours WHERE published=1 ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC);
- foreach($panoramas as &$p){$p['image']=publicUrl($p['image']);$p['preview']=publicUrl($p['preview']);}unset($p);
+ $panoramas=$db->query('SELECT id,title,preview,projection,stereo FROM panoramas WHERE published=1 ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC);
+ $tours=$db->query('SELECT id,title,cover FROM tours WHERE published=1 ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC);
+ foreach($panoramas as &$p)$p['preview']=publicUrl($p['preview']);unset($p);
  foreach($tours as &$t)$t['cover']=publicUrl($t['cover']);unset($t);
  output(['version'=>1,'panoramas'=>$panoramas,'tours'=>$tours]);
 }
