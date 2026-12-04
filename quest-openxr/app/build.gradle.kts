@@ -7,8 +7,8 @@ android {
         applicationId = "ru.specdpo.minivr.quest"
         minSdk = 29
         targetSdk = 32
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake { cppFlags += listOf("-std=c++17", "-Wall", "-Wextra") }
