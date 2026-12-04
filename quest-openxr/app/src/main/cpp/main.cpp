@@ -54,6 +54,12 @@ struct App {
     float depthStrength{.75f};
     float depthNonlinear{.5f};
     bool progressiveActive{false};
+    bool inTour{false};
+    bool tourMenu{false};
+    int activeTourIndex{0};
+    float stickX{0.f},stickY{0.f};
+    XrVector3f virtualOffset{0.f,0.f,0.f};
+    std::chrono::steady_clock::time_point sceneStarted=std::chrono::steady_clock::now();
     bool progressiveTour{false};
     bool progressiveDepthApplied{false};
     GLuint depthTexture{0};
@@ -812,7 +818,11 @@ static int menuCall(App& a,const char* name,int arg=0){
         if(!std::strcmp(name,"requestMedia")){
             auto m=env->GetStaticMethodID(bridge,name,"(Landroid/content/Context;IIZ)Z");
             if(m)result=env->CallStaticBooleanMethod(bridge,m,a.android->activity->clazz,(jint)arg,(jint)a.pendingScene,(jboolean)a.browsingTours)?1:0;
-        }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")){
+        }else if(!std::strcmp(name,"setTourMenu")){
+            auto m=env->GetStaticMethodID(bridge,name,"(IIZ)V");if(m)env->CallStaticVoidMethod(bridge,m,(jint)(a.inTour?a.activeTourIndex:-1),(jint)a.tourSceneIndex,(jboolean)a.tourMenu);
+        }else if(!std::strcmp(name,"tourMenuAction")){
+            auto m=env->GetStaticMethodID(bridge,name,"(I)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jint)arg);
+        }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")||!std::strcmp(name,"tourDuration")){
             auto m=env->GetStaticMethodID(bridge,name,"()I");if(m)result=env->CallStaticIntMethod(bridge,m);
         }else if(!std::strcmp(name,"visibleCount")){
             auto m=env->GetStaticMethodID(bridge,name,"(Z)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jboolean)a.browsingTours);
@@ -844,7 +854,7 @@ static void pollMedia(App& a){
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
         if(loadPanorama(a,a.pendingIndex)){
-            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=false;}
+            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=false;a.virtualOffset={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=false;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
     }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
     if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
@@ -862,7 +872,26 @@ static void updateController(App& a) {
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
     if(a.mediaPending)return;
-    if(toggle){a.menuVisible=!a.menuVisible;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}if(a.menuVisible)updateMenuTexture(a);}
+    if(toggle){a.menuVisible=!a.menuVisible;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}a.tourMenu=a.menuVisible&&a.inTour;menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+    a.stickX=0.f;a.stickY=0.f;
+    if(!a.menuVisible){
+        XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};g.action=a.thumbstickAction;g.subactionPath=a.leftHandPath;
+        XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
+        if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&g,&v))&&v.isActive){a.stickX=v.currentState.x;a.stickY=v.currentState.y;}
+        if(a.inTour){int duration=menuCall(a,"tourDuration");if(duration>0&&std::chrono::steady_clock::now()-a.sceneStarted>=std::chrono::seconds(duration)){a.browsingTours=true;requestMedia(a,a.activeTourIndex,a.tourSceneIndex+1);a.sceneStarted=std::chrono::steady_clock::now();return;}}
+    }
+    if(a.tourMenu&&a.menuVisible){
+        if(select&&a.menuCursorValid){
+            float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
+            int code=0;
+            if(y>=6&&y<=38&&x>=830){a.tourMenu=false;menuCall(a,"setTourMenu");a.browsingTours=true;updateMenuTexture(a);return;}
+            if(x>=18&&x<1014&&y>=110&&y<362){int col=(int)((x-18)/249),row=(int)((y-110)/126);code=100+row*4+col;}
+            else if(x>=18&&x<1014&&y>=366&&y<450){int n=(int)((y-366)/42)*4+(int)((x-18)/249);if(n==6||n==7){menuCall(a,"action",n==6?12:13);updateMenuTexture(a);return;}code=n+1;}
+            else if(y>=460&&y<=498&&x>=18&&x<276)code=x<143?7:8;
+            if(code){int next=menuCall(a,"tourMenuAction",code);if(next>=0){a.browsingTours=true;requestMedia(a,a.activeTourIndex,next);}else updateMenuTexture(a);}
+        }
+        return;
+    }
     auto action=[&](int code){
         if(code==1||code==2)a.browsingTours=code==2;
         int value=menuCall(a,"action",code);if(value>=0)a.selectedPanoramaIndex=value;updateMenuTexture(a);
@@ -882,7 +911,7 @@ static void updateController(App& a) {
         else if(std::abs(x)>.72f&&!a.thumbstickHeld){
             a.thumbstickHeld=true;int delta=x>0?1:-1;
             if(a.menuVisible){int count=menuCall(a,"visibleCount");if(count>0)a.selectedPanoramaIndex=(a.selectedPanoramaIndex+delta+count)%count;updateMenuTexture(a);}
-            else if(a.browsingTours)requestMedia(a,a.panoramaIndex,a.tourSceneIndex+delta);
+            else if(a.inTour){a.browsingTours=true;requestMedia(a,a.activeTourIndex,a.tourSceneIndex+delta);}
             else {int count=menuCall(a,"visibleCount");if(count>0){a.selectedPanoramaIndex=(a.selectedPanoramaIndex+delta+count)%count;requestMedia(a,menuCall(a,"visibleIndex",a.selectedPanoramaIndex),0);}}
         }
     }
@@ -983,6 +1012,17 @@ static void renderFrame(App& a) {
             headCenter.y += views[i].pose.position.y/(float)viewCount;
             headCenter.z += views[i].pose.position.z/(float)viewCount;
         }
+        // Bounded, smoothly returning virtual translation, not artificial head rotation.
+        static auto moveLast=std::chrono::steady_clock::now();
+        auto moveNow=std::chrono::steady_clock::now();
+        float dt=std::min(.05f,std::chrono::duration<float>(moveNow-moveLast).count());moveLast=moveNow;
+        float sx=std::abs(a.stickX)>.15f?a.stickX:0.f,sy=std::abs(a.stickY)>.15f?a.stickY:0.f;
+        if(a.menuVisible||!a.hasDepthMap||a.mediaPending){sx=0;sy=0;}
+        XrVector3f target=rotateVector(views[0].pose.orientation,{sx*.32f,0.f,-sy*.32f});
+        float blend=1.f-std::exp(-dt*7.f);
+        a.virtualOffset.x+=(target.x-a.virtualOffset.x)*blend;
+        a.virtualOffset.y+=(target.y-a.virtualOffset.y)*blend;
+        a.virtualOffset.z+=(target.z-a.virtualOffset.z)*blend;
         updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
         bool validFrame = true;
         projectionViews.resize(viewCount);
@@ -1004,7 +1044,8 @@ static void renderFrame(App& a) {
             XrVector3f headOffset{views[i].pose.position.x - a.headOrigin.x,
                                   views[i].pose.position.y - a.headOrigin.y,
                                   views[i].pose.position.z - a.headOrigin.z};
-            drawPanorama(a, views[i], headOffset);
+            XrVector3f shifted{headOffset.x+a.virtualOffset.x,headOffset.y+a.virtualOffset.y,headOffset.z+a.virtualOffset.z};
+            drawPanorama(a, views[i], shifted);
             drawEmitters(a,views[i],headOffset,(float)eye.height);
             if (a.menuVisible && a.hasMenuTexture) {
                 const XrVector3f relative{views[i].pose.position.x-headCenter.x,views[i].pose.position.y-headCenter.y,views[i].pose.position.z-headCenter.z};
@@ -1077,7 +1118,7 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
-    LOGI("MiniVR Quest build 0.1.5 progressive depth");
+    LOGI("MiniVR Quest build 0.1.6 tour and stick depth");
     // Process Android lifecycle before creating an immersive session.
     while(a.running && !android->destroyRequested && (!a.resumed || !a.windowReady)){
         int events=0;android_poll_source* source=nullptr;

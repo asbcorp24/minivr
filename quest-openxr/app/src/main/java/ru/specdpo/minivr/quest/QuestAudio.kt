@@ -14,11 +14,15 @@ internal object QuestAudio {
  private var musicReady=false
  private var voiceReady=false
  private var active=false
+ private var userPaused=false
+ private var gain=1f
+ fun pauseByUser(value:Boolean){ui.post{userPaused=value;sync()}}
+ fun adjustVolume(delta:Float){ui.post{gain=(gain+delta).coerceIn(0f,1f);volume()}}
  private var trackId=0
  private var request=0
  private fun release(p:MediaPlayer?){runCatching{p?.release()}}
- private fun volume(){runCatching{val v=if(voiceReady&&active).18f else 1f;music?.setVolume(v,v)}}
- private fun sync(){runCatching{if(musicReady){if(active)music?.start() else music?.pause()}};runCatching{if(voiceReady){if(active)voice?.start() else voice?.pause()}};volume()}
+ private fun volume(){runCatching{val v=(if(voiceReady&&active).18f else 1f)*gain;music?.setVolume(v,v);voice?.setVolume(gain,gain)}}
+ private fun sync(){runCatching{if(musicReady){if(active&&!userPaused)music?.start() else music?.pause()}};runCatching{if(voiceReady){if(active&&!userPaused)voice?.start() else voice?.pause()}};volume()}
  private fun load(url:String, narration:Boolean){
   val p=MediaPlayer()
   if(narration){release(voice);voice=p;voiceReady=false}else{release(music);music=p;musicReady=false}
