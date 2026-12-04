@@ -1018,6 +1018,8 @@ static void renderFrame(App& a) {
         float dt=std::min(.05f,std::chrono::duration<float>(moveNow-moveLast).count());moveLast=moveNow;
         float sx=std::abs(a.stickX)>.15f?a.stickX:0.f,sy=std::abs(a.stickY)>.15f?a.stickY:0.f;
         if(a.menuVisible||!a.hasDepthMap||a.mediaPending){sx=0;sy=0;}
+        float stickLength=std::sqrt(sx*sx+sy*sy);
+        if(stickLength>1.f){sx/=stickLength;sy/=stickLength;}
         // Bounded horizontal movement relative to viewing direction.
         XrVector3f forward=rotateVector(views[0].pose.orientation,{0.f,0.f,-1.f});
         float horizontal=std::sqrt(forward.x*forward.x+forward.z*forward.z);
@@ -1028,10 +1030,7 @@ static void renderFrame(App& a) {
         target.z+=(forward.x*sx+forward.z*sy)*dt*.65f;
         float distance=std::sqrt(target.x*target.x+target.z*target.z);
         if(distance>.55f){target.x*=.55f/distance;target.z*=.55f/distance;}
-        float blend=1.f;
-        a.virtualOffset.x+=(target.x-a.virtualOffset.x)*blend;
-        a.virtualOffset.y+=(target.y-a.virtualOffset.y)*blend;
-        a.virtualOffset.z+=(target.z-a.virtualOffset.z)*blend;
+        a.virtualOffset=target;
         updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
         bool validFrame = true;
         projectionViews.resize(viewCount);
