@@ -44,12 +44,25 @@ object QuestBridge {
     }
 
     private fun get(url: URL): ByteArray {
+        var failure: java.io.IOException? = null
+        for (attempt in 1..3) {
+            try { return getOnce(url) }
+            catch (e: java.io.IOException) {
+                failure=e
+                android.util.Log.w("MiniVRQuest","Network attempt $attempt/3 ${url.path}?${url.query.orEmpty()}: ${e.message}")
+                if(attempt<3) Thread.sleep(500L*attempt)
+            }
+        }
+        throw failure ?: java.io.IOException("Network error")
+    }
+    private fun getOnce(url: URL): ByteArray {
         require(url.protocol == "https") { "MiniVR media must use HTTPS" }
         val connection = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12000
-            readTimeout = 45000
+            connectTimeout = 10000
+            readTimeout = 20000
             instanceFollowRedirects = false
             setRequestProperty("Accept", "*/*")
+            setRequestProperty("Connection", "close")
             useCaches = false
             setRequestProperty("User-Agent", "MiniVR-Quest/0.1")
         }
@@ -164,11 +177,41 @@ object QuestBridge {
         })
     }
 
+    private data class Prepared(val index:Int,val scene:Int,val tour:Boolean,val image:Bitmap?,val depth:Bitmap?)
+    @Volatile private var prepared:Prepared?=null
+    private val mediaLoading=java.util.concurrent.atomic.AtomicBoolean(false)
+    @JvmStatic fun requestMedia(context:Context,index:Int,scene:Int,tour:Boolean):Boolean {
+        if(!mediaLoading.compareAndSet(false,true))return false
+        prepared=null
+        lastLoadError="Загрузка панорамы…"
+        val app=context.applicationContext
+        Thread {
+            var image:Bitmap?=null
+            var depth:Bitmap?=null
+            try {
+                image=loadSelectedBitmap(app,index,scene,tour)
+                if(image==null)lastLoadError="Изображение недоступно"
+                else {
+                    lastLoadError="Загрузка карты глубины…"
+                    depth=runCatching { fetchCatalogDepthMap(app,index,scene,tour) }.onFailure {
+                        android.util.Log.w("MiniVRQuest","Depth unavailable",it)
+                    }.getOrNull()
+                    lastLoadError=""
+                }
+            } catch(e:Exception) {
+                lastLoadError="Ошибка: "+(e.message?:e.javaClass.simpleName)
+                android.util.Log.e("MiniVRQuest",lastLoadError,e)
+            } finally {
+                prepared=Prepared(index,scene,tour,image,depth)
+                mediaLoading.set(false)
+            }
+        }.start()
+        return true
+    }
+    @JvmStatic fun mediaState():Int = if(mediaLoading.get())0 else if(prepared?.image!=null)1 else -1
     @JvmStatic
     fun loadCatalogBitmap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
-        lastLoadError = "Не удалось открыть панораму. Выберите другую сцену."
-        return try { loadSelectedBitmap(context, requestedIndex, sceneIndex, isTour).also { if(it != null) lastLoadError = "" } }
-        catch(e: Exception) { lastLoadError = "Ошибка загрузки: " + (e.message ?: "нет связи"); android.util.Log.e("MiniVRQuest",lastLoadError,e); null }
+        return prepared?.takeIf { it.index==requestedIndex && it.scene==sceneIndex && it.tour==isTour }?.image
     }
     private fun loadSelectedBitmap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
         if (!isTour) {
@@ -246,6 +289,11 @@ object QuestBridge {
 
     @JvmStatic
     fun loadCatalogDepthMap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
+        val result=prepared?.takeIf { it.index==requestedIndex && it.scene==sceneIndex && it.tour==isTour }
+        prepared=null
+        return result?.depth
+    }
+    private fun fetchCatalogDepthMap(context: Context, requestedIndex: Int, sceneIndex: Int, isTour: Boolean): Bitmap? {
         val scene = if (isTour) tourScene(requestedIndex, sceneIndex)?.second else {
             val ids = panoramaIds()
             if (ids.isEmpty()) null else {
