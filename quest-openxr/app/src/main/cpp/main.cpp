@@ -876,18 +876,15 @@ static void updateController(App& a) {
             a.thumbstickHeld=true;int delta=x>0?1:-1;
             if(a.menuVisible){int count=menuCall(a,"visibleCount");if(count>0)a.selectedPanoramaIndex=(a.selectedPanoramaIndex+delta+count)%count;updateMenuTexture(a);}
             else if(a.browsingTours)requestMedia(a,a.panoramaIndex,a.tourSceneIndex+delta);
-            else {int count=menuCall(a,"visibleCount");if(count>0)requestMedia(a,menuCall(a,"visibleIndex",(a.selectedPanoramaIndex+delta+count)%count),0);}
+            else {int count=menuCall(a,"visibleCount");if(count>0){a.selectedPanoramaIndex=(a.selectedPanoramaIndex+delta+count)%count;requestMedia(a,menuCall(a,"visibleIndex",a.selectedPanoramaIndex),0);}}
         }
     }
     if(!a.menuVisible||!select)return;
+    if(!a.menuCursorValid && menuCall(a,"action",11)==1)return;
     if(a.menuCursorValid){
         float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
         if(y>=6&&y<=38&&x>=158){int tab=(int)((x-158)/166);if(tab>=0&&tab<5){action(tab+1);return;}}
-        if(y>=160&&y<=210&&x>=32&&x<=450){ // Settings buttons only when settings page is active.
-            // Kotlin owns settings state; separate hit testing below is guarded by menuMode.
-            int mode=menuCall(a,"action",11);
-            if(mode==1){action(x<232?7:8);return;}
-        }
+        if(menuCall(a,"action",11)==1){if(y>=160&&y<=210&&x>=32&&x<=450)action(x<232?7:8);return;}
         if(y>=46&&y<=76&&x>=900){action(9);return;}
         if(y>=412&&y<460&&x>=18){int row=(int)((y-412)/24),col=(int)((x-18)/27.5f);if(x>=981&&row==1){action(10);return;}if(col>=0&&col<35){action(100+row*35+col);return;}}
         if(y>=466&&y<=501){if(x>=214&&x<=349){action(6);return;}if(x>=18&&x<=206){int count=menuCall(a,"visibleCount");if(count>0){int page=a.selectedPanoramaIndex/12+(x<108?-1:1);int pages=(count+11)/12;page=(page+pages)%pages;a.selectedPanoramaIndex=page*12;updateMenuTexture(a);}return;}}
