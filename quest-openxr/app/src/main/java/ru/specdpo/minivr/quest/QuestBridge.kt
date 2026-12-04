@@ -436,6 +436,46 @@ object QuestBridge {
         return prepareDepthBitmap(source)
     }
 
+    @Volatile private var activeTourIndex=-1
+    @Volatile private var activeTourScene=0
+    @Volatile private var tourPanel=false
+    @Volatile private var autoTour=false
+    @Volatile private var audioPaused=false
+    @Volatile private var tourPage=0
+    @JvmStatic fun setTourMenu(index:Int,scene:Int,show:Boolean){
+        if(activeTourIndex!=index){autoTour=false;tourPage=0}
+        activeTourIndex=index;activeTourScene=scene;tourPanel=show
+        if(show)tourPage=Math.floorMod(scene,maxOf(1,tourRows().size))/8
+    }
+    private fun tourRows():List<JSONObject>{
+        val id=tourIds().getOrNull(activeTourIndex)?:return emptyList()
+        val data=tourDetails[id]?:return emptyList()
+        val arr=data.optJSONArray("scenes")?:return emptyList()
+        val rows=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
+        val start=data.optJSONObject("tour")?.optInt("start_scene_id")?:0
+        val at=rows.indexOfFirst{it.optInt("id")==start}.coerceAtLeast(0)
+        return rows.drop(at)+rows.take(at)
+    }
+    @JvmStatic fun tourDuration():Int{
+        if(!autoTour)return 0
+        val rows=tourRows();if(rows.isEmpty())return 0
+        return rows[Math.floorMod(activeTourScene,rows.size)].optInt("duration_seconds",20).coerceIn(5,600)
+    }
+    @JvmStatic fun tourMenuAction(action:Int):Int{
+        val rows=tourRows();val count=rows.size
+        when(action){
+            1->return if(count>0)Math.floorMod(activeTourScene-1,count) else -1
+            2->return if(count>0)Math.floorMod(activeTourScene+1,count) else -1
+            3->{autoTour=!autoTour}
+            4->{audioPaused=!audioPaused;QuestAudio.pauseByUser(audioPaused)}
+            5->{QuestAudio.adjustVolume(-.15f)}
+            6->{QuestAudio.adjustVolume(.15f)}
+            7->{tourPage=(tourPage-1).coerceAtLeast(0)}
+            8->{tourPage=(tourPage+1).coerceAtMost(maxOf(0,(count-1)/8))}
+            in 100..107->{val n=tourPage*8+action-100;if(n<count)return n}
+        }
+        return -1
+    }
     private val thumbnails=android.util.LruCache<String,Bitmap>(48)
     private val thumbPending=ConcurrentHashMap.newKeySet<String>()
     private val thumbFailed=ConcurrentHashMap<String,Long>()
@@ -522,6 +562,28 @@ object QuestBridge {
         val cyan=Color.rgb(83,221,239);val dark=Color.rgb(11,29,42);val active=Color.rgb(20,78,95)
         rect(0f,0f,1024f,512f,Color.argb(245,5,15,24))
         text("MINI VR",18f,28f,24f,cyan)
+        if(tourPanel){
+            val rows=tourRows();val current=Math.floorMod(activeTourScene,maxOf(1,rows.size))
+            val name=tourIds().getOrNull(activeTourIndex)?.let{tourDetails[it]?.optJSONObject("tour")?.optString("title")}?: "Экскурсия"
+            text(name,175f,29f,23f,cyan,630f)
+            rect(830f,6f,176f,32f,dark);text("В каталог",849f,28f,18f)
+            text("Сцена ${current+1} / ${rows.size} · "+depthStatus,18f,67f,20f,cyan)
+            text(rows.getOrNull(current)?.optString("title")?:"",18f,96f,22f,Color.WHITE,980f)
+            for(i in 0..7){
+                val row=rows.getOrNull(tourPage*8+i)?:continue
+                val x=18f+(i%4)*249f;val y=110f+(i/4)*126f
+                rect(x,y,240f,118f,if(tourPage*8+i==current)active else dark)
+                thumb(context,row,false)?.let{canvas.drawBitmap(it,null,RectF(x+4,y+4,x+236,y+86),paint)}
+                text(row.optString("title"),x+7,y+109,17f,Color.WHITE,225f)
+            }
+            val controls=listOf("← Сцена","Сцена →",if(autoTour)"Авто: вкл" else "Авто: выкл",if(audioPaused)"Звук: пауза" else "Звук: вкл","Громк. −","Громк. +","3D −","3D +")
+            controls.forEachIndexed{i,label->val x=18f+(i%4)*249f;val y=366f+(i/4)*42f;rect(x,y,240f,38f,dark);text(label,x+10,y+26,18f,cyan)}
+            rect(18f,460f,125f,38f,dark);text("← Страница",25f,486f,16f)
+            rect(151f,460f,125f,38f,dark);text("Страница →",158f,486f,16f)
+            text("${tourPage+1}/${maxOf(1,(rows.size+7)/8)}",290f,486f,19f,cyan)
+            text(lastLoadError.ifBlank{"B — скрыть · левый стик — 3D"},400f,486f,17f,Color.WHITE,600f)
+            return bitmap
+        }
         val tabs=listOf("Панорамы","Экскурсии","Избранное","Настройки","Обновить")
         tabs.forEachIndexed { i,s->val x=158f+i*166f;rect(x,6f,160f,32f,if((i==0&&!isTour&&!favoriteOnly&&!settings)||(i==1&&isTour&&!favoriteOnly&&!settings)||(i==2&&favoriteOnly)||(i==3&&settings))active else dark);text(s,x+9f,27f,16f,cyan,145f)}
         val rows=visibleRows(isTour);val selected=if(rows.isEmpty())0 else Math.floorMod(selectedIndex,rows.size);val page=selected/12
