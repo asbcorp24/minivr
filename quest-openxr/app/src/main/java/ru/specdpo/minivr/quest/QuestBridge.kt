@@ -154,6 +154,14 @@ object QuestBridge {
     fun catalogCount(isTour: Boolean): Int =
         runCatching { if (isTour) tourIds().size else panoramaIds().size }.getOrDefault(0)
 
+    @JvmStatic fun startView(index:Int,scene:Int,tour:Boolean):FloatArray {
+        if(!tour)return floatArrayOf()
+        val row=tourScene(index,scene)?.second?:return floatArrayOf()
+        val yaw=row.optDouble("start_yaw")
+        val pitch=row.optDouble("start_pitch")
+        if(!yaw.isFinite()||!pitch.isFinite()||yaw !in -180.0..180.0||pitch !in -85.0..85.0)return floatArrayOf()
+        return floatArrayOf(yaw.toFloat(),pitch.toFloat())
+    }
     private fun tourScene(index: Int, sceneIndex: Int = 0): Pair<Int, JSONObject>? {
         val ids = tourIds()
         if (ids.isEmpty()) return null
