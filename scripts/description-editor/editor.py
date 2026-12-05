@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 import requests
+from local_settings import load_settings, save_settings
 import urllib.request
 from urllib.parse import urljoin, quote
 import json
@@ -70,14 +71,19 @@ class App(tk.Tk):
         self.title("MiniVR — редактор образовательных описаний")
         self.geometry("1400x920")
         self.minsize(950,650)
-        self.user = tk.StringVar(value="admin")
-        self.password = tk.StringVar()
+        try:
+            cfg = load_settings()
+        except (OSError, ValueError):
+            cfg = {}
+            messagebox.showwarning("Настройки", "Не удалось прочитать файл настроек.")
+        self.user = tk.StringVar(value=cfg.get("user","admin"))
+        self.password = tk.StringVar(value=cfg.get("password",""))
         self.session = None
         self.base = None
         self.csrf = ""
-        self.site = tk.StringVar(value="https://vr.specdpo.ru")
-        self.ollama = tk.StringVar(value="http://127.0.0.1:11434")
-        self.model = tk.StringVar(value=MODEL)
+        self.site = tk.StringVar(value=cfg.get("site","https://vr.specdpo.ru"))
+        self.ollama = tk.StringVar(value=cfg.get("ollama","http://127.0.0.1:11434"))
+        self.model = tk.StringVar(value=cfg.get("model",MODEL))
         self.search = tk.StringVar()
         self.name = tk.StringVar()
         self.status = tk.StringVar(value="Подключитесь к сайту")
@@ -106,6 +112,7 @@ class App(tk.Tk):
         self.open_btn = ttk.Button(top,text="Подключиться / обновить",command=self.open_db)
         self.open_btn.grid(row=0,column=2)
         ttk.Button(top,text="Озвучивание экскурсий",command=self.open_tour_audio).grid(row=1,column=2,rowspan=2,padx=5)
+        ttk.Button(top,text="Сохранить настройки",command=self.persist_settings).grid(row=3,column=2,rowspan=2,padx=5)
         split = ttk.Panedwindow(self,orient="horizontal")
         split.pack(fill="both",expand=True,padx=8,pady=5)
         left = ttk.Frame(split,width=300)
@@ -153,6 +160,15 @@ class App(tk.Tk):
         ttk.Label(self,textvariable=self.status,padding=6).pack(fill="x")
         self.update_count()
 
+    def persist_settings(self, quiet=False):
+        try:
+            path=save_settings(site=self.site.get(),user=self.user.get(),password=self.password.get(),ollama=self.ollama.get(),model=self.model.get())
+            if not quiet:self.status.set(f"Настройки сохранены: {path}")
+            return True
+        except (OSError, ValueError) as e:
+            messagebox.showerror("Настройки",f"Не удалось сохранить настройки: {e}")
+            return False
+
     def open_tour_audio(self):
         from tour_audio import TourAudio
         if getattr(self,"tour_audio",None) is not None and self.tour_audio.winfo_exists():
@@ -194,6 +210,7 @@ class App(tk.Tk):
             messagebox.showwarning("Сайт","Используйте HTTPS")
             return
         user,password=self.user.get(),self.password.get()
+        self.persist_settings(quiet=True)
         self.set_busy(True)
         self.status.set("Загрузка панорам с сайта…")
         def task():
@@ -423,6 +440,12 @@ class App(tk.Tk):
                 return
         elif not self.allow_leave():
             return
+        if not self.persist_settings(quiet=True):
+            if not messagebox.askyesno("Настройки","Закрыть без сохранения настроек?"):return
+        child=getattr(self,"tour_audio",None)
+        if child is not None and child.winfo_exists():
+            child.close()
+            if child.winfo_exists():return
         if self.session:self.session.close()
         self.destroy()
 
