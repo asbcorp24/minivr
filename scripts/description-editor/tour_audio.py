@@ -6,8 +6,41 @@ import queue
 import tempfile
 from pathlib import Path
 import io
+import base64
+import json
 import requests
 from PIL import Image, ImageTk
+
+SPEECHKIT_URL = "https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis"
+
+def synthesize_v3(text,key,folder,voice,role,speed):
+    hints=[{"voice":voice},{"speed":str(speed)}]
+    if role:
+        hints.insert(1,{"role":role})
+    payload={"text":text,"outputAudioSpec":{"containerAudio":{"containerAudioType":"OGG_OPUS"}},
+             "hints":hints,"loudnessNormalizationType":"LUFS","unsafeMode":True}
+    headers={"Authorization":"Api-Key "+key,"Content-Type":"application/json"}
+    if folder:
+        headers["x-folder-id"]=folder
+    audio=bytearray()
+    with requests.post(SPEECHKIT_URL,headers=headers,json=payload,stream=True,timeout=180,allow_redirects=False) as r:
+        if r.status_code!=200:
+            raise RuntimeError(f"SpeechKit v3 HTTP {r.status_code}: {r.text[:500]}")
+        for line in r.iter_lines():
+            if not line:
+                continue
+            chunk=json.loads(line)
+            if chunk.get("error"):
+                raise RuntimeError("SpeechKit v3: "+str(chunk["error"])[:500])
+            result=chunk.get("result") or {}
+            data=(result.get("audioChunk") or {}).get("data")
+            if data:
+                audio.extend(base64.b64decode(data,validate=True))
+                if len(audio)>20*1024*1024:
+                    raise RuntimeError("Аудио превышает 20 МБ")
+    if not audio.startswith(b"OggS") or b"OpusHead" not in audio[:256]:
+        raise RuntimeError("Ответ не является OGG Opus")
+    return bytes(audio)
 
 class TourAudio(tk.Toplevel):
     def __init__(self,parent):
@@ -19,7 +52,8 @@ class TourAudio(tk.Toplevel):
         self.password=tk.StringVar(value=parent.password.get())
         self.key=tk.StringVar()
         self.folder=tk.StringVar()
-        self.voice=tk.StringVar(value="filipp")
+        self.voice=tk.StringVar(value="alexander")
+        self.role=tk.StringVar(value="good")
         self.speed=tk.StringVar(value="1.0")
         self.status=tk.StringVar(value="Войдите на сайт")
         self.session=None
@@ -30,6 +64,7 @@ class TourAudio(tk.Toplevel):
         self.scene=None
         self.audio=None
         self.generated_text=None
+        self.generated_settings=None
         self.busy=False
         self.events=queue.Queue()
         self.temp=tempfile.TemporaryDirectory(prefix="minivr_audio_")
@@ -52,6 +87,8 @@ class TourAudio(tk.Toplevel):
             ("Голос",self.voice,False),("Скорость",self.speed,False)]):
             ttk.Label(f,text=label).grid(row=i,column=0,sticky="w")
             ttk.Entry(f,textvariable=var,show="*" if secret else "").grid(row=i,column=1,sticky="ew",padx=6,pady=2)
+        ttk.Label(f,text="Амплуа (v3)").grid(row=7,column=0,sticky="w")
+        ttk.Combobox(f,textvariable=self.role,values=("good","neutral",""),state="readonly").grid(row=7,column=1,sticky="ew",padx=6,pady=2)
         self.login=ttk.Button(f,text="Подключиться / обновить экскурсии",command=self.connect_site)
         self.login.grid(row=0,column=2,rowspan=3,padx=4)
         self.tourbox=ttk.Combobox(self,state="readonly")
@@ -75,6 +112,8 @@ class TourAudio(tk.Toplevel):
                           ("Слушать с сайта",self.play_existing),("Отправить на сайт",self.upload)]:
             b=ttk.Button(f,text=label,command=cmd);b.pack(side="left",padx=3);self.buttons.append(b)
         ttk.Label(self,textvariable=self.status,wraplength=1000,padding=8).pack(fill="x")
+        for var in (self.voice,self.role,self.speed):
+            var.trace_add("write",lambda *_:self.refresh())
         self.refresh()
 
     def changed(self,event=None):
@@ -83,7 +122,7 @@ class TourAudio(tk.Toplevel):
 
     def refresh(self):
         enabled=self.scene is not None and not self.busy
-        valid=enabled and self.audio is not None and self.generated_text==self.text.get("1.0","end-1c").strip()
+        valid=enabled and self.audio is not None and self.generated_text==self.text.get("1.0","end-1c").strip() and self.generated_settings==self.settings()
         for i,b in enumerate(self.buttons):
             ok=[enabled,valid,not self.busy,not self.busy,enabled and bool(self.scene.get("scene_audio")) if self.scene else False,valid][i]
             b.configure(state="normal" if ok else "disabled")
@@ -178,33 +217,32 @@ class TourAudio(tk.Toplevel):
             self.status.set("Есть аудио на сайте" if scene.get("scene_audio") else "Аудио на сайте отсутствует")
         self.run("Загрузка изображения…",work,done)
 
+    def settings(self):
+        return (self.voice.get().strip(),self.role.get().strip(),self.speed.get().strip())
+
     def synthesize(self):
         text=self.text.get("1.0","end-1c").strip()
-        key,folder,voice,speed=self.key.get().strip(),self.folder.get().strip(),self.voice.get().strip(),self.speed.get().strip()
-        if not key or not text:
-            messagebox.showwarning("SpeechKit","Введите API-ключ и текст",parent=self);return
-        if len(text)>5000 or len(text.encode("utf-8"))>15000:
-            messagebox.showwarning("SpeechKit","Слишком длинный текст для одного запроса v1",parent=self);return
+        key,folder=self.key.get().strip(),self.folder.get().strip()
+        settings=self.settings()
+        voice,role,speed=settings
+        if not key or not text or not voice:
+            messagebox.showwarning("SpeechKit","Введите API-ключ, голос и текст",parent=self);return
+        if len(text)>5000:
+            messagebox.showwarning("SpeechKit","Максимум 5000 символов для одного запроса v3",parent=self);return
         try:
             if not 0.1<=float(speed)<=3:raise ValueError()
         except ValueError:
             messagebox.showwarning("SpeechKit","Скорость от 0.1 до 3.0",parent=self);return
         self.stop()
+        self.audio=None
+        self.generated_text=None
+        self.generated_settings=None
         def work():
-            data={"text":text,"lang":"ru-RU","voice":voice,"format":"oggopus","speed":speed}
-            if folder:data["folderId"]=folder
-            with requests.post("https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize",headers={"Authorization":"Api-Key "+key},data=data,timeout=120,stream=True) as r:
-                if not r.ok:raise RuntimeError(f"SpeechKit HTTP {r.status_code}: {r.text[:500]}")
-                audio=bytearray()
-                for chunk in r.iter_content(65536):
-                    audio.extend(chunk)
-                    if len(audio)>20*1024*1024:raise RuntimeError("Аудио превышает 20 МБ")
-            if not audio.startswith(b"OggS"):raise RuntimeError("Ответ не является OGG")
-            return bytes(audio)
+            return synthesize_v3(text,key,folder,voice,role,speed)
         def done(audio):
-            self.audio=audio;self.generated_text=text
-            self.status.set(f"OGG готов ({len(audio)//1024} КБ). Прослушайте и отправьте.")
-        self.run("Синтез SpeechKit…",work,done)
+            self.audio=audio;self.generated_text=text;self.generated_settings=settings
+            self.status.set(f"OGG v3 готов ({len(audio)//1024} КБ). Прослушайте и отправьте.")
+        self.run("Синтез SpeechKit v3…",work,done)
 
     def play_bytes(self,data):
         self.stop()
@@ -236,7 +274,7 @@ class TourAudio(tk.Toplevel):
         self.run("Загрузка аудио с сайта…",work,self.play_bytes)
 
     def upload(self):
-        if self.generated_text!=self.text.get("1.0","end-1c").strip():return
+        if not self.audio or self.generated_text!=self.text.get("1.0","end-1c").strip() or self.generated_settings!=self.settings():return
         scene=self.scene;tid=self.tour_id;audio=self.audio
         if not messagebox.askyesno("Загрузка",f'Отправить основной аудиокомментарий для сцены {scene["id"]}: {scene["title"]}?'+("\nСуществующая запись будет заменена." if scene["scene_audio"] else ""),parent=self):return
         def work():
