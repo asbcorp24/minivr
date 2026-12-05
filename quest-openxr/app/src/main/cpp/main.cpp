@@ -259,7 +259,6 @@ static bool initPanoramaRenderer(App& a) {
         uniform vec4 rectUv, eyeQuat, panelQuat, fov;
         uniform vec3 eyeRelative;
         uniform float scale, relief;
-        uniform int side;
         vec3 rot(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
         void main(){
             vec2 p=position*.5+.5;
@@ -680,6 +679,12 @@ static bool updateMenuTexture(App& a) {
         if (!method) LOGE("menuBitmap method not found");
         if (!bitmap) LOGE("menuBitmap returned null");
         if (bitmap) {
+            auto geometry=env->GetStaticMethodID(bridge,"menuGeometry","(IZ)I");
+            if(geometry){
+                int value=env->CallStaticIntMethod(bridge,geometry,(jint)a.selectedPanoramaIndex,(jboolean)a.browsingTours);
+                if(!env->ExceptionCheck()){a.menuLayout=value/100;a.menuCardCount=value%100;}
+            }
+            if(env->ExceptionCheck())env->ExceptionClear();
             AndroidBitmapInfo info{}; void* pixels = nullptr;
             int result=AndroidBitmap_getInfo(env, bitmap, &info);
             if(result!=ANDROID_BITMAP_RESULT_SUCCESS || info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width!=2048 || info.height!=1024) {
@@ -730,14 +735,15 @@ static void drawDiagnosticPanel(const EyeSwapchain& eye) {
     glDisable(GL_SCISSOR_TEST);
 }
 
-static constexpr float menuDistance=2.5f;
-static constexpr float menuHalfWidth=0.95f;
-static constexpr float menuHalfHeight=0.475f;
 struct MenuRect {float x,y,w,h;};
 static std::vector<MenuRect> menuCards(const App& a){
     std::vector<MenuRect> result;
     const int count=std::max(0,std::min(a.menuCardCount,a.menuLayout==1?8:12));
-    if(a.menuLayout==2)return {{32,160,200,50},{250,160,200,50},{32,280,200,50},{250,280,200,50}};
+    if(a.menuLayout==2){
+        for(int i=0;i<5;++i)result.push_back({158.f+i*166.f,6,160,32});
+        result.insert(result.end(),{{32,160,200,50},{250,160,200,50},{32,280,200,50},{250,280,200,50}});
+        return result;
+    }
     for(int i=0;i<count;++i)result.push_back({18.f+(i%4)*249.f,(a.menuLayout==1?110.f:84.f)+(i/4)*(a.menuLayout==1?126.f:108.f),240.f,a.menuLayout==1?118.f:102.f});
     if(a.menuLayout==1){
         for(int i=0;i<8;++i)result.push_back({18.f+(i%4)*249.f,366.f+(i/4)*42.f,240.f,38.f});
@@ -996,7 +1002,7 @@ static void updateController(App& a) {
         }
     }
     if(!a.menuVisible||!select)return;
-    if(!a.menuCursorValid && menuCall(a,"action",11)==1)return;
+    if(!a.menuCursorValid)return;
     if(a.menuCursorValid){
         float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
         if(y>=6&&y<=38&&x>=158){int tab=(int)((x-158)/166);if(tab>=0&&tab<5){action(tab+1);return;}}
@@ -1038,9 +1044,7 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
     const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
                                           XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     if ((location.locationFlags & required) != required) {a.grabActive=false;return;}
-    XrVector3f relative{location.pose.position.x-headCenter.x,
-                        location.pose.position.y-headCenter.y,
-                        location.pose.position.z-headCenter.z};
+    (void)headPose;(void)headCenter;(void)fov;
     
     const XrVector3f rayWorld = rotateVector(location.pose.orientation, {0.f,0.f,-1.f});
     if(!a.menuVisible){
