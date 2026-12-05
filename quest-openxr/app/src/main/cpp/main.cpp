@@ -47,6 +47,10 @@ struct App {
     std::vector<EyeSwapchain> eyes;
     GLuint panoramaProgram{0};
     GLuint panoramaTexture{0};
+    GLuint motionTextures[4]{};
+    std::array<float,12> motionParams{};
+    int motionMasks[4]{};
+    float motionTime{0.f};
     GLuint panoramaVbo{0};
     GLuint sphericalMeshVbo{0};
     GLuint sphericalMeshIbo{0};
@@ -291,6 +295,10 @@ static bool initPanoramaRenderer(App& a) {
         out vec4 color;
         uniform sampler2D panorama,depthMap;
         uniform int hasDepth;
+        uniform sampler2D waterMask,foliageMask,riverMask,fallMask;
+        uniform ivec4 motionMasks;
+        uniform vec4 motionA,motionB,motionC;
+        uniform float motionTime;
         uniform vec3 headOffset;
         uniform vec4 viewQuat,fovAngles;
         uniform float depthStrength,depthNonlinear;
@@ -316,7 +324,32 @@ static bool initPanoramaRenderer(App& a) {
                     uv=uvFor(origin+ray*t);
                 }
             }
-            color=texture(panorama,uv);
+            vec2 base=uv;
+            float t=motionTime;
+            float lon=(base.x-.5)*6.28318530718,lat=(.5-base.y)*3.14159265359;
+            vec3 dir=vec3(sin(lon)*cos(lat),sin(lat),-cos(lon)*cos(lat));
+            vec3 center=vec3(sin(motionB.x)*cos(motionB.y),sin(motionB.y),-cos(motionB.x)*cos(motionB.y));
+            float water=0.,foliage=0.,river=0.,fall=0.;
+            if(motionA.x>0.||motionB.w>0.){
+                water=motionMasks.x==1?texture(waterMask,base).a:1.-smoothstep(motionB.z*.4,max(.001,motionB.z),acos(clamp(dot(dir,center),-1.,1.)));
+                float w=sin(base.x*106.+t*motionA.y*2.1)*cos(base.y*67.-t*motionA.y*1.4);
+                uv+=vec2(w,sin(base.y*95.+t*motionA.y*1.9))*.0018*motionA.x*water;
+            }
+            if(motionA.z>0.&&motionMasks.y==1){
+                foliage=texture(foliageMask,base).a;
+                uv.x+=foliage*motionA.z*.0013*sin(t*motionA.w*1.5+base.y*49.);
+            }
+            if(motionC.x>0.&&motionMasks.z==1){
+                river=texture(riverMask,base).a;
+                uv+=river*motionC.x*.0015*vec2(sin(base.x*120.-t*motionC.y*5.),cos(base.y*100.+t*motionC.y*2.));
+            }
+            if(motionC.z>0.&&motionMasks.w==1){
+                fall=texture(fallMask,base).a;
+                uv.y+=fall*motionC.z*.003*sin(base.y*180.-t*motionC.w*8.+base.x*30.);
+            }
+            color=texture(panorama,vec2(fract(uv.x),clamp(uv.y,0.,1.)));
+            color.rgb+=vec3(.65,.82,1.)*water*motionB.w*.055*pow(.5+.5*sin(base.x*180.+base.y*120.+t*motionA.y*3.),6.);
+            color.rgb+=vec3(.8,.9,1.)*fall*motionC.z*.035*pow(.5+.5*sin(base.y*220.-t*motionC.w*9.),4.);
         }
     )";
     GLuint vs = compileShader(GL_VERTEX_SHADER, panoramaVertex);
@@ -334,6 +367,16 @@ static bool initPanoramaRenderer(App& a) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenTextures(4,a.motionTextures);
+    for(GLuint tex:a.motionTextures){
+        glBindTexture(GL_TEXTURE_2D,tex);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        const unsigned char empty[4]={0,0,0,0};
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,empty);
+    }
     static const GLfloat quad[] = {-1.f,-1.f, 1.f,-1.f, -1.f,1.f, 1.f,1.f};
     glGenBuffers(1, &a.panoramaVbo);
     glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
@@ -607,6 +650,40 @@ static void audioState(App& a,int state){
     if(bridge){auto m=env->GetStaticMethodID(bridge,"audioState","(I)V");if(m)env->CallStaticVoidMethod(bridge,m,(jint)state);if(env->ExceptionCheck())env->ExceptionClear();env->DeleteLocalRef(bridge);}
     if(attached)vm->DetachCurrentThread();
 }
+static void loadMotionEffects(App& a,int index){
+    a.motionParams.fill(0.f);
+    std::fill_n(a.motionMasks,4,0);
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){
+        auto p=env->GetStaticMethodID(bridge,"motionParams","(IIZ)[F");
+        auto values=p?(jfloatArray)env->CallStaticObjectMethod(bridge,p,(jint)index,(jint)a.tourSceneIndex,(jboolean)a.browsingTours):nullptr;
+        if(env->ExceptionCheck())env->ExceptionClear();
+        if(values){if(env->GetArrayLength(values)==12)env->GetFloatArrayRegion(values,0,12,a.motionParams.data());env->DeleteLocalRef(values);}
+        auto m=env->GetStaticMethodID(bridge,"motionMask","(IIZI)Landroid/graphics/Bitmap;");
+        if(env->ExceptionCheck())env->ExceptionClear();
+        for(int i=0;m&&i<4;++i){
+            if((i==0&&a.motionParams[0]<=0&&a.motionParams[7]<=0)||(i==1&&a.motionParams[2]<=0)||(i==2&&a.motionParams[8]<=0)||(i==3&&a.motionParams[10]<=0))continue;
+            jobject bitmap=env->CallStaticObjectMethod(bridge,m,(jint)index,(jint)a.tourSceneIndex,(jboolean)a.browsingTours,(jint)i);
+            if(env->ExceptionCheck()){env->ExceptionClear();continue;}
+            if(!bitmap)continue;
+            AndroidBitmapInfo info{};void* pixels=nullptr;
+            if(AndroidBitmap_getInfo(env,bitmap,&info)==ANDROID_BITMAP_RESULT_SUCCESS&&info.format==ANDROID_BITMAP_FORMAT_RGBA_8888&&AndroidBitmap_lockPixels(env,bitmap,&pixels)==ANDROID_BITMAP_RESULT_SUCCESS){
+                glBindTexture(GL_TEXTURE_2D,a.motionTextures[i]);
+                glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,(GLint)(info.stride/4));
+                glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,info.width,info.height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+                a.motionMasks[i]=glGetError()==GL_NO_ERROR?1:0;
+                AndroidBitmap_unlockPixels(env,bitmap);
+            }
+            env->DeleteLocalRef(bitmap);
+        }
+        env->DeleteLocalRef(bridge);
+    }
+    if(attached)vm->DetachCurrentThread();
+    LOGI("Motion FX water=%f foliage=%f masks=%d/%d/%d/%d",a.motionParams[0],a.motionParams[2],a.motionMasks[0],a.motionMasks[1],a.motionMasks[2],a.motionMasks[3]);
+}
 static bool updateDepthTexture(App& a, int index) {
     JavaVM* vm = a.android->activity->vm;
     JNIEnv* env = nullptr; bool attached = false;
@@ -810,6 +887,13 @@ static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffse
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, a.depthTexture);
     glUniform1i(glGetUniformLocation(a.panoramaProgram, "depthMap"), 1);
     glUniform1i(glGetUniformLocation(a.panoramaProgram, "hasDepth"), a.hasDepthMap ? 1 : 0);
+    const char* names[]={"waterMask","foliageMask","riverMask","fallMask"};
+    for(int i=0;i<4;++i){glActiveTexture(GL_TEXTURE2+i);glBindTexture(GL_TEXTURE_2D,a.motionTextures[i]);glUniform1i(glGetUniformLocation(a.panoramaProgram,names[i]),i+2);}
+    glUniform4iv(glGetUniformLocation(a.panoramaProgram,"motionMasks"),1,a.motionMasks);
+    glUniform4fv(glGetUniformLocation(a.panoramaProgram,"motionA"),1,a.motionParams.data());
+    glUniform4fv(glGetUniformLocation(a.panoramaProgram,"motionB"),1,a.motionParams.data()+4);
+    glUniform4fv(glGetUniformLocation(a.panoramaProgram,"motionC"),1,a.motionParams.data()+8);
+    glUniform1f(glGetUniformLocation(a.panoramaProgram,"motionTime"),a.motionTime);
     glUniform3f(glGetUniformLocation(a.panoramaProgram, "headOffset"), headOffset.x, headOffset.y, headOffset.z);
     glUniform1f(glGetUniformLocation(a.panoramaProgram, "depthStrength"), a.depthStrength);
     glUniform1f(glGetUniformLocation(a.panoramaProgram, "depthNonlinear"), a.depthNonlinear);
@@ -945,7 +1029,7 @@ static void pollMedia(App& a){
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
         if(loadPanorama(a,a.pendingIndex)){
-            if(a.mediaPending){a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+            if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
     }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
     if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
@@ -1240,6 +1324,7 @@ static void renderFrame(App& a) {
         a.lookMotion.y+=(desired.y-a.lookMotion.y)*smoothing;
         a.lookMotion.z+=(desired.z-a.lookMotion.z)*smoothing;
         const auto motion=a.lookMotion;
+        a.motionTime=std::chrono::duration<float>(std::chrono::steady_clock::now()-a.sceneStarted).count();
         bool validFrame = true;
         projectionViews.resize(viewCount);
         for (uint32_t i = 0; i < viewCount; ++i) {
@@ -1370,6 +1455,7 @@ void android_main(android_app* android) {
     }
     audioState(a,2);
     destroySwapchains(a);
+    glDeleteTextures(4,a.motionTextures);
     if (a.panoramaTexture) glDeleteTextures(1, &a.panoramaTexture);
     if (a.depthTexture) glDeleteTextures(1, &a.depthTexture);
     if (a.menuTexture) glDeleteTextures(1, &a.menuTexture);
