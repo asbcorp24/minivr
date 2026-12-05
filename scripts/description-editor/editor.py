@@ -1,0 +1,394 @@
+"""MiniVR educational description editor. Python 3.10+, Pillow."""
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+from pathlib import Path
+import sqlite3
+import urllib.request
+from urllib.parse import urljoin, quote
+import json
+import io
+import re
+import queue
+import threading
+from datetime import datetime
+from PIL import Image, ImageTk
+
+MODEL = "oxw/saiga_yandexgpt_8b:q4_k_m"
+SYSTEM = """Ты автор увлекательных образовательных VR-экскурсий для школьников 12–17 лет.
+Пиши по-русски, связным живым научно-популярным языком. Цель — 2000 символов с пробелами (1800–2200).
+Объясни, что представляет собой предмет или явление, как оно устроено и работает,
+почему важно, приведи понятные аналогии, ключевые научные факты и интересные примеры.
+Адаптируй содержание к теме: история, биология, техника, искусство, космос и другие области.
+Расшифровывай термины. Не выдумывай факты и детали изображения, не выдавай догадки за факты.
+Без заголовков, Markdown, списков, служебных комментариев и опасных инструкций.
+Только готовый текст для чтения или озвучивания, разделенный на абзацы."""
+
+def connect(path, readonly=False):
+    uri = Path(path).resolve().as_uri() + ("?mode=ro" if readonly else "?mode=rw")
+    con = sqlite3.connect(uri, uri=True, timeout=15)
+    con.row_factory = sqlite3.Row
+    return con
+
+def generate(url, model, title, topic, emit):
+    prompt = f"Название: {title}\nТема и пожелания автора: {topic}\nНапиши около 2000 символов."
+    best = ""
+    for attempt in range(3):
+        emit("status", f"Генерация: попытка {attempt+1}/3")
+        payload = {"model": model, "stream": True, "keep_alive": "15m",
+                   "messages": [{"role":"system","content":SYSTEM},{"role":"user","content":prompt}],
+                   "options":{"temperature":0.55,"num_ctx":4096,"num_predict":1800}}
+        req = urllib.request.Request(url.rstrip("/")+"/api/chat",
+                 data=json.dumps(payload,ensure_ascii=False).encode(),
+                 headers={"Content-Type":"application/json"})
+        pieces = []
+        done = False
+        emit("clear", None)
+        with urllib.request.urlopen(req,timeout=600) as response:
+            for line in response:
+                if not line.strip():
+                    continue
+                item = json.loads(line)
+                if item.get("error"):
+                    raise RuntimeError(item["error"])
+                piece = item.get("message",{}).get("content","")
+                if piece:
+                    pieces.append(piece)
+                    emit("chunk",piece)
+                if item.get("done"):
+                    done = True
+                    break
+        if not done:
+            raise RuntimeError("Поток Ollama прерван")
+        result = re.sub(r"<think>.*?</think>", "", "".join(pieces), flags=re.S|re.I).strip()
+        result = re.sub(r"^\s*```(?:text|markdown)?\s*|\s*```\s*$","",result).strip()
+        if not result or re.search(r"<think>|[\u3400-\u9fff]",result,re.I):
+            continue
+        if not best or abs(len(result)-2000)<abs(len(best)-2000):
+            best = result
+        if 1800 <= len(result) <= 2200:
+            return result
+        prompt = f"Тема: {topic}\nНазвание: {title}\nПерепиши этот вариант ({len(result)} символов) до 2000 символов, сохрани факты:\n{result}"
+    if best:
+        return best
+    raise RuntimeError("Ollama не вернула подходящий текст")
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("MiniVR — редактор образовательных описаний")
+        self.geometry("1400x920")
+        self.minsize(950,650)
+        self.path = tk.StringVar(value="minivr.sqlite")
+        self.site = tk.StringVar(value="https://vr.specdpo.ru")
+        self.ollama = tk.StringVar(value="http://127.0.0.1:11434")
+        self.model = tk.StringVar(value=MODEL)
+        self.search = tk.StringVar()
+        self.name = tk.StringVar()
+        self.status = tk.StringVar(value="Откройте SQLite")
+        self.count = tk.StringVar()
+        self.sync_audio = tk.BooleanVar(value=False)
+        self.empty_only = tk.BooleanVar(value=False)
+        self.events = queue.Queue()
+        self.rows = []
+        self.current = None
+        self.db = None
+        self.busy = False
+        self.dirty = False
+        self.loading = False
+        self.image_token = 0
+        self.photo = None
+        self.backup_done = False
+        self.build()
+        self.after(80,self.poll)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+
+    def build(self):
+        top = ttk.Frame(self,padding=8)
+        top.pack(fill="x")
+        top.columnconfigure(1,weight=1)
+        for i,(label,var) in enumerate([("SQLite",self.path),("Сайт",self.site),("Ollama URL",self.ollama),("Модель",self.model)]):
+            ttk.Label(top,text=label).grid(row=i,column=0,sticky="w")
+            ttk.Entry(top,textvariable=var).grid(row=i,column=1,sticky="ew",padx=5,pady=2)
+        self.open_btn = ttk.Button(top,text="Открыть базу",command=self.open_db)
+        self.open_btn.grid(row=0,column=2)
+        split = ttk.Panedwindow(self,orient="horizontal")
+        split.pack(fill="both",expand=True,padx=8,pady=5)
+        left = ttk.Frame(split,width=300)
+        right = ttk.Frame(split,padding=5)
+        split.add(left,weight=1)
+        split.add(right,weight=4)
+        ttk.Entry(left,textvariable=self.search).pack(fill="x")
+        ttk.Checkbutton(left,text="Только без описания",variable=self.empty_only,command=self.filter).pack(anchor="w")
+        treeframe=ttk.Frame(left)
+        treeframe.pack(fill="both",expand=True)
+        self.tree=ttk.Treeview(treeframe,columns=("id","title"),show="headings",selectmode="browse")
+        self.tree.heading("id",text="ID")
+        self.tree.heading("title",text="Название")
+        self.tree.column("id",width=55,stretch=False)
+        self.tree.column("title",width=235)
+        scroll=ttk.Scrollbar(treeframe,command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y")
+        self.tree.pack(fill="both",expand=True)
+        self.tree.bind("<<TreeviewSelect>>",self.select)
+        self.search.trace_add("write",lambda *_: self.filter())
+        self.picture=ttk.Label(right,text="Выберите панораму",anchor="center")
+        self.picture.pack(fill="x",pady=4)
+        ttk.Label(right,text="Название панорамы").pack(anchor="w")
+        self.name_entry=ttk.Entry(right,textvariable=self.name)
+        self.name_entry.pack(fill="x",pady=3)
+        self.name.trace_add("write",lambda *_:self.mark_dirty())
+        ttk.Label(right,text="Тема и дополнительные пожелания (не сохраняются в БД)").pack(anchor="w")
+        self.topic=tk.Text(right,height=3,wrap="word",font=("Segoe UI",11))
+        self.topic.pack(fill="x",pady=3)
+        ttk.Label(right,text="Описание — можно редактировать вручную").pack(anchor="w")
+        self.desc=tk.Text(right,height=12,wrap="word",font=("Segoe UI",11),undo=True)
+        self.desc.pack(fill="both",expand=True)
+        self.desc.bind("<<Modified>>",self.modified)
+        ttk.Label(right,textvariable=self.count).pack(anchor="e")
+        ttk.Checkbutton(right,text="Записать текст также в audio_description",variable=self.sync_audio).pack(anchor="w")
+        buttons=ttk.Frame(right)
+        buttons.pack(fill="x",pady=4)
+        self.gen_btn=ttk.Button(buttons,text="Генерировать / заново",command=self.start)
+        self.gen_btn.pack(side="left",padx=3)
+        self.save_btn=ttk.Button(buttons,text="Сохранить в БД",command=self.save)
+        self.save_btn.pack(side="left",padx=3)
+        self.next_btn=ttk.Button(buttons,text="Следующая →",command=self.next)
+        self.next_btn.pack(side="left",padx=3)
+        ttk.Label(self,textvariable=self.status,padding=6).pack(fill="x")
+        self.update_count()
+
+    def mark_dirty(self):
+        if not self.loading and self.current is not None:
+            self.dirty=True
+
+    def modified(self,event=None):
+        if self.desc.edit_modified():
+            self.desc.edit_modified(False)
+            self.mark_dirty()
+            self.update_count()
+
+    def update_count(self):
+        self.count.set(f"{len(self.desc.get('1.0','end-1c'))} символов | цель: 2000")
+
+    def allow_leave(self):
+        return not self.busy and (not self.dirty or messagebox.askyesno("Несохраненные изменения","Отбросить несохраненные изменения?"))
+
+    def open_db(self):
+        if not self.allow_leave():
+            return
+        path=filedialog.askopenfilename(filetypes=[("SQLite","*.sqlite *.sqlite3 *.db"),("Все файлы","*.*")])
+        if not path:
+            return
+        try:
+            with connect(path,True) as c:
+                rows=c.execute("SELECT id,title,description,image,preview,audio_description FROM panoramas ORDER BY id").fetchall()
+            self.db=path
+            self.path.set(path)
+            self.rows=rows
+            self.current=None
+            self.dirty=False
+            self.backup_done=False
+            self.image_token+=1
+            self.picture.configure(image="",text="Выберите панораму")
+            self.loading=True
+            self.name.set("")
+            self.desc.delete("1.0","end")
+            self.desc.edit_modified(False)
+            self.topic.delete("1.0","end")
+            self.loading=False
+            self.filter()
+        except Exception as e:
+            messagebox.showerror("База",str(e))
+
+    def filter(self):
+        if self.busy:
+            return
+        self.tree.delete(*self.tree.get_children())
+        q=self.search.get().casefold().strip()
+        for r in self.rows:
+            if q and q not in str(r["id"]) and q not in r["title"].casefold():
+                continue
+            if self.empty_only.get() and (r["description"] or "").strip():
+                continue
+            self.tree.insert("","end",iid=str(r["id"]),values=(r["id"],r["title"]))
+        self.status.set(f"Показано: {len(self.tree.get_children())} из {len(self.rows)}")
+        if self.current and self.tree.exists(str(self.current)):
+            self.tree.selection_set(str(self.current))
+
+    def select(self,event=None):
+        s=self.tree.selection()
+        if not s:
+            return
+        rid=int(s[0])
+        if rid==self.current:
+            return
+        if not self.allow_leave():
+            if self.current and self.tree.exists(str(self.current)):
+                self.tree.selection_set(str(self.current))
+            return
+        r=next(x for x in self.rows if x["id"]==rid)
+        self.current=rid
+        self.loading=True
+        self.name.set(r["title"])
+        self.desc.delete("1.0","end")
+        self.desc.insert("1.0",r["description"] or "")
+        self.desc.edit_modified(False)
+        self.topic.delete("1.0","end")
+        self.topic.insert("1.0",r["title"])
+        self.loading=False
+        self.dirty=False
+        self.update_count()
+        self.load_image(r)
+
+    def load_image(self,r):
+        self.image_token+=1
+        token=self.image_token
+        self.picture.configure(image="",text="Загрузка изображения…")
+        site=self.site.get().rstrip("/")+"/"
+        def task():
+            errors=[]
+            for path in dict.fromkeys([r["preview"],r["image"]]):
+                if not path:
+                    continue
+                try:
+                    url=urljoin(site,quote(path,safe=":/%?=&"))
+                    req=urllib.request.Request(url,headers={"User-Agent":"MiniVR-Editor/1.0"})
+                    with urllib.request.urlopen(req,timeout=30) as resp:
+                        data=resp.read(50*1024*1024+1)
+                    if len(data)>50*1024*1024:
+                        raise ValueError("Изображение слишком большое")
+                    with Image.open(io.BytesIO(data)) as im:
+                        im.thumbnail((900,280))
+                        pic=im.convert("RGB")
+                    self.events.put(("image",(token,pic)))
+                    return
+                except Exception as e:
+                    errors.append(str(e))
+            self.events.put(("image_error",(token,"; ".join(errors) or "Нет пути изображения")))
+        threading.Thread(target=task,daemon=True).start()
+
+    def set_busy(self,value):
+        self.busy=value
+        state="disabled" if value else "normal"
+        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry):
+            w.configure(state=state)
+        self.desc.configure(state=state)
+        self.topic.configure(state=state)
+
+    def start(self):
+        if self.current is None or self.busy:
+            return
+        title=self.name.get().strip()
+        topic=self.topic.get("1.0","end-1c").strip()
+        model=self.model.get().strip()
+        url=self.ollama.get().strip()
+        if not title or not topic or not model or not url:
+            messagebox.showwarning("Генерация","Заполните название, тему, модель и адрес Ollama")
+            return
+        if self.desc.get("1.0","end-1c").strip() and not messagebox.askyesno("Генерация","Заменить текущий текст в редакторе?"):
+            return
+        self.previous_text=self.desc.get("1.0","end-1c")
+        self.previous_dirty=self.dirty
+        self.set_busy(True)
+        def task():
+            try:
+                result=generate(url,model,title,topic,lambda k,v:self.events.put((k,v)))
+                self.events.put(("result",result))
+            except Exception as e:
+                self.events.put(("error",str(e)))
+        threading.Thread(target=task,daemon=True).start()
+
+    def write_text(self,text,append=False):
+        self.desc.configure(state="normal")
+        if not append:
+            self.desc.delete("1.0","end")
+        self.desc.insert("end",text)
+        self.desc.edit_modified(False)
+        self.desc.configure(state="disabled" if self.busy else "normal")
+        self.update_count()
+
+    def poll(self):
+        try:
+            for _ in range(150):
+                k,v=self.events.get_nowait()
+                if k=="image" and v[0]==self.image_token:
+                    self.photo=ImageTk.PhotoImage(v[1])
+                    self.picture.configure(image=self.photo,text="")
+                elif k=="image_error" and v[0]==self.image_token:
+                    self.picture.configure(text="Изображение недоступно: "+v[1][:180],image="")
+                elif k=="clear":
+                    self.write_text("")
+                elif k=="chunk":
+                    self.write_text(v,True)
+                elif k=="status":
+                    self.status.set(v)
+                elif k=="result":
+                    self.set_busy(False)
+                    self.write_text(v)
+                    self.dirty=True
+                    self.status.set(f"Готово: {len(v)} символов. Проверьте текст и сохраните.")
+                elif k=="error":
+                    self.set_busy(False)
+                    self.write_text(self.previous_text)
+                    self.dirty=self.previous_dirty
+                    self.status.set("Ошибка генерации")
+                    messagebox.showerror("Ollama",v)
+        except queue.Empty:
+            pass
+        self.after(80,self.poll)
+
+    def save(self):
+        if not self.db or self.current is None or self.busy:
+            return False
+        title=self.name.get().strip()
+        text=self.desc.get("1.0","end-1c").strip()
+        if not title:
+            messagebox.showwarning("Сохранение","Название не может быть пустым")
+            return False
+        if not 1800<=len(text)<=2200 and not messagebox.askyesno("Объем текста",f"Сейчас {len(text)} символов. Сохранить?"):
+            return False
+        try:
+            with connect(self.db) as con:
+                if not self.backup_done:
+                    backup=self.db+"."+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".bak"
+                    with sqlite3.connect(backup) as dest:
+                        con.backup(dest)
+                    self.backup_done=True
+                if self.sync_audio.get():
+                    cur=con.execute("UPDATE panoramas SET title=?,description=?,audio_description=? WHERE id=?",(title,text,text,self.current))
+                else:
+                    cur=con.execute("UPDATE panoramas SET title=?,description=? WHERE id=?",(title,text,self.current))
+                if cur.rowcount!=1:
+                    raise RuntimeError("Панорама не найдена")
+                rows=con.execute("SELECT id,title,description,image,preview,audio_description FROM panoramas ORDER BY id").fetchall()
+            self.rows=rows
+            self.dirty=False
+            if self.tree.exists(str(self.current)):
+                self.tree.item(str(self.current),values=(self.current,title))
+            self.status.set(f"ID {self.current}: сохранено в SQLite")
+            return True
+        except Exception as e:
+            messagebox.showerror("Сохранение",str(e))
+            return False
+
+    def next(self):
+        ids=list(self.tree.get_children())
+        if not ids or self.busy:
+            return
+        current=str(self.current)
+        i=ids.index(current)+1 if current in ids else 0
+        if i<len(ids):
+            self.tree.selection_set(ids[i])
+            self.tree.see(ids[i])
+
+    def close(self):
+        if self.busy:
+            if not messagebox.askyesno("Выход","Прервать генерацию и закрыть приложение?"):
+                return
+        elif not self.allow_leave():
+            return
+        self.destroy()
+
+if __name__=="__main__":
+    App().mainloop()
