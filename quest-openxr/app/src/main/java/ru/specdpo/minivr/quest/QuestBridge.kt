@@ -404,6 +404,93 @@ object QuestBridge {
         }
         out.toFloatArray()
     }.getOrDefault(FloatArray(0))
+    private fun motionSettings(index:Int,scene:Int,tour:Boolean):JSONObject =
+        (if(tour)tourScene(index,scene)?.second else panoramaDetailForIndex(index))?.optJSONObject("effects")?:JSONObject()
+    @JvmStatic fun motionParams(index:Int,scene:Int,tour:Boolean):FloatArray {
+        val fx=motionSettings(index,scene,tour)
+        fun amount(key:String,d:Double)=fx.optDouble(key,d).toFloat().coerceIn(0f,100f)/100f
+        fun speed(key:String,d:Double=1.0)=fx.optDouble(key,d).toFloat().coerceIn(.05f,5f)
+        val water=fx.optBoolean("parallaxWaterMotion")||fx.optBoolean("liveWater")||fx.optBoolean("riverFlow")||fx.optBoolean("waterfallFlow")
+        return floatArrayOf(if(water)amount("parallaxWaterStrength",45.0)else 0f,speed("parallaxWaterSpeed"),
+            if(fx.optBoolean("parallaxMicroMotion"))amount("parallaxMicroMotionStrength",60.0)else 0f,speed("parallaxMicroMotionSpeed"),
+            Math.toRadians(fx.optDouble("waterYaw",0.0)).toFloat(),Math.toRadians(fx.optDouble("waterPitch",-35.0)).toFloat(),
+            Math.toRadians(fx.optDouble("waterRadius",20.0).coerceIn(2.0,70.0)).toFloat(),
+            if(fx.optBoolean("liveWater"))amount("waterShimmer",35.0)else 0f,
+            if(fx.optBoolean("riverFlow"))amount("riverIntensity",65.0)*amount("riverOpacity",100.0)else 0f,speed("riverSpeed"),
+            if(fx.optBoolean("waterfallFlow"))amount("waterfallIntensity",75.0)*amount("waterfallOpacity",100.0)else 0f,speed("waterfallSpeed",1.4))
+    }
+    @JvmStatic fun motionMask(index:Int,scene:Int,tour:Boolean,kind:Int):Bitmap? {
+        val fx=motionSettings(index,scene,tour)
+        return when(kind){
+            0->decodeMask(fx,"parallaxWaterMask")?:polygonMask(fx,"water")
+            1->decodeMask(fx,"parallaxFoliageMask")?:polygonMask(fx,"vegetation")
+            2->polygonMask(fx,"river")
+            3->polygonMask(fx,"waterfall")
+            else->null
+        }
+    }
+        fun decodeMask(settings: JSONObject, name: String): Bitmap? {
+            val encoded = settings.optString(name)
+            if (!encoded.startsWith("data:image/png;base64,") || encoded.length > 300_000) return null
+            return runCatching {
+                val bytes = android.util.Base64.decode(encoded.substringAfter(','), android.util.Base64.DEFAULT)
+                if (bytes.size > 225_000) return@runCatching null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?.takeIf { it.width == 512 && it.height == 256 }
+            }.getOrNull()
+        }
+
+        /** Rasterize the polygon masks authored in the browser panorama editor. */
+        fun polygonMask(settings: JSONObject, kind: String): Bitmap? {
+            val masks = settings.optJSONObject("masks")
+            val polygons = when (kind) {
+                "water" -> listOfNotNull(masks?.optJSONArray("water"), masks?.optJSONArray("river"),
+                    masks?.optJSONArray("waterfall"), settings.optJSONArray("waterPolygon"))
+                "surface" -> listOfNotNull(masks?.optJSONArray("water"), settings.optJSONArray("waterPolygon"))
+                "river", "waterfall", "sky", "light", "bubbles", "steam", "floating" ->
+                    listOfNotNull(masks?.optJSONArray(kind))
+                "vegetation" -> listOfNotNull(masks?.optJSONArray("vegetation"))
+                else -> emptyList()
+            }
+            if (polygons.isEmpty()) return null
+            val result = Bitmap.createBitmap(512, 256, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(result)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+            var drawn = false
+            for (polygon in polygons) {
+                if (polygon.length() !in 3..80) continue
+                val coords = mutableListOf<Pair<Float, Float>>()
+                for (i in 0 until polygon.length()) {
+                    val point = polygon.optJSONArray(i) ?: continue
+                    if (point.length() != 2) continue
+                    val yaw = point.optDouble(0, Double.NaN)
+                    val pitch = point.optDouble(1, Double.NaN)
+                    if (!yaw.isFinite() || !pitch.isFinite()) continue
+                    var x = ((yaw + 180.0) / 360.0 * 512.0).toFloat()
+                    if (coords.isNotEmpty()) {
+                        val previous = coords.last().first
+                        while (x - previous > 256f) x -= 512f
+                        while (previous - x > 256f) x += 512f
+                    }
+                    coords.add(x to ((90.0 - pitch) / 180.0 * 256.0).toFloat())
+                }
+                if (coords.size < 3) continue
+                val path = android.graphics.Path().apply {
+                    moveTo(coords[0].first, coords[0].second)
+                    for (i in 1 until coords.size) lineTo(coords[i].first, coords[i].second)
+                    close()
+                }
+                for (shift in -1..1) {
+                    canvas.save()
+                    canvas.translate(shift * 512f, 0f)
+                    canvas.drawPath(path, paint)
+                    canvas.restore()
+                }
+                drawn = true
+            }
+            if (!drawn) { result.recycle(); return null }
+            return result
+        }
     private fun panoramaDetailForIndex(index:Int):JSONObject? {
         val ids=panoramaIds();if(ids.isEmpty())return null
         return panoramaJson(ids[Math.floorMod(index,ids.size)])
