@@ -5,19 +5,24 @@ let tracks=[];try{tracks=JSON.parse(data.textContent)}catch(e){console.warn('Mus
 if(!tracks.length)return;
 const KEY='minivr:music:v2',title=root.querySelector('.music-title'),artist=root.querySelector('.music-artist'),toggle=root.querySelector('.music-toggle');
 // Voice-over belongs to a tour scene. Keep music playing, just duck its level.
-const normalVolume=audio.volume;
-function applyNarrationDucking(active){audio.volume=active?normalVolume*.18:normalVolume}
+let normalVolume=audio.volume;
+const list=root.querySelector(".music-list"),volume=root.querySelector(".music-volume");
+if(list)tracks.forEach((t,i)=>list.add(new Option(t.title,i)));
+let voiceActive=!!window.__minivrVoiceActive;
+function applyNarrationDucking(active){voiceActive=active;audio.volume=active?normalVolume*.18:normalVolume}
+volume?.addEventListener("input",()=>{normalVolume=Number(volume.value)/100;applyNarrationDucking(voiceActive)});
+list?.addEventListener("change",()=>load(Number(list.value),true));
 applyNarrationDucking(!!window.__minivrVoiceActive);
 window.addEventListener('minivr:narration-active',event=>applyNarrationDucking(!!event.detail?.active));
 let index=0,wantsPlay=false,restoring=false;
 let state={};try{state=JSON.parse(sessionStorage.getItem(KEY)||'{}')}catch(e){}
 index=Math.max(0,tracks.findIndex(t=>t.file_path===state.file_path));if(index<0)index=0;
 function save(){try{sessionStorage.setItem(KEY,JSON.stringify({file_path:tracks[index].file_path,time:audio.currentTime||0,playing:!audio.paused||wantsPlay,updated:Date.now()}))}catch(e){}}
-function load(i,play=false,time=0){index=(i+tracks.length)%tracks.length;audio.src=tracks[index].file_path;title.textContent=tracks[index].title;artist.textContent=tracks[index].artist||'MiniVR';wantsPlay=play;if(time>0){audio.addEventListener('loadedmetadata',function seek(){audio.removeEventListener('loadedmetadata',seek);if(Number.isFinite(audio.duration))audio.currentTime=Math.min(time,Math.max(0,audio.duration-.25))},{once:true})}if(play)audio.play().catch(()=>{toggle.textContent='▶'});save()}
+function load(i,play=false,time=0){index=(i+tracks.length)%tracks.length;audio.src=tracks[index].file_path;if(list)list.value=String(index);title.textContent=tracks[index].title;artist.textContent=tracks[index].artist||'MiniVR';wantsPlay=play;if(time>0){audio.addEventListener('loadedmetadata',function seek(){audio.removeEventListener('loadedmetadata',seek);if(Number.isFinite(audio.duration))audio.currentTime=Math.min(time,Math.max(0,audio.duration-.25))},{once:true})}if(play)audio.play().catch(()=>{toggle.textContent='▶'});save()}
 toggle.addEventListener('click',()=>{if(audio.paused){wantsPlay=true;audio.play().catch(()=>{})}else{wantsPlay=false;audio.pause()}save()});
 root.querySelector('.music-prev').addEventListener('click',()=>load(index-1,true));
 root.querySelector('.music-next').addEventListener('click',()=>load(index+1,true));
-root.querySelector('.music-minimize')?.addEventListener('click',()=>{root.classList.toggle('minimized');root.querySelector('.music-meta').style.display=root.classList.contains('minimized')?'none':''});
+root.querySelector('.music-minimize')?.addEventListener('click',()=>{root.classList.toggle('minimized');root.querySelector('.music-minimize').textContent=root.classList.contains('minimized')?'♫':'−'});
 audio.addEventListener('ended',()=>load(index+1,true));
 audio.addEventListener('play',()=>{wantsPlay=true;toggle.textContent='❚❚';save()});
 audio.addEventListener('pause',()=>{toggle.textContent='▶';save()});
@@ -32,7 +37,7 @@ window.addEventListener('minivr:scene-music',e=>{
  if(i>=0&&i!==index)load(i,true,0);
  // A scene without its own soundtrack inherits the current global playlist.
  // Only an explicit positive track id may switch the background music.
- else if(trackId>0){audio.pause();wantsPlay=false;toggle.textContent='▶'}
+ 
 });
 if(state.playing){const retry=()=>{if(wantsPlay&&audio.paused)audio.play().catch(()=>{});document.removeEventListener('pointerdown',retry)};document.addEventListener('pointerdown',retry,{once:true})}
 })();
