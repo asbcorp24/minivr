@@ -111,6 +111,7 @@ class App(tk.Tk):
             ttk.Entry(top,textvariable=var).grid(row=i,column=1,sticky="ew",padx=5,pady=2)
         self.open_btn = ttk.Button(top,text="Открыть базу",command=self.open_db)
         self.open_btn.grid(row=0,column=2)
+        ttk.Button(top,text="Озвучивание экскурсий",command=self.open_tour_audio).grid(row=1,column=2,rowspan=2,padx=5)
         split = ttk.Panedwindow(self,orient="horizontal")
         split.pack(fill="both",expand=True,padx=8,pady=5)
         left = ttk.Frame(split,width=300)
@@ -157,6 +158,13 @@ class App(tk.Tk):
         self.next_btn.pack(side="left",padx=3)
         ttk.Label(self,textvariable=self.status,padding=6).pack(fill="x")
         self.update_count()
+
+    def open_tour_audio(self):
+        from tour_audio import TourAudio
+        if getattr(self,"tour_audio",None) is not None and self.tour_audio.winfo_exists():
+            self.tour_audio.lift()
+            return
+        self.tour_audio=TourAudio(self)
 
     def mark_dirty(self):
         if not self.loading and self.current is not None:
