@@ -45,30 +45,42 @@ object QuestBridge {
         }.start()
     }
 
+    private val sceneToken = ThreadLocal<Int>()
+    private val activeConnections = ConcurrentHashMap<HttpURLConnection,Int>()
+    private val cancelWorkers = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private fun checkGeneration(token:Int?) {
+        if(Thread.currentThread().isInterrupted || (token!=null && generation.get()!=token))
+            throw java.io.InterruptedIOException("Scene cancelled")
+    }
     private fun get(url: URL): ByteArray {
+        val token=sceneToken.get()
+        val attempts=if(url.path.contains("/tiles/") && url.path.endsWith(".jpg")) 2 else 3
         var failure: java.io.IOException? = null
-        for (attempt in 1..3) {
-            try { return getOnce(url) }
+        for (attempt in 1..attempts) {
+            checkGeneration(token)
+            try { return getOnce(url,token) }
             catch (e: java.io.IOException) {
+                checkGeneration(token)
                 failure=e
-                android.util.Log.w("MiniVRQuest","Network attempt $attempt/3 ${url.path}?${url.query.orEmpty()}: ${e.message}")
-                if(attempt<3) Thread.sleep(500L*attempt)
+                android.util.Log.w("MiniVRQuest","Network attempt $attempt/$attempts ${url.path}?${url.query.orEmpty()}: ${e.message}")
+                if(attempt<attempts) Thread.sleep(350L*attempt)
             }
         }
         throw failure ?: java.io.IOException("Network error")
     }
-    private fun getOnce(url: URL): ByteArray {
+    private fun getOnce(url: URL, token:Int?): ByteArray {
         require(url.protocol == "https") { "MiniVR media must use HTTPS" }
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 10000
             readTimeout = 20000
             instanceFollowRedirects = false
             setRequestProperty("Accept", "*/*")
-            setRequestProperty("Connection", "close")
             useCaches = false
             setRequestProperty("User-Agent", "MiniVR-Quest/0.1")
         }
+        if(token!=null)activeConnections[connection]=token
         try {
+            checkGeneration(token)
             val code = connection.responseCode
             android.util.Log.i("MiniVRQuest", "HTTP $code ${url.host}${url.path}?${url.query.orEmpty()} type=${connection.contentType}")
             check(code == 200) { "HTTP $code ${connection.responseMessage}" }
@@ -77,6 +89,7 @@ object QuestBridge {
                 val buffer = ByteArray(64 * 1024)
                 var total = 0
                 while (true) {
+                    checkGeneration(token)
                     val n = input.read(buffer)
                     if (n < 0) break
                     total += n
@@ -86,6 +99,7 @@ object QuestBridge {
                 output.toByteArray()
             }
         } finally {
+            activeConnections.remove(connection)
             connection.disconnect()
         }
     }
@@ -192,7 +206,7 @@ object QuestBridge {
     private val mediaLock=Any()
     private val generation=java.util.concurrent.atomic.AtomicInteger()
     private val mediaWorkers=java.util.concurrent.Executors.newFixedThreadPool(3)
-    private val tileWorkers=java.util.concurrent.Executors.newFixedThreadPool(4)
+    private val tileWorkers=java.util.concurrent.Executors.newFixedThreadPool(2)
     private fun tileLevel(context:Context,manifest:String,level:JSONObject,size:Int,token:Int):Bitmap? {
         val w=level.optInt("width");val h=level.optInt("height")
         val cols=level.optInt("cols");val rows=level.optInt("rows");val n=level.optInt("level",-1)
@@ -203,21 +217,28 @@ object QuestBridge {
         try {
             // Bounded batches avoid retaining an entire level of decoded tiles in memory.
             for(y in 0 until rows){
-                for(start in 0 until cols step 4){
+                for(start in 0 until cols step 2){
                     if(generation.get()!=token)throw java.io.IOException("Cancelled")
-                    val tasks=(start until minOf(cols,start+4)).map{x->
+                    val tasks=(start until minOf(cols,start+2)).map{x->
                         tileWorkers.submit<Bitmap?> {
-                            if(generation.get()!=token)null else {
+                            sceneToken.set(token)
+                            try {
+                                checkGeneration(token)
                                 val url=manifest.substringBeforeLast('/')+"/$n/${x}_${y}.jpg"
                                 val key="tile-"+java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString(""){"%02x".format(it)}+".jpg"
                                 downloadBitmap(context,url,key)
-                            }
+                            } finally {sceneToken.remove()}
                         }
                     }
+                    var failure:Exception?=null
                     for((offset,task) in tasks.withIndex()){
-                        val tile=task.get()?:throw java.io.IOException("Missing tile")
-                        canvas.drawBitmap(tile,((start+offset)*size).toFloat(),(y*size).toFloat(),null);tile.recycle()
+                        try {
+                            val tile=task.get()?:throw java.io.IOException("Missing tile")
+                            try {checkGeneration(token);canvas.drawBitmap(tile,((start+offset)*size).toFloat(),(y*size).toFloat(),null)}
+                            finally {tile.recycle()}
+                        } catch(e:Exception){if(failure==null)failure=e}
                     }
+                    failure?.let{throw it}
                 }
             }
             return result
@@ -232,12 +253,13 @@ object QuestBridge {
         }
     }
     @JvmStatic fun requestMedia(context:Context,index:Int,scene:Int,tour:Boolean):Boolean {
-        if(!mediaLoading.compareAndSet(false,true))return false
-        val token=generation.incrementAndGet()
+        val token=synchronized(mediaLock){if(!mediaLoading.compareAndSet(false,true))return false;generation.incrementAndGet()}
+        cancelWorkers.execute {activeConnections.entries.filter{it.value!=token && it.value!=generation.get()}.forEach{runCatching{it.key.disconnect()}}}
         synchronized(mediaLock){prepared?.image?.recycle();prepared?.depth?.recycle();prepared=null;depthReady=false}
         lastLoadError="Загрузка панорамы…";depthStatus="3D: загрузка";sceneStrength=.75f;sceneNonlinear=.5f
         val app=context.applicationContext
         mediaWorkers.execute {
+            sceneToken.set(token)
             var shown=false
             try{
                 val detail=if(tour)tourScene(index,scene)?.second else panoramaDetailForIndex(index)
@@ -245,7 +267,10 @@ object QuestBridge {
                 val fx=detail.optJSONObject("effects")?:JSONObject()
                 sceneStrength=(fx.optDouble("parallaxStrength",75.0)/100.0).toFloat().coerceIn(0f,1f)
                 sceneNonlinear=if(fx.optBoolean("parallaxNonlinear",true))(fx.optDouble("parallaxNonlinearStrength",50.0)/100.0).toFloat().coerceIn(0f,1f)else 0f
+                val loadDepth = {
                 mediaWorkers.execute {
+                    sceneToken.set(token)
+                    try {
                     val depth=runCatching{fetchCatalogDepthMap(app,index,scene,tour)}.onFailure{android.util.Log.w("MiniVRQuest","Depth unavailable",it)}.getOrNull()
                     synchronized(mediaLock){
                         if(generation.get()==token){
@@ -255,7 +280,10 @@ object QuestBridge {
                             depthReady=true
                         }else depth?.recycle()
                     }
+                    } finally {sceneToken.remove()}
                 }
+                }
+                var depthScheduled=false
                 val manifest=detail.optString("tiles_manifest")
                 if(manifest.isNotBlank()&&manifest!="null"){
                     runCatching {
@@ -265,19 +293,24 @@ object QuestBridge {
                         for(level in sorted){
                             if(generation.get()!=token)break
                             val image=tileLevel(app,manifest,level,data.optInt("tileSize",512),token)?:continue
-                            offer(token,index,scene,tour,image);shown=true
-                            mediaLoading.set(false)
-                            lastLoadError="Качество: ${level.optInt("width")} px"
+                            synchronized(mediaLock){
+                                if(generation.get()!=token){image.recycle();return@runCatching}
+                                offer(token,index,scene,tour,image);shown=true
+                                mediaLoading.set(false)
+                                lastLoadError="Качество: ${level.optInt("width")} px"
+                            }
+                            if(!depthScheduled){depthScheduled=true;loadDepth()}
                         }
-                    }.onFailure{android.util.Log.w("MiniVRQuest","Tile level failed",it)}
+                    }.onFailure{if(generation.get()==token)android.util.Log.w("MiniVRQuest","Tile level failed; retaining available image",it)}
                 }
                 if(!shown&&generation.get()==token){
                     val image=loadSelectedBitmap(app,index,scene,tour)
                     if(image!=null){offer(token,index,scene,tour,image);shown=true}
                 }
+                if(generation.get()==token && shown && !depthScheduled)loadDepth()
                 if(generation.get()==token)lastLoadError=if(shown)"" else "Изображение недоступно"
             }catch(e:Exception){if(generation.get()==token){lastLoadError="Ошибка: "+(e.message?:e.javaClass.simpleName);android.util.Log.e("MiniVRQuest",lastLoadError,e)}}
-            finally{if(generation.get()==token)mediaLoading.set(false)}
+            finally{sceneToken.remove();synchronized(mediaLock){if(generation.get()==token)mediaLoading.set(false)}}
         }
         return true
     }
