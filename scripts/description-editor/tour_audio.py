@@ -14,9 +14,9 @@ class TourAudio(tk.Toplevel):
         super().__init__(parent)
         self.title("MiniVR — Озвучивание экскурсий")
         self.geometry("1100x850")
-        self.site=tk.StringVar(value=parent.site.get())
-        self.user=tk.StringVar(value="admin")
-        self.password=tk.StringVar()
+        self.site=tk.StringVar(value=parent.base or parent.site.get())
+        self.user=tk.StringVar(value=parent.user.get())
+        self.password=tk.StringVar(value=parent.password.get())
         self.key=tk.StringVar()
         self.folder=tk.StringVar()
         self.voice=tk.StringVar(value="filipp")
@@ -39,6 +39,8 @@ class TourAudio(tk.Toplevel):
         self.build()
         self.after(100,self.poll)
         self.protocol("WM_DELETE_WINDOW",self.close)
+        if parent.session is not None:
+            self.after(100,self.connect_site)
 
     def build(self):
         f=ttk.Frame(self,padding=10);f.pack(fill="x")
