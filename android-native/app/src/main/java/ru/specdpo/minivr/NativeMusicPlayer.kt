@@ -18,6 +18,8 @@ class NativeMusicPlayer(private val resolve: (String?) -> String?) {
         if (index >= tracks.size) { stop(); index = -1 }
     }
 
+    fun playlist(): List<MusicTrack> = tracks.toList()
+    fun playTrack(id:Int) { val i=tracks.indexOfFirst { it.id==id }; if(i>=0)load(i,true) }
     fun currentTitle(): String = if (index in tracks.indices) tracks[index].title else "Музыка"
     fun hasTracks(): Boolean = tracks.isNotEmpty()
     fun isPlayingRequested(): Boolean = wantsPlay
