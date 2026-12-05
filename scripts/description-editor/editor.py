@@ -1,8 +1,7 @@
 """MiniVR educational description editor. Python 3.10+, Pillow."""
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
-from pathlib import Path
-import sqlite3
+from tkinter import ttk, messagebox
+import requests
 import urllib.request
 from urllib.parse import urljoin, quote
 import json
@@ -10,7 +9,6 @@ import io
 import re
 import queue
 import threading
-from datetime import datetime
 from PIL import Image, ImageTk
 
 MODEL = "oxw/saiga_yandexgpt_8b:q4_k_m"
@@ -22,12 +20,6 @@ SYSTEM = """Ты автор увлекательных образователь�
 Расшифровывай термины. Не выдумывай факты и детали изображения, не выдавай догадки за факты.
 Без заголовков, Markdown, списков, служебных комментариев и опасных инструкций.
 Только готовый текст для чтения или озвучивания, разделенный на абзацы."""
-
-def connect(path, readonly=False):
-    uri = Path(path).resolve().as_uri() + ("?mode=ro" if readonly else "?mode=rw")
-    con = sqlite3.connect(uri, uri=True, timeout=15)
-    con.row_factory = sqlite3.Row
-    return con
 
 def generate(url, model, title, topic, emit):
     prompt = f"Название: {title}\nТема и пожелания автора: {topic}\nНапиши около 2000 символов."
@@ -78,26 +70,28 @@ class App(tk.Tk):
         self.title("MiniVR — редактор образовательных описаний")
         self.geometry("1400x920")
         self.minsize(950,650)
-        self.path = tk.StringVar(value="minivr.sqlite")
+        self.user = tk.StringVar(value="admin")
+        self.password = tk.StringVar()
+        self.session = None
+        self.base = None
+        self.csrf = ""
         self.site = tk.StringVar(value="https://vr.specdpo.ru")
         self.ollama = tk.StringVar(value="http://127.0.0.1:11434")
         self.model = tk.StringVar(value=MODEL)
         self.search = tk.StringVar()
         self.name = tk.StringVar()
-        self.status = tk.StringVar(value="Откройте SQLite")
+        self.status = tk.StringVar(value="Подключитесь к сайту")
         self.count = tk.StringVar()
         self.sync_audio = tk.BooleanVar(value=False)
         self.empty_only = tk.BooleanVar(value=False)
         self.events = queue.Queue()
         self.rows = []
         self.current = None
-        self.db = None
         self.busy = False
         self.dirty = False
         self.loading = False
         self.image_token = 0
         self.photo = None
-        self.backup_done = False
         self.build()
         self.after(80,self.poll)
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -106,11 +100,12 @@ class App(tk.Tk):
         top = ttk.Frame(self,padding=8)
         top.pack(fill="x")
         top.columnconfigure(1,weight=1)
-        for i,(label,var) in enumerate([("SQLite",self.path),("Сайт",self.site),("Ollama URL",self.ollama),("Модель",self.model)]):
+        for i,(label,var) in enumerate([("Сайт",self.site),("Логин",self.user),("Пароль",self.password),("Ollama URL",self.ollama),("Модель",self.model)]):
             ttk.Label(top,text=label).grid(row=i,column=0,sticky="w")
-            ttk.Entry(top,textvariable=var).grid(row=i,column=1,sticky="ew",padx=5,pady=2)
-        self.open_btn = ttk.Button(top,text="Открыть базу",command=self.open_db)
+            ttk.Entry(top,textvariable=var,show="*" if var is self.password else "").grid(row=i,column=1,sticky="ew",padx=5,pady=2)
+        self.open_btn = ttk.Button(top,text="Подключиться / обновить",command=self.open_db)
         self.open_btn.grid(row=0,column=2)
+        ttk.Button(top,text="Озвучивание экскурсий",command=self.open_tour_audio).grid(row=1,column=2,rowspan=2,padx=5)
         split = ttk.Panedwindow(self,orient="horizontal")
         split.pack(fill="both",expand=True,padx=8,pady=5)
         left = ttk.Frame(split,width=300)
@@ -151,12 +146,19 @@ class App(tk.Tk):
         buttons.pack(fill="x",pady=4)
         self.gen_btn=ttk.Button(buttons,text="Генерировать / заново",command=self.start)
         self.gen_btn.pack(side="left",padx=3)
-        self.save_btn=ttk.Button(buttons,text="Сохранить в БД",command=self.save)
+        self.save_btn=ttk.Button(buttons,text="Сохранить на сайте",command=self.save)
         self.save_btn.pack(side="left",padx=3)
         self.next_btn=ttk.Button(buttons,text="Следующая →",command=self.next)
         self.next_btn.pack(side="left",padx=3)
         ttk.Label(self,textvariable=self.status,padding=6).pack(fill="x")
         self.update_count()
+
+    def open_tour_audio(self):
+        from tour_audio import TourAudio
+        if getattr(self,"tour_audio",None) is not None and self.tour_audio.winfo_exists():
+            self.tour_audio.lift()
+            return
+        self.tour_audio=TourAudio(self)
 
     def mark_dirty(self):
         if not self.loading and self.current is not None:
@@ -174,32 +176,54 @@ class App(tk.Tk):
     def allow_leave(self):
         return not self.busy and (not self.dirty or messagebox.askyesno("Несохраненные изменения","Отбросить несохраненные изменения?"))
 
+    @staticmethod
+    def response(r):
+        try:
+            data=r.json()
+        except ValueError:
+            raise RuntimeError(f"HTTP {r.status_code}: сервер не вернул JSON. Проверьте обновление сайта.")
+        if not r.ok or data.get("error"):
+            raise RuntimeError(data.get("error") or f"HTTP {r.status_code}")
+        return data
+
     def open_db(self):
         if not self.allow_leave():
             return
-        path=filedialog.askopenfilename(filetypes=[("SQLite","*.sqlite *.sqlite3 *.db"),("Все файлы","*.*")])
-        if not path:
+        base=self.site.get().strip().rstrip("/")
+        if not base.startswith("https://"):
+            messagebox.showwarning("Сайт","Используйте HTTPS")
             return
-        try:
-            with connect(path,True) as c:
-                rows=c.execute("SELECT id,title,description,image,preview,audio_description FROM panoramas ORDER BY id").fetchall()
-            self.db=path
-            self.path.set(path)
-            self.rows=rows
-            self.current=None
-            self.dirty=False
-            self.backup_done=False
-            self.image_token+=1
-            self.picture.configure(image="",text="Выберите панораму")
-            self.loading=True
-            self.name.set("")
-            self.desc.delete("1.0","end")
-            self.desc.edit_modified(False)
-            self.topic.delete("1.0","end")
-            self.loading=False
-            self.filter()
-        except Exception as e:
-            messagebox.showerror("База",str(e))
+        user,password=self.user.get(),self.password.get()
+        self.set_busy(True)
+        self.status.set("Загрузка панорам с сайта…")
+        def task():
+            session=requests.Session()
+            try:
+                session.post(base+"/admin/",data={"user":user,"pass":password},timeout=30,allow_redirects=False)
+                d=self.response(session.get(base+"/admin/desktop-description.php",timeout=40,allow_redirects=False))
+                self.events.put(("connected",(session,base,d)))
+            except Exception as e:
+                session.close()
+                self.events.put(("remote_error",str(e)))
+        threading.Thread(target=task,daemon=True).start()
+
+    def connected(self,value):
+        session,base,d=value
+        if self.session:self.session.close()
+        self.session,self.base,self.csrf=session,base,d["csrf"]
+        self.rows=d["panoramas"]
+        self.current=None
+        self.dirty=False
+        self.image_token+=1
+        self.picture.configure(image="",text="Выберите панораму")
+        self.loading=True
+        self.name.set("")
+        self.desc.delete("1.0","end")
+        self.desc.edit_modified(False)
+        self.topic.delete("1.0","end")
+        self.loading=False
+        self.filter()
+        self.update_count()
 
     def filter(self):
         if self.busy:
@@ -245,7 +269,7 @@ class App(tk.Tk):
         self.image_token+=1
         token=self.image_token
         self.picture.configure(image="",text="Загрузка изображения…")
-        site=self.site.get().rstrip("/")+"/"
+        site=(self.base or self.site.get()).rstrip("/")+"/"
         def task():
             errors=[]
             for path in dict.fromkeys([r["preview"],r["image"]]):
@@ -317,6 +341,16 @@ class App(tk.Tk):
                     self.picture.configure(image=self.photo,text="")
                 elif k=="image_error" and v[0]==self.image_token:
                     self.picture.configure(text="Изображение недоступно: "+v[1][:180],image="")
+                elif k=="connected":
+                    self.set_busy(False)
+                    self.connected(v)
+                elif k=="remote_error":
+                    self.set_busy(False)
+                    self.status.set("Ошибка сайта: "+v)
+                    messagebox.showerror("Сайт",v)
+                elif k=="remote_saved":
+                    self.set_busy(False)
+                    self.saved(v)
                 elif k=="clear":
                     self.write_text("")
                 elif k=="chunk":
@@ -339,7 +373,7 @@ class App(tk.Tk):
         self.after(80,self.poll)
 
     def save(self):
-        if not self.db or self.current is None or self.busy:
+        if not self.session or self.current is None or self.busy:
             return False
         title=self.name.get().strip()
         text=self.desc.get("1.0","end-1c").strip()
@@ -348,29 +382,30 @@ class App(tk.Tk):
             return False
         if not 1800<=len(text)<=2200 and not messagebox.askyesno("Объем текста",f"Сейчас {len(text)} символов. Сохранить?"):
             return False
-        try:
-            with connect(self.db) as con:
-                if not self.backup_done:
-                    backup=self.db+"."+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".bak"
-                    with sqlite3.connect(backup) as dest:
-                        con.backup(dest)
-                    self.backup_done=True
-                if self.sync_audio.get():
-                    cur=con.execute("UPDATE panoramas SET title=?,description=?,audio_description=? WHERE id=?",(title,text,text,self.current))
-                else:
-                    cur=con.execute("UPDATE panoramas SET title=?,description=? WHERE id=?",(title,text,self.current))
-                if cur.rowcount!=1:
-                    raise RuntimeError("Панорама не найдена")
-                rows=con.execute("SELECT id,title,description,image,preview,audio_description FROM panoramas ORDER BY id").fetchall()
-            self.rows=rows
-            self.dirty=False
-            if self.tree.exists(str(self.current)):
-                self.tree.item(str(self.current),values=(self.current,title))
-            self.status.set(f"ID {self.current}: сохранено в SQLite")
-            return True
-        except Exception as e:
-            messagebox.showerror("Сохранение",str(e))
-            return False
+        old=next(r for r in self.rows if r["id"]==self.current)
+        data={"csrf":self.csrf,"id":self.current,"title":title,"description":text,
+              "sync_audio":"1" if self.sync_audio.get() else "0",
+              "old_title":old["title"],"old_description":old["description"] or "",
+              "old_audio_description":old["audio_description"] or ""}
+        self.set_busy(True)
+        self.status.set("Сохранение на сайте…")
+        def task():
+            try:
+                d=self.response(self.session.post(self.base+"/admin/desktop-description.php",data=data,timeout=40,allow_redirects=False))
+                if int(d["panorama"]["id"])!=int(data["id"]):
+                    raise RuntimeError("Сервер вернул другой ID")
+                self.events.put(("remote_saved",d["panorama"]))
+            except Exception as e:
+                self.events.put(("remote_error",str(e)))
+        threading.Thread(target=task,daemon=True).start()
+        return True
+
+    def saved(self,row):
+        self.rows=[row if r["id"]==row["id"] else r for r in self.rows]
+        self.dirty=False
+        if self.tree.exists(str(row["id"])):
+            self.tree.item(str(row["id"]),values=(row["id"],row["title"]))
+        self.status.set(f"ID {row['id']}: сохранено на сайте")
 
     def next(self):
         ids=list(self.tree.get_children())
@@ -388,6 +423,7 @@ class App(tk.Tk):
                 return
         elif not self.allow_leave():
             return
+        if self.session:self.session.close()
         self.destroy()
 
 if __name__=="__main__":
