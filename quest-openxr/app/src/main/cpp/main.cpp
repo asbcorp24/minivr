@@ -64,6 +64,8 @@ struct App {
     int activeTourIndex{0};
     float stickX{0.f},stickY{0.f},lookX{0.f},lookY{0.f};
     float lookYaw{0.f},lookPitch{0.f};
+    bool startGazePending{false};
+    XrVector2f startGaze{};
     bool grabActive{false},rayValid{false};
     XrVector3f grabDirection{},rayStart{},rayEnd{},lookMotion{};
     float grabDeltaX{0.f},grabDeltaY{0.f};
@@ -684,6 +686,24 @@ static void loadMotionEffects(App& a,int index){
     if(attached)vm->DetachCurrentThread();
     LOGI("Motion FX water=%f foliage=%f masks=%d/%d/%d/%d",a.motionParams[0],a.motionParams[2],a.motionMasks[0],a.motionMasks[1],a.motionMasks[2],a.motionMasks[3]);
 }
+static void loadStartGaze(App& a,int index){
+    a.startGazePending=false;
+    if(!a.browsingTours)return;
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){
+        auto m=env->GetStaticMethodID(bridge,"startView","(IIZ)[F");
+        auto values=m?(jfloatArray)env->CallStaticObjectMethod(bridge,m,(jint)index,(jint)a.tourSceneIndex,(jboolean)a.browsingTours):nullptr;
+        if(env->ExceptionCheck())env->ExceptionClear();
+        if(values){
+            if(env->GetArrayLength(values)==2){float v[2]{};env->GetFloatArrayRegion(values,0,2,v);a.startGaze={v[0],v[1]};a.startGazePending=true;}
+            env->DeleteLocalRef(values);
+        }
+        env->DeleteLocalRef(bridge);
+    }
+    if(attached)vm->DetachCurrentThread();
+}
 static bool updateDepthTexture(App& a, int index) {
     JavaVM* vm = a.android->activity->vm;
     JNIEnv* env = nullptr; bool attached = false;
@@ -1029,7 +1049,7 @@ static void pollMedia(App& a){
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
         if(loadPanorama(a,a.pendingIndex)){
-            if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+            if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;loadStartGaze(a,a.pendingIndex);a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
     }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
     if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
@@ -1299,6 +1319,18 @@ static void renderFrame(App& a) {
         if(!a.menuVisible&&!a.mediaPending){
             a.lookYaw-=lx*dt*1.4f;a.lookPitch+=ly*dt*1.1f;
         }else lx=ly=0.f;
+        if(a.startGazePending){
+            // The website camera uses longitude measured from +X, whereas OpenXR
+            // starts on -Z. Panorama UV longitude is measured from -Z.
+            auto forward=rotateVector(views[0].pose.orientation,{0.f,0.f,-1.f});
+            float currentYaw=std::atan2(forward.x,-forward.z);
+            float currentPitch=std::asin(std::clamp(forward.y,-1.f,1.f));
+            float targetYaw=(90.f-a.startGaze.x)*.0174532925199433f;
+            float targetPitch=a.startGaze.y*.0174532925199433f;
+            a.lookYaw=currentYaw-targetYaw;
+            a.lookPitch=targetPitch-currentPitch;
+            a.startGazePending=false;
+        }
         a.lookYaw=std::remainder(a.lookYaw,6.2831853f);
         a.lookPitch=std::clamp(a.lookPitch,-1.2f,1.2f);
         XrQuaternionf yaw{0.f,std::sin(a.lookYaw*.5f),0.f,std::cos(a.lookYaw*.5f)};
