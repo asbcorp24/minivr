@@ -55,6 +55,14 @@ if(new URLSearchParams(location.search).has('effects_debug')){
 let projection=root.dataset.projection||'360', stereoMode=root.dataset.stereo||'mono';
 const tour=Number(root.dataset.tour||0),backUrl=root.dataset.back||'/',embedToken=root.dataset.embedToken||'';let hotspotData=JSON.parse(document.querySelector('#hotspots-data')?.textContent||'[]');
 const tourData=JSON.parse(document.querySelector('#tour-data')?.textContent||'{"scenes":[],"current":-1}');
+const descriptionDialog=document.querySelector('#scene-description-dialog');
+document.querySelector('#scene-description')?.addEventListener('click',()=>{
+ if(!descriptionDialog)return;
+ descriptionDialog.querySelector('h2').textContent=tourData.title||root.dataset.title||'Описание';
+ descriptionDialog.querySelector('div').textContent=tourData.description||'Описание для этой панорамы не задано';
+ if(!descriptionDialog.open)descriptionDialog.showModal();
+});
+document.querySelector('#scene-description-close')?.addEventListener('click',()=>descriptionDialog.close());
 // Keep only compressed network assets for adjacent scenes; the GPU still owns
 // exactly one active panorama. On phones the cache is smaller and sequential.
 const preloadIsMobile=window.matchMedia('(pointer: coarse)').matches;
@@ -1555,7 +1563,7 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
  }else installPanorama(texture);
  tourData.current=nextTour.current??-1;
  applySceneStartView(nextTour.scenes?.[tourData.current]);
- tourData.title=nextTour.title||'';tourData.description=nextTour.description||'';
+ tourData.title=nextTour.title||'';tourData.description=nextTour.description||'';if(descriptionDialog?.open)descriptionDialog.close();
  guidedPoints=sceneNarrationPoints();
  guidedEnabled=!!tour&&guidedPoints.length>0;
  guidedSetup();
