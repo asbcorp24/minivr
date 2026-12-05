@@ -13,15 +13,17 @@ body:has(#viewer) #music-player{top:58px;bottom:auto;right:12px;z-index:15}
 body:has(#viewer).cardboard #music-player,body:has(#viewer).xr-presenting #music-player{display:none!important}
 @media(max-width:600px){body:has(#viewer) #music-player{top:48px;right:8px;padding:5px 8px;gap:5px;max-width:calc(100vw - 16px);border-radius:12px}body:has(#viewer) #music-player button{width:29px;height:29px}body:has(#viewer) #music-player .music-meta{max-width:105px}}
 body.music-player-hidden #music-player{display:none}
+#music-player.minimized > :not(.music-minimize){display:none!important}
+@media(max-width:600px){#music-player{flex-wrap:wrap}}
 </style>
 <div id="music-player" aria-label="Музыкальный плеер">
 <button class="music-prev" aria-label="Предыдущий трек">❮</button>
 <button class="music-toggle" aria-label="Воспроизвести">▶</button>
 <button class="music-next" aria-label="Следующий трек">❯</button>
 <div class="music-meta"><strong class="music-title"></strong><small class="music-artist"></small></div>
-<button class="music-minimize" aria-label="Свернуть плеер">−</button>
+<select class="music-list" aria-label="Выбор музыкального трека" style="max-width:140px;background:#153849;color:white"></select><input class="music-volume" aria-label="Громкость музыки" type="range" min="0" max="100" value="100" style="width:65px"><button class="music-minimize" aria-label="Свернуть плеер">−</button>
 <audio id="music-audio" preload="metadata"></audio>
 </div>
 <script type="application/json" id="music-tracks-data"><?=json_encode($miniVrTracks,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)?></script>
-<script src="/assets/music-player.js?v=<?=filemtime(__DIR__.'/assets/music-player.js')?>" defer></script>
+<script src="/assets/music-player.js?v=<?=filemtime(__DIR__.'/music-player.js')?>" defer></script>
 <?php endif; ?>
