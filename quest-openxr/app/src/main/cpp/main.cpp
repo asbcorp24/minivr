@@ -70,6 +70,13 @@ struct App {
     GLuint depthTexture{0};
     GLuint menuTexture{0};
     GLuint menuProgram{0};
+    GLuint menuMesh{0};
+    XrQuaternionf menuOrientation{0.f,0.f,0.f,1.f};
+    XrVector3f menuCenter{};
+    bool menuAnchored{false};
+    int menuLayout{0};
+    int menuCardCount{0};
+    float menuHover{0.f};
     bool hasDepthMap{false};
     bool hasMenuTexture{false};
     bool menuVisible{true};
@@ -249,8 +256,23 @@ static bool initPanoramaRenderer(App& a) {
         precision highp float;
         layout(location=0) in vec2 position;
         out vec2 uv;
-        uniform vec4 panelBounds;
-        void main(){ uv=position*0.5+0.5; gl_Position=vec4(mix(panelBounds.xy,panelBounds.zw,uv),0.0,1.0); }
+        uniform vec4 rectUv, eyeQuat, panelQuat, fov;
+        uniform vec3 eyeRelative;
+        uniform float scale, relief;
+        vec3 rot(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+        void main(){
+            vec2 p=position*.5+.5;
+            uv=mix(rectUv.xy,rectUv.zw,p);
+            float x=(uv.x-.5)*1.9*scale;
+            float y=(uv.y-.5)*.95*scale;
+            float angle=x/3.5;
+            float radius=3.5-relief;
+            vec3 local=vec3(radius*sin(angle),y,-2.5+3.5-radius*cos(angle));
+            vec3 v=rot(vec4(-eyeQuat.xyz,eyeQuat.w),rot(panelQuat,local)-eyeRelative);
+            vec4 t=tan(fov);
+            float d=-v.z;
+            gl_Position=vec4(2.*(v.x-t.x*d)/(t.y-t.x)-d,2.*(v.y-t.w*d)/(t.z-t.w)-d, d-.02,d);
+        }
     )";
     // Tessellated view patch of the equirectangular sphere. Each grid vertex is
     // reconstructed on the depth surface, translated by the tracked eye pose,
@@ -358,9 +380,18 @@ static bool initPanoramaRenderer(App& a) {
         uniform sampler2D menuImage;
         uniform vec2 cursorUv;
         uniform int showCursor;
+        uniform int layerMode;
+        uniform vec4 layerTint;
+        uniform vec4 rectUv;
         void main(){
             vec4 sampleColor = texture(menuImage, vec2(uv.x, 1.0 - uv.y));
             if (showCursor == 1) sampleColor.rgb += vec3(0.1,0.4,0.5)*exp(-distance(uv,cursorUv)*90.);
+            if(layerMode==1){color=layerTint;return;}
+            if(layerMode==2){
+                vec2 q=(uv-rectUv.xy)/(rectUv.zw-rectUv.xy);
+                float edge=min(min(q.x,1.-q.x),min(q.y,1.-q.y));
+                sampleColor.rgb+=layerTint.rgb*(layerTint.a+exp(-edge*45.)*.14);
+            }
             color = sampleColor;
         }
     )";
@@ -373,6 +404,16 @@ static bool initPanoramaRenderer(App& a) {
     glDeleteShader(menuVs); glDeleteShader(menuFs);
     GLint menuOk = 0; glGetProgramiv(a.menuProgram, GL_LINK_STATUS, &menuOk);
     if (!menuOk) { LOGE("Menu shader link failed"); return false; }
+    // A tessellated strip lets every UI surface follow the same curved geometry.
+    std::vector<float> menuVertices;
+    for(int i=0;i<=24;++i){
+        float x=-1.f+2.f*i/24.f;
+        menuVertices.insert(menuVertices.end(),{x,-1.f,x,1.f});
+    }
+    glGenBuffers(1,&a.menuMesh);
+    glBindBuffer(GL_ARRAY_BUFFER,a.menuMesh);
+    glBufferData(GL_ARRAY_BUFFER,menuVertices.size()*sizeof(float),menuVertices.data(),GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER,0);
     glGenTextures(1, &a.menuTexture);
     glBindTexture(GL_TEXTURE_2D, a.menuTexture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -638,6 +679,12 @@ static bool updateMenuTexture(App& a) {
         if (!method) LOGE("menuBitmap method not found");
         if (!bitmap) LOGE("menuBitmap returned null");
         if (bitmap) {
+            auto geometry=env->GetStaticMethodID(bridge,"menuGeometry","(IZ)I");
+            if(geometry){
+                int value=env->CallStaticIntMethod(bridge,geometry,(jint)a.selectedPanoramaIndex,(jboolean)a.browsingTours);
+                if(!env->ExceptionCheck()){a.menuLayout=value/100;a.menuCardCount=value%100;}
+            }
+            if(env->ExceptionCheck())env->ExceptionClear();
             AndroidBitmapInfo info{}; void* pixels = nullptr;
             int result=AndroidBitmap_getInfo(env, bitmap, &info);
             if(result!=ANDROID_BITMAP_RESULT_SUCCESS || info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width!=2048 || info.height!=1024) {
@@ -688,32 +735,66 @@ static void drawDiagnosticPanel(const EyeSwapchain& eye) {
     glDisable(GL_SCISSOR_TEST);
 }
 
-static constexpr float menuDistance=2.5f;
-static constexpr float menuHalfWidth=0.95f;
-static constexpr float menuHalfHeight=0.475f;
-static void drawMenu(App& a,const XrView& view,float eyeX) {
+struct MenuRect {float x,y,w,h;};
+static std::vector<MenuRect> menuCards(const App& a){
+    std::vector<MenuRect> result;
+    const int count=std::max(0,std::min(a.menuCardCount,a.menuLayout==1?8:12));
+    if(a.menuLayout==2){
+        for(int i=0;i<5;++i)result.push_back({158.f+i*166.f,6,160,32});
+        result.insert(result.end(),{{32,160,200,50},{250,160,200,50},{32,280,200,50},{250,280,200,50}});
+        return result;
+    }
+    for(int i=0;i<count;++i)result.push_back({18.f+(i%4)*249.f,(a.menuLayout==1?110.f:84.f)+(i/4)*(a.menuLayout==1?126.f:108.f),240.f,a.menuLayout==1?118.f:102.f});
+    if(a.menuLayout==1){
+        for(int i=0;i<8;++i)result.push_back({18.f+(i%4)*249.f,366.f+(i/4)*42.f,240.f,38.f});
+        result.push_back({830,6,176,32});result.push_back({18,460,125,38});result.push_back({151,460,125,38});
+    }else{
+        for(int i=0;i<5;++i)result.push_back({158.f+i*166.f,6,160,32});
+        result.push_back({18,466,90,35});result.push_back({116,466,90,35});result.push_back({214,466,135,35});
+    }
+    return result;
+}
+static bool menuContains(const MenuRect& r,float u,float v){
+    float x=u*1024.f,y=(1.f-v)*512.f;
+    return x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;
+}
+static float menuRelief(const App& a,const MenuRect& r){
+    return .045f+(a.menuCursorValid&&menuContains(r,a.menuCursor.x,a.menuCursor.y)?a.menuHover*.045f:0.f);
+}
+static void drawMenu(App& a,const XrView& view) {
+    if(!a.menuAnchored)return;
     glUseProgram(a.menuProgram);
+    auto loc=[&](const char* n){return glGetUniformLocation(a.menuProgram,n);};
     const auto& f=view.fov;
-    const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),b=std::tan(f.angleDown),t=std::tan(f.angleUp);
-    const float x0=2.f*((-menuHalfWidth*a.panelScale-eyeX)/menuDistance-l)/(r-l)-1.f;
-    const float x1=2.f*(( menuHalfWidth*a.panelScale-eyeX)/menuDistance-l)/(r-l)-1.f;
-    const float y0=2.f*(-menuHalfHeight*a.panelScale/menuDistance-b)/(t-b)-1.f;
-    const float y1=2.f*( menuHalfHeight*a.panelScale/menuDistance-b)/(t-b)-1.f;
-    glUniform4f(glGetUniformLocation(a.menuProgram,"panelBounds"),x0,y0,x1,y1);
-    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.menuTexture);
-    glUniform1i(glGetUniformLocation(a.menuProgram, "menuImage"), 0);
-    glUniform2f(glGetUniformLocation(a.menuProgram, "cursorUv"), a.menuCursor.x, a.menuCursor.y);
-    glUniform1i(glGetUniformLocation(a.menuProgram, "showCursor"), a.menuCursorValid ? 1 : 0);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glBindBuffer(GL_ARRAY_BUFFER, a.panoramaVbo);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDisableVertexAttribArray(0);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glDisable(GL_BLEND);
-    glUseProgram(0);
+    const auto& q=view.pose.orientation;
+    const auto& m=a.menuOrientation;
+    glUniform4f(loc("eyeQuat"),q.x,q.y,q.z,q.w);
+    glUniform4f(loc("panelQuat"),m.x,m.y,m.z,m.w);
+    glUniform4f(loc("fov"),f.angleLeft,f.angleRight,f.angleUp,f.angleDown);
+    glUniform3f(loc("eyeRelative"),view.pose.position.x-a.menuCenter.x,view.pose.position.y-a.menuCenter.y,view.pose.position.z-a.menuCenter.z);
+    glUniform1f(loc("scale"),a.panelScale);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,a.menuTexture);
+    glUniform1i(loc("menuImage"),0);
+    glUniform2f(loc("cursorUv"),a.menuCursor.x,a.menuCursor.y);
+    glUniform1i(loc("showCursor"),0);
+    glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    glBindBuffer(GL_ARRAY_BUFFER,a.menuMesh);glEnableVertexAttribArray(0);glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,nullptr);
+    auto surface=[&](const MenuRect& r,float relief,int mode,float tint,float alpha){
+        glUniform4f(loc("rectUv"),r.x/1024.f,1.f-(r.y+r.h)/512.f,(r.x+r.w)/1024.f,1.f-r.y/512.f);
+        glUniform1f(loc("relief"),relief);glUniform1i(loc("layerMode"),mode);
+        glUniform4f(loc("layerTint"),.22f*tint,.7f*tint,tint,alpha);
+        glDrawArrays(GL_TRIANGLE_STRIP,0,50);
+    };
+    surface({0,0,1024,512},0,0,0,0);
+    for(const auto& r:menuCards(a)){
+        bool hover=a.menuCursorValid&&menuContains(r,a.menuCursor.x,a.menuCursor.y);
+        float lift=menuRelief(a,r);
+        // Stacked curved surfaces form a visible beveled rim and a raised face.
+        surface({r.x-2,r.y-2,r.w+4,r.h+4},lift*.45f,1,.38f,1.f);
+        surface({r.x-1,r.y-1,r.w+2,r.h+2},lift*.82f,1,hover?.9f:.55f,1.f);
+        surface(r,lift,2,1.f,hover?a.menuHover*.19f:0.f);
+    }
+    glDisableVertexAttribArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_BLEND);glUseProgram(0);
 }
 
 static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffset) {
@@ -877,7 +958,7 @@ static void updateController(App& a) {
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
     if(a.mediaPending){a.grabActive=false;return;}
-    if(toggle){a.menuVisible=!a.menuVisible;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}a.tourMenu=a.menuVisible&&a.inTour;menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+    if(toggle){a.menuVisible=!a.menuVisible;a.menuAnchored=false;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}a.tourMenu=a.menuVisible&&a.inTour;menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
     a.stickX=0.f;a.stickY=0.f;
     if(!a.menuVisible){
         XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};g.action=a.thumbstickAction;g.subactionPath=a.leftHandPath;
@@ -921,7 +1002,7 @@ static void updateController(App& a) {
         }
     }
     if(!a.menuVisible||!select)return;
-    if(!a.menuCursorValid && menuCall(a,"action",11)==1)return;
+    if(!a.menuCursorValid)return;
     if(a.menuCursorValid){
         float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
         if(y>=6&&y<=38&&x>=158){int tab=(int)((x-158)/166);if(tab>=0&&tab<5){action(tab+1);return;}}
@@ -963,10 +1044,8 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
     const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
                                           XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     if ((location.locationFlags & required) != required) {a.grabActive=false;return;}
-    XrVector3f relative{location.pose.position.x-headCenter.x,
-                        location.pose.position.y-headCenter.y,
-                        location.pose.position.z-headCenter.z};
-    const XrVector3f rayOrigin = inverseRotateVector(headPose.orientation, relative);
+    (void)headPose;(void)headCenter;(void)fov;
+    
     const XrVector3f rayWorld = rotateVector(location.pose.orientation, {0.f,0.f,-1.f});
     if(!a.menuVisible){
         if(a.selectHeld && !a.mediaPending){
@@ -984,20 +1063,38 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
     a.rayStart=location.pose.position;
     a.rayEnd={a.rayStart.x+rayWorld.x*3.f,a.rayStart.y+rayWorld.y*3.f,a.rayStart.z+rayWorld.z*3.f};
     a.rayValid=true;
-    const XrVector3f rayDirection = inverseRotateVector(headPose.orientation, rayWorld);
-    if (rayDirection.z >= -0.001f) return;
-    constexpr float panelDistance = menuDistance;
-    const float t = (-panelDistance-rayOrigin.z)/rayDirection.z;
-    if (t <= 0.f) return;
-    const float x = rayOrigin.x + rayDirection.x*t;
-    const float y = rayOrigin.y + rayDirection.y*t;
-    (void)fov;
-    const float u = 0.5f+x/(2.f*menuHalfWidth*a.panelScale);
-    const float v = 0.5f+y/(2.f*menuHalfHeight*a.panelScale);
-    if (u < 0.f || u > 1.f || v < 0.f || v > 1.f) return;
-    a.rayEnd={a.rayStart.x+rayWorld.x*t,a.rayStart.y+rayWorld.y*t,a.rayStart.z+rayWorld.z*t};
-    a.menuCursor = {u,v};
-    a.menuCursorValid = true;
+    if(!a.menuAnchored)return;
+    const XrVector3f origin=inverseRotateVector(a.menuOrientation,{a.rayStart.x-a.menuCenter.x,a.rayStart.y-a.menuCenter.y,a.rayStart.z-a.menuCenter.z});
+    const XrVector3f dir=inverseRotateVector(a.menuOrientation,rayWorld);
+    // Intersect exactly the same cylindrical surfaces used by the vertex shader.
+    float best=100.f;
+    XrVector2f hit{};
+    auto intersect=[&](const MenuRect& rect,float relief){
+        float radius=3.5f-relief,oz=origin.z-1.f;
+        float aa=dir.x*dir.x+dir.z*dir.z;
+        float bb=origin.x*dir.x+oz*dir.z;
+        float cc=origin.x*origin.x+oz*oz-radius*radius;
+        float disc=bb*bb-aa*cc;
+        if(aa<1e-6f||disc<0.f)return;
+        float roots[]={(-bb-std::sqrt(disc))/aa,(-bb+std::sqrt(disc))/aa};
+        for(float t:roots){
+            if(t<=0.f||t>=best)continue;
+            float x=origin.x+dir.x*t,y=origin.y+dir.y*t,z=oz+dir.z*t;
+            float u=.5f+std::atan2(x,-z)*3.5f/(1.9f*a.panelScale);
+            float v=.5f+y/(.95f*a.panelScale);
+            if(!menuContains(rect,u,v))continue;
+            best=t;hit={u,v};
+        }
+    };
+    intersect({0,0,1024,512},0.f);
+    for(const auto& card:menuCards(a))intersect(card,.045f);
+    if(best==100.f)return;
+    a.menuCursor=hit;a.menuCursorValid=true;
+    // Re-evaluate the hovered face using its animated relief.
+    for(const auto& card:menuCards(a))if(menuContains(card,hit.x,hit.y))intersect(card,menuRelief(a,card));
+    a.menuCursor=hit;
+    a.rayEnd={a.rayStart.x+rayWorld.x*best,a.rayStart.y+rayWorld.y*best,a.rayStart.z+rayWorld.z*best};
+
 }
 
 static XrQuaternionf multiplyQuat(const XrQuaternionf& a,const XrQuaternionf& b){
@@ -1084,7 +1181,12 @@ static void renderFrame(App& a) {
         if(a.menuVisible||!a.hasDepthMap||a.mediaPending){sx=0;sy=0;}
         float stickLength=std::sqrt(sx*sx+sy*sy);
         if(stickLength>1.f){sx/=stickLength;sy/=stickLength;}
+        if(a.menuVisible&&!a.menuAnchored){
+            a.menuCenter=headCenter;a.menuOrientation=views[0].pose.orientation;a.menuAnchored=true;
+        }
+        if(!a.menuVisible)a.menuAnchored=false;
         updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
+        a.menuHover+=( (a.menuCursorValid?1.f:0.f)-a.menuHover)*(1.f-std::exp(-dt*14.f));
         float lx=std::abs(a.lookX)>.15f?a.lookX:0.f,ly=std::abs(a.lookY)>.15f?a.lookY:0.f;
         if(!a.menuVisible&&!a.mediaPending){
             a.lookYaw-=lx*dt*1.4f;a.lookPitch+=ly*dt*1.1f;
@@ -1142,8 +1244,7 @@ static void renderFrame(App& a) {
             drawPanorama(a,sceneView,shifted);
             drawEmitters(a,sceneView,shifted,(float)eye.height);
             if (a.menuVisible && a.hasMenuTexture) {
-                const XrVector3f relative{views[i].pose.position.x-headCenter.x,views[i].pose.position.y-headCenter.y,views[i].pose.position.z-headCenter.z};
-                drawMenu(a,views[i],inverseRotateVector(views[i].pose.orientation,relative).x);
+                drawMenu(a,views[i]);
             }
             else if (!a.hasPanorama) drawDiagnosticPanel(eye);
             if(a.menuVisible)drawControllerRay(a,views[i]);
@@ -1213,7 +1314,7 @@ void android_main(android_app* android) {
     app_dummy();
     App a; a.android = android;
     android->userData = &a; android->onAppCmd = handleCmd;
-    LOGI("MiniVR Quest build 0.1.8 grab and laser");
+    LOGI("MiniVR Quest build 0.1.9 spatial menu");
     // Process Android lifecycle before creating an immersive session.
     while(a.running && !android->destroyRequested && (!a.resumed || !a.windowReady)){
         int events=0;android_poll_source* source=nullptr;
@@ -1249,6 +1350,7 @@ void android_main(android_app* android) {
     if (a.depthTexture) glDeleteTextures(1, &a.depthTexture);
     if (a.menuTexture) glDeleteTextures(1, &a.menuTexture);
     if (a.menuProgram) glDeleteProgram(a.menuProgram);
+    if (a.menuMesh) glDeleteBuffers(1,&a.menuMesh);
     if (a.rayProgram) glDeleteProgram(a.rayProgram);
     if (a.panoramaVbo) glDeleteBuffers(1, &a.panoramaVbo);
     if (a.sphericalMeshVbo) glDeleteBuffers(1, &a.sphericalMeshVbo);

@@ -582,6 +582,15 @@ object QuestBridge {
         }
         return null
     }
+    // Geometry metadata uses the same page and layout as the menu texture.
+    @JvmStatic fun menuGeometry(selectedIndex:Int,isTour:Boolean):Int {
+        if(tourPanel)return 100+minOf(8,(tourRows().size-tourPage*8).coerceAtLeast(0))
+        if(settings)return 200
+        val count=visibleRows(isTour).size
+        val page=if(count==0)0 else Math.floorMod(selectedIndex,count)/12
+        return minOf(12,(count-page*12).coerceAtLeast(0))
+    }
+
     @JvmStatic
     fun menuBitmap(context: Context, selectedIndex: Int, visible: Boolean, isTour: Boolean): Bitmap {
         val bitmap=Bitmap.createBitmap(2048,1024,Bitmap.Config.ARGB_8888)
