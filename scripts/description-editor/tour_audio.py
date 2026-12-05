@@ -1,4 +1,4 @@
-"""SpeechKit tab/window for MiniVR. No credentials are persisted."""
+"""SpeechKit tab/window for MiniVR with local settings."""
 import tkinter as tk
 from tkinter import ttk, messagebox
 import threading
@@ -9,6 +9,7 @@ import io
 import base64
 import json
 import requests
+from local_settings import load_settings, save_settings
 from PIL import Image, ImageTk
 
 SPEECHKIT_URL = "https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis"
@@ -47,14 +48,20 @@ class TourAudio(tk.Toplevel):
         super().__init__(parent)
         self.title("MiniVR — Озвучивание экскурсий")
         self.geometry("1100x850")
+        self.parent_app=parent
+        try:
+            cfg=load_settings()
+        except (OSError, ValueError):
+            cfg={}
+            messagebox.showwarning("Настройки","Не удалось прочитать файл настроек.",parent=self)
         self.site=tk.StringVar(value=parent.base or parent.site.get())
         self.user=tk.StringVar(value=parent.user.get())
         self.password=tk.StringVar(value=parent.password.get())
-        self.key=tk.StringVar()
-        self.folder=tk.StringVar()
-        self.voice=tk.StringVar(value="alexander")
-        self.role=tk.StringVar(value="good")
-        self.speed=tk.StringVar(value="1.0")
+        self.key=tk.StringVar(value=cfg.get("api_key",""))
+        self.folder=tk.StringVar(value=cfg.get("folder_id",""))
+        self.voice=tk.StringVar(value=cfg.get("voice","alexander"))
+        self.role=tk.StringVar(value=cfg.get("role","good"))
+        self.speed=tk.StringVar(value=cfg.get("speed","1.0"))
         self.status=tk.StringVar(value="Войдите на сайт")
         self.session=None
         self.base=None
@@ -91,6 +98,7 @@ class TourAudio(tk.Toplevel):
         ttk.Combobox(f,textvariable=self.role,values=("good","neutral",""),state="readonly").grid(row=7,column=1,sticky="ew",padx=6,pady=2)
         self.login=ttk.Button(f,text="Подключиться / обновить экскурсии",command=self.connect_site)
         self.login.grid(row=0,column=2,rowspan=3,padx=4)
+        ttk.Button(f,text="Сохранить настройки",command=self.persist_settings).grid(row=3,column=2,rowspan=2,padx=4)
         self.tourbox=ttk.Combobox(self,state="readonly")
         ttk.Label(self,text="Экскурсия").pack(anchor="w",padx=10)
         self.tourbox.pack(fill="x",padx=10)
@@ -160,11 +168,24 @@ class TourAudio(tk.Toplevel):
         if not r.ok or d.get("error"):raise RuntimeError(d.get("error") or f"HTTP {r.status_code}")
         return d
 
+    def persist_settings(self, quiet=False):
+        try:
+            path=save_settings(api_key=self.key.get(),folder_id=self.folder.get(),voice=self.voice.get(),role=self.role.get(),speed=self.speed.get(),site=self.site.get(),user=self.user.get(),password=self.password.get())
+            self.parent_app.site.set(self.site.get())
+            self.parent_app.user.set(self.user.get())
+            self.parent_app.password.set(self.password.get())
+            if not quiet:self.status.set(f"Настройки сохранены: {path}")
+            return True
+        except (OSError, ValueError) as e:
+            messagebox.showerror("Настройки",f"Не удалось сохранить настройки: {e}",parent=self)
+            return False
+
     def connect_site(self):
         base=self.site.get().strip().rstrip("/")
         if not base.startswith("https://"):
             messagebox.showwarning("Сайт","Используйте HTTPS",parent=self);return
         user,password=self.user.get(),self.password.get()
+        self.persist_settings(quiet=True)
         def work():
             s=requests.Session()
             s.post(base+"/admin/",data={"user":user,"pass":password},timeout=30,allow_redirects=False)
@@ -233,6 +254,7 @@ class TourAudio(tk.Toplevel):
             if not 0.1<=float(speed)<=3:raise ValueError()
         except ValueError:
             messagebox.showwarning("SpeechKit","Скорость от 0.1 до 3.0",parent=self);return
+        self.persist_settings(quiet=True)
         self.stop()
         self.audio=None
         self.generated_text=None
@@ -291,6 +313,8 @@ class TourAudio(tk.Toplevel):
     def close(self):
         if self.busy:
             messagebox.showinfo("MiniVR","Дождитесь окончания текущего запроса",parent=self);return
+        if not self.persist_settings(quiet=True):
+            if not messagebox.askyesno("Настройки","Закрыть без сохранения настроек?",parent=self):return
         self.stop()
         if hasattr(self,"vlc_instance"):self.vlc_instance.release()
         if self.session:self.session.close()
