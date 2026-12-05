@@ -197,14 +197,14 @@ class MainActivity : Activity(), SensorEventListener {
             if (!music.hasTracks()) {
                 Toast.makeText(this, "В каталоге нет музыкальных треков", Toast.LENGTH_SHORT).show()
             } else {
-                music.toggle()
-                updateMusicButton()
+                showMusicPlayer()
             }
         }.apply {
             textSize = 10.5f
             setPadding(dp(7), 0, dp(7), 0)
         }
         topRow.addView(musicButton, LinearLayout.LayoutParams(-2, dp(46)))
+        topRow.addView(button("ⓘ") { showDescription() }, LinearLayout.LayoutParams(dp(42), dp(46)))
         topRow.addView(button("☰ МАТЕРИАЛЫ") { openCatalog() }.apply {
             textSize = 10.5f
             setPadding(dp(7), 0, dp(7), 0)
@@ -268,7 +268,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun updateMusicButton() {
         if (!::musicButton.isInitialized) return
-        musicButton.text = if (music.isPlayingRequested()) "♫ Пауза" else "♫ Музыка"
+        musicButton.text = "♫ Музыка"
         musicButton.isEnabled = music.hasTracks()
         musicButton.alpha = if (music.hasTracks()) 1f else .45f
         musicButton.contentDescription = if (music.isPlayingRequested())
@@ -687,6 +687,16 @@ class MainActivity : Activity(), SensorEventListener {
         menus.showList("Точки рассказа", current?.title.orEmpty(), items) { selected ->
             showGuidedPoint(selected.id)
         }
+    }
+
+    private fun showMusicPlayer() {
+        val tracks=music.playlist()
+        val choices=listOf(if(music.isPlayingRequested()) "Пауза" else "Воспроизвести","Предыдущий трек","Следующий трек")+tracks.map { it.title + if(it.artist.isBlank()) "" else " · "+it.artist }
+        android.app.AlertDialog.Builder(this).setTitle("Музыка · "+music.currentTitle())
+            .setItems(choices.toTypedArray()) { _, i ->
+                when(i){0->music.toggle();1->music.skip(-1);2->music.skip(1);else->music.playTrack(tracks[i-3].id)}
+                updateMusicButton()
+            }.setNegativeButton("Закрыть",null).show()
     }
 
     private fun showDescription() {

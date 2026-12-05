@@ -56,6 +56,7 @@ struct App {
     bool progressiveActive{false};
     bool inTour{false};
     bool tourMenu{false};
+    int extraPanel{0};
     int activeTourIndex{0};
     float stickX{0.f},stickY{0.f},lookX{0.f},lookY{0.f};
     float lookYaw{0.f},lookPitch{0.f};
@@ -824,7 +825,7 @@ static int menuCall(App& a,const char* name,int arg=0){
             if(m)result=env->CallStaticBooleanMethod(bridge,m,a.android->activity->clazz,(jint)arg,(jint)a.pendingScene,(jboolean)a.browsingTours)?1:0;
         }else if(!std::strcmp(name,"setTourMenu")){
             auto m=env->GetStaticMethodID(bridge,name,"(IIZ)V");if(m)env->CallStaticVoidMethod(bridge,m,(jint)(a.inTour?a.activeTourIndex:-1),(jint)a.tourSceneIndex,(jboolean)a.tourMenu);
-        }else if(!std::strcmp(name,"tourMenuAction")){
+        }else if(!std::strcmp(name,"tourMenuAction")||!std::strcmp(name,"extraMenuAction")){
             auto m=env->GetStaticMethodID(bridge,name,"(I)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jint)arg);
         }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")||!std::strcmp(name,"tourDuration")){
             auto m=env->GetStaticMethodID(bridge,name,"()I");if(m)result=env->CallStaticIntMethod(bridge,m);
@@ -847,6 +848,7 @@ static int menuCall(App& a,const char* name,int arg=0){
 static void requestMedia(App& a,int index,int scene){
     if(a.mediaPending||index<0)return;
     a.pendingScene=scene;
+    a.extraPanel=0;menuCall(a,"extraMenuAction",3);
     if(menuCall(a,"requestMedia",index)==1){a.pendingIndex=index;a.mediaPending=true;a.progressiveActive=true;a.progressiveTour=a.browsingTours;a.progressiveDepthApplied=false;a.menuVisible=true;updateMenuTexture(a);}
 }
 static void pollMedia(App& a){
@@ -877,7 +879,7 @@ static void updateController(App& a) {
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
     if(a.mediaPending){a.grabActive=false;return;}
-    if(toggle){a.menuVisible=!a.menuVisible;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}a.tourMenu=a.menuVisible&&a.inTour;menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+    if(toggle){a.extraPanel=0;menuCall(a,"extraMenuAction",3);a.menuVisible=!a.menuVisible;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}a.tourMenu=a.menuVisible&&a.inTour;menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
     a.stickX=0.f;a.stickY=0.f;
     if(!a.menuVisible){
         XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};g.action=a.thumbstickAction;g.subactionPath=a.leftHandPath;
@@ -885,6 +887,24 @@ static void updateController(App& a) {
         if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&g,&v))&&v.isActive){a.stickX=v.currentState.x;a.stickY=v.currentState.y;}
         }
     if(a.inTour){int duration=menuCall(a,"tourDuration");if(duration>0&&std::chrono::steady_clock::now()-a.sceneStarted>=std::chrono::seconds(duration)){a.browsingTours=true;requestMedia(a,a.activeTourIndex,a.tourSceneIndex+1);a.sceneStarted=std::chrono::steady_clock::now();return;}}
+    if(a.menuVisible&&a.extraPanel!=0){
+        if(select&&a.menuCursorValid){
+            float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
+            int code=0;
+            if(y>=6&&y<=38&&x>=830)code=3;
+            else if(a.extraPanel==1&&y>=460&&y<=498&&x>=18&&x<=276)code=x<143?4:5;
+            else if(a.extraPanel==2&&y>=230&&y<=306&&x>=30&&x<990)code=6+std::min(2,(int)((x-30)/325));
+            if(code){a.extraPanel=menuCall(a,"extraMenuAction",code);updateMenuTexture(a);}
+        }
+        return;
+    }
+    if(a.menuVisible&&select&&a.menuCursorValid){
+        float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
+        int code=0;
+        if(a.tourMenu&&y>=460&&y<=498&&x>=400&&x<=910)code=x<660?1:2;
+        if(!a.tourMenu&&y>=466&&y<=501&&x>=540&&x<=1005)code=x<770?1:2;
+        if(code){a.extraPanel=menuCall(a,"extraMenuAction",code);updateMenuTexture(a);return;}
+    }
     if(a.tourMenu&&a.menuVisible){
         if(select&&a.menuCursorValid){
             float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;

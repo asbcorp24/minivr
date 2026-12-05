@@ -313,12 +313,32 @@ object QuestBridge {
     @JvmStatic
     fun enterAudioScene(index:Int, sceneIndex:Int, isTour:Boolean) {
         val scene=runCatching{if(isTour)tourScene(index,sceneIndex)?.second else panoramaDetailForIndex(index)}.getOrNull()
+        currentDescription=scene?.optString("description").orEmpty();currentDescriptionTitle=scene?.optString("title").orEmpty();descriptionPage=0
         QuestAudio.enter(scene?.optString("scene_audio"),scene?.optJSONObject("effects")?.optInt("musicTrackId",0)?:0)
     }
-    internal fun soundtrack(id:Int):String? = runCatching {
-        val rows=JSONObject(get(URL(BASE+"api/mobile.php?action=music")).toString(Charsets.UTF_8)).optJSONArray("tracks")?:return null
-        (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.firstOrNull{it.optInt("id")==id}?.optString("file_path")
-    }.getOrNull()
+    @Volatile private var musicCache:List<JSONObject>?=null
+    internal fun musicTracks():List<JSONObject> = musicCache ?: runCatching {
+        val rows=JSONObject(get(URL(BASE+"api/mobile.php?action=music")).toString(Charsets.UTF_8)).getJSONArray("tracks")
+        (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.also{musicCache=it}
+    }.getOrDefault(emptyList())
+    internal fun soundtrack(id:Int):String? = musicTracks().firstOrNull{it.optInt("id")==id}?.optString("file_path")
+    @Volatile private var currentDescription=""
+    @Volatile private var currentDescriptionTitle=""
+    private var descriptionPage=0
+    private var extraPanel=0
+    @JvmStatic fun extraMenuAction(code:Int):Int {
+        when(code){
+            1->{extraPanel=1;descriptionPage=0}
+            2->extraPanel=2
+            3->extraPanel=0
+            4->descriptionPage=(descriptionPage-1).coerceAtLeast(0)
+            5->descriptionPage++
+            6->QuestAudio.musicControl(-1)
+            7->QuestAudio.musicControl(0)
+            8->QuestAudio.musicControl(1)
+        }
+        return extraPanel
+    }
     internal fun audioUrl(path:String?):String? = runCatching {
         if(path.isNullOrBlank()||path=="null")return null
         URL(URL(BASE),path).takeIf{it.protocol=="https"}?.toString()
@@ -564,6 +584,33 @@ object QuestBridge {
         val cyan=Color.rgb(83,221,239);val dark=Color.rgb(11,29,42);val active=Color.rgb(20,78,95)
         rect(0f,0f,1024f,512f,Color.argb(245,5,15,24))
         text("MINI VR",18f,28f,24f,cyan)
+        if(extraPanel!=0){
+            rect(830f,6f,176f,32f,dark);text("Назад",849f,28f,18f)
+            if(extraPanel==1){
+                text(currentDescriptionTitle.ifBlank{"Описание"},175f,29f,23f,cyan,630f)
+                paint.textSize=23f
+                val lines=mutableListOf<String>()
+                for(paragraph in currentDescription.ifBlank{"Описание не задано"}.split('\n')){
+                    var rest=paragraph
+                    if(rest.isEmpty())lines.add("")
+                    while(rest.isNotEmpty()){
+                        var n=paint.breakText(rest,true,960f,null).coerceAtLeast(1)
+                        if(n<rest.length){val space=rest.lastIndexOf(' ',n-1);if(space>0)n=space+1}
+                        lines.add(rest.take(n).trimEnd());rest=rest.drop(n)
+                    }
+                }
+                val pages=maxOf(1,(lines.size+10)/11);descriptionPage=descriptionPage.coerceIn(0,pages-1)
+                lines.drop(descriptionPage*11).take(11).forEachIndexed{i,line->text(line,25f,77f+i*32f,23f,Color.WHITE,970f)}
+                rect(18f,460f,125f,38f,dark);text("←",45f,486f,22f)
+                rect(151f,460f,125f,38f,dark);text("→",178f,486f,22f)
+                text("${descriptionPage+1}/$pages",300f,486f,20f,cyan)
+            }else{
+                text("Музыкальный плеер",175f,29f,23f,cyan)
+                text(QuestAudio.label(),30f,155f,30f,Color.WHITE,960f)
+                listOf("← Трек","▶ / Пауза","Трек →").forEachIndexed{i,label->val x=30f+i*325f;rect(x,230f,310f,76f,dark);text(label,x+20,278f,24f,cyan)}
+            }
+            return bitmap
+        }
         if(tourPanel){
             val rows=tourRows();val current=Math.floorMod(activeTourScene,maxOf(1,rows.size))
             val name=tourIds().getOrNull(activeTourIndex)?.let{tourDetails[it]?.optJSONObject("tour")?.optString("title")}?: "Экскурсия"
@@ -583,7 +630,8 @@ object QuestBridge {
             rect(18f,460f,125f,38f,dark);text("← Страница",25f,486f,16f)
             rect(151f,460f,125f,38f,dark);text("Страница →",158f,486f,16f)
             text("${tourPage+1}/${maxOf(1,(rows.size+7)/8)}",290f,486f,19f,cyan)
-            text(lastLoadError.ifBlank{"B — меню · стики — 3D/обзор"},400f,486f,17f,Color.WHITE,600f)
+            rect(400f,460f,250f,38f,dark);text("ⓘ Описание",420f,486f,18f,cyan)
+            rect(660f,460f,250f,38f,dark);text("♫ Музыка",680f,486f,18f,cyan)
             return bitmap
         }
         val tabs=listOf("Панорамы","Экскурсии","Избранное","Настройки","Обновить")
@@ -597,6 +645,8 @@ object QuestBridge {
             rect(32f,280f,200f,50f,dark);text("− 3D",45f,311f,20f)
             rect(250f,280f,200f,50f,dark);text("+ 3D",263f,311f,20f)
             text("Сила 3D: ${(userStrength*100).toInt()}% · "+depthStatus,32f,365f,20f,cyan)
+            rect(540f,466f,220f,35f,dark);text("ⓘ Описание",550f,489f,18f,cyan)
+            rect(770f,466f,235f,35f,dark);text("♫ Музыка",785f,489f,18f,cyan)
         }else{
             rect(18f,46f,988f,30f,dark);text("Поиск: "+query,27f,67f,17f,cyan,780f)
             text("Очистить",910f,67f,16f,cyan)
@@ -618,7 +668,8 @@ object QuestBridge {
             rect(116f,466f,90f,35f,dark);text("→",146f,490f,23f,cyan)
             rect(214f,466f,135f,35f,dark);text("★ Избранное",221f,489f,16f,cyan)
             text("${page+1}/${maxOf(1,(rows.size+11)/12)} · ${rows.size}",365f,489f,16f,cyan)
-            text(lastLoadError.ifBlank{depthStatus+" · B — меню · стики — 3D/обзор"},540f,489f,16f,Color.WHITE,465f)
+            rect(540f,466f,220f,35f,dark);text("ⓘ Описание",550f,489f,18f,cyan)
+            rect(770f,466f,235f,35f,dark);text("♫ Музыка",785f,489f,18f,cyan)
         }
         return bitmap
     }
