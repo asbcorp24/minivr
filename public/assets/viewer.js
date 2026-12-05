@@ -124,6 +124,7 @@ const narration=createTourAudioGuide({
 function guidedClearTimer(){if(guidedTimer){clearTimeout(guidedTimer);guidedTimer=null}}
 function guidedTryAdvance(){if(guidedDurationPassed&&guidedAudioFinished&&!tourPaused)guidedShow(guidedIndex+1)}
 function guidedShow(index){
+ if(tourTimer){clearTimeout(tourTimer);tourTimer=null;}
  guidedClearTimer();narration.finishPoint();guidedDurationPassed=false;guidedAudioFinished=true;
  if(index>=guidedPoints.length){guidedIndex=guidedPoints.length;guidedTarget=null;if(guidedPanel)guidedPanel.hidden=true;resetTourTimer();return}
  guidedIndex=index;const p=guidedPoints[index];
@@ -172,7 +173,9 @@ function guidedSetup(){
  const pause=document.createElement('button');pause.type='button';pause.textContent='⏯ Пауза / продолжить';pause.onclick=()=>{tourPaused=!tourPaused;guidedPauseResume();resetTourTimer()};pause.style.cssText='padding:7px 9px;font-size:10px';
  const audio=document.createElement('button');audio.type='button';audio.dataset.guidedAudio='';audio.textContent='▶ Включить аудио';audio.hidden=true;
  controls.append(next,pause,audio);guidedPanel.append(heading,description,controls);document.body.append(guidedPanel);
- guidedShow(0);
+ heading.textContent='Точки рассказа · '+guidedPoints.length;
+ description.textContent='Осмотрите панораму. Нажмите кнопку, чтобы начать рассказ.';
+ next.textContent='▶ Начать рассказ';
  resetTourTimer();
 }
 // Guided tour: each scene has its own duration; 0 disables automatic advance.
@@ -188,7 +191,7 @@ tourButton.type='button';tourButton.id='tour-autoplay';tourButton.style.cssText=
 tourButton.addEventListener('click',()=>{tourPaused=!tourPaused;guidedPauseResume();resetTourTimer()});
 function resetTourTimer(){
  if(tourTimer){clearTimeout(tourTimer);tourTimer=null}
- if(guidedEnabled&&guidedIndex<guidedPoints.length)return;
+ if(guidedEnabled&&guidedIndex>=0&&guidedIndex<guidedPoints.length)return;
  const duration=currentTourDuration();
  const next=tourData.current+1<tourData.scenes.length;
  if(narration.hasScene()){
@@ -360,7 +363,7 @@ try{
 }
 let cardboard=false,lon=0,lat=0,down=false,x0=0,y0=0,lon0=0,lat0=0,orientation=false,leftMesh,rightMesh,seamRotationPaused=false,rotationDirection=1;
 function applySceneStartView(item){
- if(!item||item.start_yaw==null||item.start_pitch==null||item.start_fov==null)return;
+ if(!item||item.start_yaw==null||item.start_pitch==null||item.start_fov==null){lon=0;lat=0;camera.fov=75;camera.updateProjectionMatrix();return;}
  const values=[item.start_yaw,item.start_pitch,item.start_fov].map(Number);
  if(!values.every(Number.isFinite))return;
  lon=values[0];lat=THREE.MathUtils.clamp(values[1],-85,85);camera.fov=THREE.MathUtils.clamp(values[2],30,95);camera.updateProjectionMatrix();
