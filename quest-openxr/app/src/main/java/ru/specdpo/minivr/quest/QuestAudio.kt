@@ -18,11 +18,20 @@ internal object QuestAudio {
  private var gain=1f
  fun pauseByUser(value:Boolean){ui.post{userPaused=value;sync()}}
  fun adjustVolume(delta:Float){ui.post{gain=(gain+delta).coerceIn(0f,1f);volume()}}
- private var trackId=0
+ @Volatile private var trackId=0
+ @Volatile private var musicPaused=false
+ @Volatile private var musicTitle="Музыка"
+ fun label()=musicTitle+if(musicPaused) " · пауза" else ""
+ fun musicControl(delta:Int){worker.execute{val tracks=QuestBridge.musicTracks();if(tracks.isEmpty())return@execute;ui.post{
+  if(delta==0 && music!=null){musicPaused=!musicPaused;sync()}else{
+   val at=tracks.indexOfFirst{it.optInt("id")==trackId};val row=tracks[Math.floorMod(if(at<0)0 else at+delta,tracks.size)]
+   val url=QuestBridge.audioUrl(row.optString("file_path"));if(url!=null){request++;trackId=row.optInt("id");musicTitle=row.optString("title");musicPaused=false;load(url,false)}
+  }
+ }}}
  private var request=0
  private fun release(p:MediaPlayer?){runCatching{p?.release()}}
  private fun volume(){runCatching{val v=(if(voiceReady&&active).18f else 1f)*gain;music?.setVolume(v,v);voice?.setVolume(gain,gain)}}
- private fun sync(){runCatching{if(musicReady){if(active&&!userPaused)music?.start() else music?.pause()}};runCatching{if(voiceReady){if(active&&!userPaused)voice?.start() else voice?.pause()}};volume()}
+ private fun sync(){runCatching{if(musicReady){if(active&&!userPaused&&!musicPaused)music?.start() else music?.pause()}};runCatching{if(voiceReady){if(active&&!userPaused)voice?.start() else voice?.pause()}};volume()}
  private fun load(url:String, narration:Boolean){
   val p=MediaPlayer()
   if(narration){release(voice);voice=p;voiceReady=false}else{release(music);music=p;musicReady=false}
