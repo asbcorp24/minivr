@@ -198,16 +198,19 @@ def build_thresholds(hist,count=12,sky=False):
         result.append(max((result[-1] if result else 0)+1,min(254-(groups-1-k),candidate)))
     return result
 
-def apply_adaptive_bands(image,depth,device="auto",report=lambda s:None):
+def load_sky_estimator(device="auto"):
+    import torch
+    from transformers import pipeline
+    target=0 if device!="cpu" and torch.cuda.is_available() else -1
+    return pipeline("image-segmentation",model="nvidia/segformer-b0-finetuned-ade-512-512",device=target)
+
+def apply_adaptive_bands(image,depth,device="auto",report=lambda s:None,segment=None):
     """Reserve zero for semantic sky; non-sky starts at one."""
     values=np.array(depth.convert("L"),dtype=np.uint8)
     sky=False
     try:
-        import torch
-        from transformers import pipeline
-        target=0 if device!="cpu" and torch.cuda.is_available() else -1
         report("Распознавание неба нейросетью…")
-        segment=pipeline("image-segmentation",model="nvidia/segformer-b0-finetuned-ade-512-512",device=target)
+        if segment is None:segment=load_sky_estimator(device)
         results=segment(image.convert("RGB").resize((1024,512),Image.Resampling.LANCZOS))
         mask=next((x["mask"] for x in results if x["label"].strip().lower()=="sky"),None)
         if mask is not None:
@@ -218,6 +221,7 @@ def apply_adaptive_bands(image,depth,device="auto",report=lambda s:None):
         del segment
     except Exception as exc:
         report("Распознавание неба недоступно: "+str(exc))
+        depth.info["sky_warning"]=str(exc)
     result=Image.fromarray(values)
     result.info.update(depth.info)
     result.info["thresholds"]=build_thresholds(np.bincount(values.ravel(),minlength=256),12,sky)
