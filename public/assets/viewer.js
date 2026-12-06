@@ -941,7 +941,7 @@ function makeHybridDepthGroups(source){
    ?THREE.MathUtils.clamp(Number(effectSettings.parallaxOcclusionStrength??50),0,100)/100:0;
   for(let i=0;i<depth.length;i++){
    const weight=bandWeight(depth[i],boundsForBand);
-   if(weight<=0)continue;
+   // Preserve RGB even outside the mask to avoid dark bilinear fringes.
    // Sharper coverage on near bands gives them a more definite silhouette,
    // while retaining a feathered transition at depth boundaries.
    const foreground=band/(count-1);
@@ -958,8 +958,9 @@ function makeHybridDepthGroups(source){
    pixels[j+2]=Math.round(original[j+2]*light);
    pixels[j+3]=Math.round(255*coverage);
   }
-  ctx.putImageData(frame,0,0);
-  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+  const texture=new THREE.DataTexture(new Uint8Array(pixels),w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
+  texture.colorSpace=THREE.SRGBColorSpace;texture.flipY=true;texture.wrapS=THREE.RepeatWrapping;
+  texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;
   const geo=geometry();
   if(experimentalDepthSurfaces&&desktopReliefEnabled())shapeDepthBandSurface(geo,band,count);
   if(occlusion>0){
