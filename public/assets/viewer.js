@@ -1,3 +1,4 @@
+import {layerOwners,fillLayer,cleanBackdrop} from '/assets/depth-occlusion-fill.js?v=1';
 import {adaptiveTopology,bandMeshData,refineDepthWithPhoto} from '/assets/adaptive-depth-mesh.js?v=1';
 import {bandBounds,bandWeight,buildThresholds,validThresholds} from '/assets/depth-layer-logic.js?v=adaptive1';
 import {createBloomPipeline} from '/assets/panorama-bloom.js';
@@ -918,6 +919,8 @@ function makeHybridDepthGroups(source){
  if(manualWaterMaskImage){const maskCanvas=document.createElement('canvas');maskCanvas.width=512;maskCanvas.height=256;maskCanvas.getContext('2d').drawImage(manualWaterMaskImage,0,0,512,256);waterMotionMask=new THREE.CanvasTexture(maskCanvas);waterMotionMask.wrapS=THREE.RepeatWrapping;waterMotionMask.minFilter=THREE.LinearFilter;}
  const depth=new Float32Array(w*h);
  for(let y=0;y<h;y++)for(let x=0;x<w;x++)depth[y*w+x]=remapParallaxDepth(sampleDepthPixels(refined,(x+.5)/w,1-(y+.5)/h));
+ const fillEnabled=effectSettings.parallaxOcclusionFill!==false;
+ const owners=fillEnabled?layerOwners(depth,bounds):null;
  // Soft screen-space depth-edge shadows. Computed only when explicitly enabled.
  // This is a depth-derived approximation, not physically traced cast shadows.
  const contactStrength=effectSettings.parallaxContactShadows===true
@@ -943,10 +946,12 @@ function makeHybridDepthGroups(source){
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d'),frame=ctx.createImageData(w,h),pixels=frame.data;
   const boundsForBand=bounds[band],center=(boundsForBand.lo+boundsForBand.hi)/2;
+  const fill=fillEnabled&&band<count-1?fillLayer(original,owners,w,h,band,Math.max(4,Math.round(w/128))):null;
   const occlusion=effectSettings.parallaxDynamicOcclusion===true
    ?THREE.MathUtils.clamp(Number(effectSettings.parallaxOcclusionStrength??50),0,100)/100:0;
   for(let i=0;i<depth.length;i++){
-   const weight=bandWeight(depth[i],boundsForBand);
+   const hidden=fillEnabled&&owners[i]>band;
+   const weight=hidden?(fill?.alpha[i]||0)/255:bandWeight(depth[i],boundsForBand);
    // Preserve RGB even outside the mask to avoid dark bilinear fringes.
    // Sharper coverage on near bands gives them a more definite silhouette,
    // while retaining a feathered transition at depth boundaries.
@@ -956,12 +961,13 @@ function makeHybridDepthGroups(source){
    const j=i*4;
    // Darken only the deeper receiving bands near a nearer depth boundary.
    // Preserve source colors when the feature is disabled.
-   const shadow=contactShadow&&depth[i]>skyLimit&&depth[i]<boundsForBand.hi
+   const shadow=!hidden&&contactShadow&&depth[i]>skyLimit&&depth[i]<boundsForBand.hi
     ?contactShadow[i]*contactStrength*.48:0;
    const light=1-shadow;
-   pixels[j]=Math.round(original[j]*light);
-   pixels[j+1]=Math.round(original[j+1]*light);
-   pixels[j+2]=Math.round(original[j+2]*light);
+   const rgb=hidden&&fill?.alpha[i]?fill.pixels:original;
+   pixels[j]=Math.round(rgb[j]*light);
+   pixels[j+1]=Math.round(rgb[j+1]*light);
+   pixels[j+2]=Math.round(rgb[j+2]*light);
    pixels[j+3]=Math.round(255*coverage);
   }
   const texture=new THREE.DataTexture(new Uint8Array(pixels),w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
@@ -979,25 +985,32 @@ function makeHybridDepthGroups(source){
   const mesh=new THREE.Mesh(geo,material);mesh.layers.set(0);mesh.renderOrder=band;
   scene.add(mesh);hybridMeshes.push(mesh);
  }
- return true;
+ if(fillEnabled){
+  const texture=new THREE.DataTexture(cleanBackdrop(original,owners,w,h),w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
+  texture.colorSpace=THREE.SRGBColorSpace;texture.flipY=true;texture.wrapS=THREE.RepeatWrapping;
+  texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;
+  return {backdrop:texture};
+ }
+ return {backdrop:null};
 }
 function installPanorama(source){
  source.colorSpace=THREE.SRGBColorSpace;
  const previous=[...new Set([leftMesh,rightMesh].filter(Boolean))];
  clearHybridMeshes();
  if(depthBackgroundMesh){scene.remove(depthBackgroundMesh);depthBackgroundMesh.geometry.dispose();depthBackgroundMesh.material.map?.dispose();depthBackgroundMesh.material.dispose();depthBackgroundMesh=null;}
- if(projection==='360'&&stereoMode==='mono'&&parallaxDepthPixels ){depthBackgroundMesh=makeDepthBackground(source);if(depthBackgroundMesh)scene.add(depthBackgroundMesh);}
  if(stereoMode==='mono'){
   const hybrid=projection==='360'&&parallaxDepthPixels&&effectSettings.parallaxEnabled&&(effectSettings.parallaxMode==='hybrid'||desktopReliefEnabled())&&makeHybridDepthGroups(source);
   if(hybrid){
-   // Keep the original at the far radius to cover disocclusions between bands.
+   // Use the cleaned fallback instead of reintroducing the original object.
    const geo=new THREE.SphereGeometry(80,96,48);
    if(effectSettings.mirrorHorizontal){const uv=geo.getAttribute('uv');for(let i=0;i<uv.count;i++)uv.setX(i,1-uv.getX(i));uv.needsUpdate=true;}
-   const backdropMaterial=new THREE.MeshBasicMaterial({map:source,side:THREE.BackSide,depthWrite:false});
+   const backdropMaterial=new THREE.MeshBasicMaterial({map:hybrid.backdrop||source,side:THREE.BackSide,depthWrite:false});
+   if(hybrid.backdrop)source.dispose();
    installSeamBlur(backdropMaterial);
    const backdrop=new THREE.Mesh(geo,backdropMaterial);
    backdrop.layers.set(0);backdrop.renderOrder=-20;scene.add(backdrop);leftMesh=rightMesh=backdrop;
   }else{
+  if(projection==='360'&&parallaxDepthPixels){depthBackgroundMesh=makeDepthBackground(source);if(depthBackgroundMesh)scene.add(depthBackgroundMesh);}
   const g=geometry(sourceAspect(source));if(effectSettings.mirrorHorizontal){const uv=g.getAttribute('uv');for(let i=0;i<uv.count;i++)uv.setX(i,1-uv.getX(i));uv.needsUpdate=true;}
   const material=new THREE.MeshBasicMaterial({map:source,side:projection==='flat'?THREE.FrontSide:THREE.BackSide});
   installSeamBlur(material);
