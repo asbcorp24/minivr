@@ -5,7 +5,7 @@ import {createEnvironment} from '/assets/panorama-environment.js';
 import {createMoonlight} from '/assets/panorama-moonlight.js';
 import {createAtmosphere} from '/assets/panorama-atmosphere.js';
 import {createPanoramaEffects} from '/assets/panorama-effects.js?v=4';
-import {createTiledPanorama} from '/assets/tiled-panorama.js';
+import {createTiledPanorama} from '/assets/tiled-panorama.js?v=adaptive1';
 import {seamBlurAmount,installPanoramaSeamShader} from '/assets/panorama-seam-blur.js';
 import {seamViewportPenetration} from '/assets/seam-visibility.js';
 import {makeDepthRadiusField,canUseTiledDepth} from '/assets/depth-tile-geometry.js';
