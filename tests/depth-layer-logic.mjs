@@ -9,13 +9,13 @@ const {
   fittedPanoramaSize, boundedPanOffsets
 } = await import('data:text/javascript;base64,' + source.toString('base64'));
 
-assert.equal(depthGroupCount(undefined), 5);
+assert.equal(depthGroupCount(undefined), 12);
 assert.equal(depthGroupCount(1), 2);
-assert.equal(depthGroupCount(99), 10);
+assert.equal(depthGroupCount(99), 12);
 assert.equal(depthGroupCount(4), 4);
 
 for (const nonlinear of [false, true]) {
-  for (const n of [2, 5, 10]) {
+  for (const n of [2, 5, 10, 12]) {
     for (let band = 0; band < n; band++) {
       const center = (band + .5) / n;
       const painted = rawForLayer(band, n, nonlinear, 70);
