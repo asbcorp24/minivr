@@ -35,6 +35,14 @@ try{
  if($f['size']>4*1024*1024)throw new RuntimeException('Карта глубины превышает 4 МБ');
  $info=@getimagesize($f['tmp_name']);
  if(!$info||$info[2]!==IMAGETYPE_PNG||$info[0]<128||$info[1]<64||$info[0]!==$info[1]*2||$info[0]>2048)throw new RuntimeException('Ожидается PNG карта глубины 2:1, не более 2048 пикселей');
+ // Prevent obsolete cached editors from silently downsampling a newer map.
+ if($isManual){
+  $previous=$effects['parallaxDepth']??null;
+  if($ownedPath($previous)){
+   $previousInfo=@getimagesize(__DIR__.'/..'.$previous);
+   if($previousInfo&&($info[0]<$previousInfo[0]||$info[1]<$previousInfo[1]))throw new RuntimeException('Редактор уменьшает карту глубины. Обновите страницу и повторите сохранение.');
+  }
+ }
  $dir=__DIR__.'/../uploads/depth';if(!is_dir($dir)&&!mkdir($dir,0755,true))throw new RuntimeException('Невозможно создать каталог');
  $name='p'.$id.'-'.bin2hex(random_bytes(8)).'.png';
  if(!move_uploaded_file($f['tmp_name'],$dir.'/'.$name))throw new RuntimeException('Ошибка сохранения');
@@ -44,7 +52,7 @@ try{
   if(!$ownedPath($original)&&$ownedPath($old))$effects['parallaxDepthOriginal']=$old;
   // The editor's masks are based on these settings. Persist them together
   // with the corrected PNG so the next panorama view uses the same layers.
-  if(isset($_POST['groups']))$effects['parallaxGroups']=max(2,min(12,(int)$_POST['groups']));
+  if(isset($_POST['groups'])){$effects['parallaxGroups']=max(2,min(12,(int)$_POST['groups']));$effects['parallaxGroupsEditorVersion']=2;}
   if(isset($_POST['nonlinear']))$effects['parallaxNonlinear']=$_POST['nonlinear']==='1';
   if(isset($_POST['nonlinearStrength']))$effects['parallaxNonlinearStrength']=max(0,min(100,(int)$_POST['nonlinearStrength']));
  }else{
