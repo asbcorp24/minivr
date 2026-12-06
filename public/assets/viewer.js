@@ -16,6 +16,7 @@ import {canTranslateDepthCamera,depthOffsetInWorld} from '/assets/depth-motion.j
 import {shouldSwitchSceneInPlace} from '/assets/tour-navigation.js';
 import {viewerTargetWithEmbed} from '/assets/embed-navigation.js';
 import {tourScenePoint,tourMapEmbedUrl,tourMapExternalUrl} from '/assets/tour-geo-map.js';
+import {cameraFrames,sampleCamera} from '/assets/camera-track.js';
 import {createTourAudioGuide,isTourAudioUrl} from '/assets/tour-audio-guide.js';
 import * as THREE from '/assets/vendor/three/three.module.js';
 import DeviceOrientationControls from '/assets/vendor/three/DeviceOrientationControls.js?v=2';
@@ -96,6 +97,7 @@ function sceneNarrationPoints(){
  let points=[];try{points=typeof raw==='string'?JSON.parse(raw):raw}catch{}
  return Array.isArray(points)?points.filter(p=>Number.isFinite(Number(p.yaw))&&Number.isFinite(Number(p.pitch))&&Number(p.duration)>0).slice(0,50):[];
 }
+let trackFrames=cameraFrames(tourData.scenes[tourData.current]?.camera_keyframes),trackInitial={yaw:0,pitch:0,fov:75};
 let guidedPoints=sceneNarrationPoints();
 let guidedIndex=-1,guidedTimer=null,guidedTarget=null,guidedPanel=null;
 let guidedDurationPassed=false,guidedAudioFinished=true,sceneAudioButton=null;
@@ -369,12 +371,51 @@ function applySceneStartView(item){
  lon=values[0];lat=THREE.MathUtils.clamp(values[1],-85,85);camera.fov=THREE.MathUtils.clamp(values[2],30,95);camera.updateProjectionMatrix();
 }
 applySceneStartView(tourData.scenes[tourData.current]);
+trackInitial={yaw:lon,pitch:lat,fov:camera.fov};
 if(root.dataset.startPicker==='1'){
  const params=new URLSearchParams(location.search);
  applySceneStartView({start_yaw:params.get('yaw'),start_pitch:params.get('pitch'),start_fov:params.get('fov')});
  effectSettings.rotation=false;
  const b=document.createElement('button');b.textContent='Сохранить этот ракурс';b.style.cssText='position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:10000;padding:14px;background:#126e82;color:white;border:1px solid white;border-radius:8px';
- b.onclick=()=>{window.opener?.postMessage({type:'minivr:start-view',yaw:((lon%360+540)%360)-180,pitch:lat,fov:camera.fov},location.origin);window.close();};document.body.append(b);
+ b.onclick=()=>{window.opener?.postMessage({type:'minivr:start-view',yaw:((lon%360+540)%360)-180,pitch:lat,fov:camera.fov},location.origin);window.close();};if(!params.has('camera_editor'))document.body.append(b);else setupCameraEditor();
+}
+function setupCameraEditor(){
+ const panel=document.createElement('section');
+ panel.style.cssText='position:fixed;bottom:12px;left:12px;right:12px;z-index:10001;background:#092734f2;color:white;padding:12px;border:1px solid #58c3d2;border-radius:10px;max-height:36vh;overflow:auto';
+ const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.style.width='min(100%,620px)';
+ const status=document.createElement('span'),list=document.createElement('div');let frames=[],initial={yaw:0,pitch:0,fov:75},preview=false,ready=false;
+ const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b};
+ const apply=p=>{if(!p)return;lon=p.yaw;lat=p.pitch;camera.fov=p.fov;camera.updateProjectionMatrix()};
+ const capture=()=>({time:Math.round(audio.currentTime*1000)/1000,yaw:((lon%360+540)%360)-180,pitch:Math.max(-85,Math.min(85,lat)),fov:Math.max(30,Math.min(95,camera.fov))});
+ const add=button('＋ Кадр на текущем времени',()=>{
+  if(!ready||!Number.isFinite(audio.currentTime))return;
+  const frame=capture(),i=frames.findIndex(p=>Math.abs(p.time-frame.time)<.001);
+  if(i>=0)frames[i]=frame;else if(frames.length<500)frames.push(frame);
+  frames.sort((a,b)=>a.time-b.time);render();
+ });
+ const previewButton=button('Проверка движения: выкл',()=>{preview=!preview;previewButton.textContent='Проверка движения: '+(preview?'вкл':'выкл');if(preview)apply(sampleCamera(frames,audio.currentTime,initial))});
+ const save=button('Применить кадры',()=>{if(!ready)return;window.opener?.postMessage({type:'minivr:camera-save',frames},location.origin);audio.pause();window.close()});
+ function render(){
+  list.replaceChildren();
+  frames.forEach((p,i)=>{
+   const row=document.createElement('div');row.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px';
+   row.append(button(p.time.toFixed(2)+' с · '+p.yaw.toFixed(1)+'° / '+p.pitch.toFixed(1)+'° / FOV '+p.fov.toFixed(1),()=>{audio.pause();audio.currentTime=p.time;apply(p)}));
+   const time=document.createElement('input');time.type='number';time.min='0';time.max='86400';time.step='.01';time.value=p.time;time.style.width='90px';
+   time.onchange=()=>{const n=Number(time.value);if(Number.isFinite(n)&&n>=0&&n<=86400&&!frames.some((f,j)=>j!==i&&f.time===n)){p.time=n;frames.sort((a,b)=>a.time-b.time)}render()};
+   row.append(time,button('Обновить ракурс',()=>{const f=capture();Object.assign(p,{yaw:f.yaw,pitch:f.pitch,fov:f.fov});render()}),button('Удалить',()=>{frames.splice(i,1);render()}));list.append(row);
+  });
+ }
+ audio.addEventListener('timeupdate',()=>{status.textContent=' '+audio.currentTime.toFixed(2)+' с'});
+ function tick(){if(preview&&!audio.paused&&!audio.ended&&audio.readyState>=2)apply(sampleCamera(frames,audio.currentTime,initial));requestAnimationFrame(tick)}
+ panel.append(audio,status,add,previewButton,save,list);document.body.append(panel);
+ window.addEventListener('message',e=>{
+  if(ready||e.origin!==location.origin||e.source!==window.opener||e.data?.type!=='minivr:camera-init'||!isTourAudioUrl(e.data.audio))return;
+  frames=cameraFrames(e.data.frames);const v=e.data.start;
+  if(Array.isArray(v)&&v.length===3&&v.every(x=>x!=null&&x!==''&&Number.isFinite(Number(x))))initial={yaw:Number(v[0]),pitch:Number(v[1]),fov:Number(v[2])};
+  apply(initial);audio.src=e.data.audio;ready=true;render();
+ });
+ window.opener?.postMessage({type:'minivr:camera-ready'},location.origin);
+ tick();
 }
 const cardboardStereo=new THREE.StereoCamera();cardboardStereo.eyeSep=.064;
 const legacyVREffect=new VREffect(renderer);const legacyVRControls=new VRControls(camera);let legacyVRDisplay=null,legacyCardboard=false;
@@ -1567,6 +1608,7 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
  tourData.current=nextTour.current??-1;
  applySceneStartView(nextTour.scenes?.[tourData.current]);
  tourData.title=nextTour.title||'';tourData.description=nextTour.description||'';if(descriptionDialog?.open)descriptionDialog.close();
+ trackFrames=cameraFrames(nextTour.scenes?.[tourData.current]?.camera_keyframes);trackInitial={yaw:lon,pitch:lat,fov:camera.fov};
  guidedPoints=sceneNarrationPoints();
  guidedEnabled=!!tour&&guidedPoints.length>0;
  guidedSetup();
@@ -1714,12 +1756,17 @@ guidedSetup();
 restoreCardboardAfterNavigation().catch(err=>console.warn('Cardboard restore failed',err));
 window.addEventListener('pagehide',()=>{panoramaObjectSystem?.dispose();bloomPipeline?.dispose();},{once:true});
 renderer.setAnimationLoop((time)=>{
+ const trackTime=narration.sceneTime();
+ if(trackTime!==null&&trackFrames.length&&getViewerMode()===ViewerMode.DESKTOP&&!orientation&&!guidedTarget){
+  const frame=sampleCamera(trackFrames,trackTime,trackInitial);
+  if(frame){lon=frame.yaw;lat=frame.pitch;if(Math.abs(camera.fov-frame.fov)>.001){camera.fov=frame.fov;camera.updateProjectionMatrix()}}
+ }
  if(guidedTarget&&getViewerMode()===ViewerMode.DESKTOP&&!orientation){const delta=((guidedTarget.yaw-lon+540)%360)-180;lon+=delta*.045;lat+=(guidedTarget.pitch-lat)*.045;if(Math.abs(delta)<.12&&Math.abs(guidedTarget.pitch-lat)<.12)guidedTarget=null;}
  // GPU-side micro-motion for the nearest depth groups; no CPU texture updates.
  for(const entry of microMotionMaterials)entry.phase.value=time*.001*entry.speed;
  tiledPanorama?.update(time);
  effectSystem?.update(time,camera);atmosphereSystem?.update(time,camera);moonSystem?.update(time,camera);environmentSystem?.update(time,camera);panoramaObjectSystem?.update(time);
- if(getViewerMode()===ViewerMode.DESKTOP&&!down&&!orientation&&effectSettings.rotation){
+ if(getViewerMode()===ViewerMode.DESKTOP&&!down&&!orientation&&effectSettings.rotation&&!(trackFrames.length&&narration.hasScene())){
   const dt=lastEffectTime?Math.min(.05,(time-lastEffectTime)/1000):0;
   const step=dt*Math.max(0,Math.min(10,Number(effectSettings.rotationSpeed)||1));
   if(effectSettings.hideSeamDuringRotation===true&&projection==='360'&&stereoMode==='mono'){

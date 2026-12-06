@@ -66,6 +66,10 @@ struct App {
     float lookYaw{0.f},lookPitch{0.f};
     bool startGazePending{false};
     XrVector2f startGaze{};
+    std::vector<float> cameraTrack;
+    float trackYaw=0.f,trackPitch=0.f;
+    float trackTime=-1.f;
+    bool trackWasPlaying=false;
     bool grabActive{false},rayValid{false};
     XrVector3f grabDirection{},rayStart{},rayEnd{},lookMotion{};
     float grabDeltaX{0.f},grabDeltaY{0.f};
@@ -686,6 +690,56 @@ static void loadMotionEffects(App& a,int index){
     if(attached)vm->DetachCurrentThread();
     LOGI("Motion FX water=%f foliage=%f masks=%d/%d/%d/%d",a.motionParams[0],a.motionParams[2],a.motionMasks[0],a.motionMasks[1],a.motionMasks[2],a.motionMasks[3]);
 }
+static void loadCameraTrack(App& a,int index){
+    a.cameraTrack.clear();a.trackYaw=0.f;a.trackPitch=0.f;a.trackTime=-1.f;a.trackWasPlaying=false;
+    if(!a.browsingTours)return;
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){
+        auto m=env->GetStaticMethodID(bridge,"cameraTrack","(IIZ)[F");
+        auto data=m?(jfloatArray)env->CallStaticObjectMethod(bridge,m,(jint)index,(jint)a.tourSceneIndex,(jboolean)a.browsingTours):nullptr;
+        if(env->ExceptionCheck())env->ExceptionClear();
+        if(data){
+            int n=env->GetArrayLength(data);
+            if(n>=8&&n<=2004&&n%4==0){a.cameraTrack.resize(n);env->GetFloatArrayRegion(data,0,n,a.cameraTrack.data());}
+            env->DeleteLocalRef(data);
+        }
+        env->DeleteLocalRef(bridge);
+    }
+    if(attached)vm->DetachCurrentThread();
+}
+static float narrationClock(App& a){
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;float result=-1.f;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return result;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){
+        auto m=env->GetStaticMethodID(bridge,"narrationTime","()F");
+        if(m)result=env->CallStaticFloatMethod(bridge,m);
+        if(env->ExceptionCheck()){env->ExceptionClear();result=-1.f;}
+        env->DeleteLocalRef(bridge);
+    }
+    if(attached)vm->DetachCurrentThread();return result;
+}
+static void updateCameraTrack(App& a){
+    if(a.cameraTrack.empty()||a.mediaPending||!a.progressiveDepthApplied)return;
+    float time=narrationClock(a);
+    if(!std::isfinite(time)||time<0.f){a.trackWasPlaying=false;return;}
+    const auto& f=a.cameraTrack;
+    size_t lo=0,hi=0;
+    for(size_t i=4;i<f.size();i+=4){hi=i;if(f[i]>time)break;lo=i;}
+    float u=hi==lo||f[hi]<=f[lo]?0.f:std::clamp((time-f[lo])/(f[hi]-f[lo]),0.f,1.f);
+    u=u*u*(3.f-2.f*u);
+    float yaw=f[lo+1]+std::remainder(f[hi+1]-f[lo+1],360.f)*u;
+    float pitch=f[lo+2]+(f[hi+2]-f[lo+2])*u;
+    // Apply only the authored delta to the existing manual sphere rotation.
+    // Never recenter from the current tracked head pose during playback.
+    float y=std::remainder(yaw-f[1],360.f)*.0174532925199433f;
+    float p=(pitch-f[2])*.0174532925199433f;
+    a.lookYaw+=std::remainder(y-a.trackYaw,6.28318530718f);
+    a.lookPitch+=p-a.trackPitch;
+    a.trackYaw=y;a.trackPitch=p;a.trackTime=time;a.trackWasPlaying=true;
+}
 static void loadStartGaze(App& a,int index){
     a.startGazePending=false;
     if(!a.browsingTours)return;
@@ -1049,7 +1103,7 @@ static void pollMedia(App& a){
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
         if(loadPanorama(a,a.pendingIndex)){
-            if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;loadStartGaze(a,a.pendingIndex);a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+            if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;loadStartGaze(a,a.pendingIndex);loadCameraTrack(a,a.pendingIndex);a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
     }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
     if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
@@ -1331,6 +1385,7 @@ static void renderFrame(App& a) {
             a.lookPitch=targetPitch-currentPitch;
             a.startGazePending=false;
         }
+        updateCameraTrack(a);
         a.lookYaw=std::remainder(a.lookYaw,6.2831853f);
         a.lookPitch=std::clamp(a.lookPitch,-1.2f,1.2f);
         XrQuaternionf yaw{0.f,std::sin(a.lookYaw*.5f),0.f,std::cos(a.lookYaw*.5f)};

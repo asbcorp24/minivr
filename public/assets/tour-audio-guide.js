@@ -140,6 +140,7 @@ export function createTourAudioGuide({
     hasScene: () => !!scene,
     sceneFinished: () => sceneEnded,
     pointActive: () => !!point,
-    scenePlaying: () => playing(scene)
+    scenePlaying: () => playing(scene),
+    sceneTime: () => playing(scene) && !point && !paused && scene.readyState >= 2 ? scene.currentTime : null
   };
 }

@@ -74,6 +74,12 @@ class NativeAudioGuide(
         updateNarration()
     }
 
+    fun sceneTime(): Double? {
+        val track=scene ?: return null
+        if(paused||point!=null||!track.prepared||track.finished)return null
+        return runCatching { if(track.player.isPlaying) track.player.currentPosition / 1000.0 else null }.getOrNull()
+    }
+
     fun togglePause(): Boolean {
         paused = !paused
         if (paused) { scene?.pause(); point?.pause() }

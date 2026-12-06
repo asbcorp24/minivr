@@ -21,3 +21,22 @@ function parseGuidedScenePoints(string $raw): array {
  }
  return $points;
 }
+
+/** Independent camera choreography, timed against the main scene recording. */
+function parseCameraKeyframes(string $raw): array {
+ if(strlen($raw)>100000)throw new RuntimeException('Слишком много ключевых кадров');
+ $items=json_decode($raw,true);
+ if(!is_array($items)||!array_is_list($items)||count($items)>500)throw new RuntimeException('Некорректная дорожка камеры');
+ $frames=[];
+ foreach($items as $item){
+  if(!is_array($item))throw new RuntimeException('Некорректный ключевой кадр');
+  $frame=[];
+  foreach(['time'=>[0,86400],'yaw'=>[-180,180],'pitch'=>[-85,85],'fov'=>[30,95]] as $k=>$bounds){
+   $v=$item[$k]??null;
+   if(!is_numeric($v)||!is_finite((float)$v)||$v<$bounds[0]||$v>$bounds[1])throw new RuntimeException('Некорректное время или ракурс ключевого кадра');
+   $frame[$k]=round((float)$v,3);
+  }
+  $frames[(string)$frame['time']]=$frame;
+ }
+ $frames=array_values($frames);usort($frames,static fn($a,$b)=>$a['time']<=>$b['time']);return $frames;
+}

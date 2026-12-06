@@ -225,6 +225,7 @@ function db(): PDO
         }
     }
     // A scene-level voice-over is independent from both music and guided stops.
+    if (!in_array('camera_keyframes', $sceneColumns, true)) $db->exec("ALTER TABLE tour_scenes ADD COLUMN camera_keyframes TEXT NOT NULL DEFAULT '[]'");
     if (!in_array('scene_audio', $sceneColumns, true)) {
         $db->exec("ALTER TABLE tour_scenes ADD COLUMN scene_audio TEXT NOT NULL DEFAULT ''");
     }
