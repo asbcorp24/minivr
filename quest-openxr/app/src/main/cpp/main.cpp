@@ -9,6 +9,7 @@
 #include <array>
 #include <vector>
 #include <cstring>
+#include <string>
 #include <algorithm>
 #include <cmath>
 #include <random>
