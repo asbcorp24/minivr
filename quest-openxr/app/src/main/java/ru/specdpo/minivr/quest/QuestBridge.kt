@@ -34,6 +34,7 @@ object QuestBridge {
                 val data = JSONObject(bytes.toString(Charsets.UTF_8))
                 require(data.optJSONArray("panoramas") != null && data.optJSONArray("tours") != null) { "Invalid catalogue JSON" }
                 catalogSnapshot = data
+                menuRevision.incrementAndGet()
                 cachedPanoramaIds = null; cachedTourIds = null
                 lastLoadError = ""
                 android.util.Log.i("MiniVRQuest", "Catalogue loaded: panoramas=${data.optJSONArray("panoramas")?.length()}, tours=${data.optJSONArray("tours")?.length()}")
@@ -645,6 +646,53 @@ object QuestBridge {
         }
         return -1
     }
+    private val menuRevision=java.util.concurrent.atomic.AtomicInteger(0)
+    private val menuWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private data class MenuRequest(val context:Context,val selected:Int,val tour:Boolean,val version:Int)
+    private data class MenuFrame(val bitmap:Bitmap,val geometry:Int,val version:Int)
+    private val menuLock=Any()
+    private var menuRequested:MenuRequest?=null
+    private var menuPrepared:MenuFrame?=null
+    private var menuBuilding=false
+    private var menuVersion=0
+    @Volatile private var deliveredGeometry=0
+    @JvmStatic fun menuContentStamp():String =
+        "${menuRevision.get()}|${catalogStatus}|${depthStatus}|${QuestAudio.label()}"
+    @JvmStatic fun requestMenuBitmap(context:Context,selected:Int,tour:Boolean){
+        synchronized(menuLock){
+            menuRequested=MenuRequest(context.applicationContext,selected,tour,++menuVersion)
+            if(menuBuilding)return
+            menuBuilding=true
+        }
+        menuWorker.execute{
+            while(true){
+                val request=synchronized(menuLock){
+                    val next=menuRequested
+                    menuRequested=null
+                    if(next==null)menuBuilding=false
+                    next
+                }?:break
+                try{
+                    val geometry=menuGeometry(request.selected,request.tour)
+                    val image=menuBitmap(request.context,request.selected,true,request.tour)
+                    synchronized(menuLock){
+                        if(request.version==menuVersion&&geometry==menuGeometry(request.selected,request.tour)){
+                            menuPrepared?.bitmap?.recycle()
+                            menuPrepared=MenuFrame(image,geometry,request.version)
+                        }else image.recycle()
+                    }
+                }catch(e:Exception){android.util.Log.w("MiniVRQuest","Menu preparation failed",e)}
+            }
+        }
+    }
+    @JvmStatic fun takeMenuBitmap():Bitmap?=synchronized(menuLock){
+        val frame=menuPrepared?:return@synchronized null
+        menuPrepared=null
+        if(frame.version!=menuVersion){frame.bitmap.recycle();return@synchronized null}
+        deliveredGeometry=frame.geometry
+        frame.bitmap
+    }
+    @JvmStatic fun preparedMenuGeometry():Int=deliveredGeometry
     private val thumbnails=android.util.LruCache<String,Bitmap>(48)
     private val thumbPending=ConcurrentHashMap.newKeySet<String>()
     private val thumbFailed=ConcurrentHashMap<String,Long>()
@@ -709,7 +757,7 @@ object QuestBridge {
                     var sample=1
                     while(opts.outWidth/sample>480||opts.outHeight/sample>240)sample*=2
                     val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})
-                    if(bitmap!=null)synchronized(thumbnails){thumbnails.put(url,bitmap)}
+                    if(bitmap!=null){synchronized(thumbnails){thumbnails.put(url,bitmap)};menuRevision.incrementAndGet()}
                 }catch(e:Exception){thumbFailed[url]=System.currentTimeMillis();android.util.Log.w("MiniVRQuest","Thumbnail unavailable: ${e.message}")}
                 finally{thumbPending.remove(url)}
             }
