@@ -19,6 +19,41 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
     $id=(int)($_POST['id'] ?? 0);
     $action=(string)($_POST['action'] ?? '');
+    if ($action==='bulk_parallax') {
+        try {
+            $patch=[];
+            foreach(['parallaxStrength'=>[0,100],'parallaxAutoAmplitude'=>[0,100],'parallaxAutoSpeed'=>[0.1,3]] as $key=>$limits){
+                if(!isset($_POST['apply'][$key]))continue;
+                $raw=$_POST[$key]??null;
+                if(!is_numeric($raw)||!is_finite((float)$raw)||(float)$raw<$limits[0]||(float)$raw>$limits[1])throw new RuntimeException('Некорректное значение параметра.');
+                $patch[$key]=$key==='parallaxAutoSpeed'?(float)$raw:(int)$raw;
+            }
+            if(!$patch)throw new RuntimeException('Отметьте хотя бы один параметр.');
+            $scope=$_POST['scope']??'';
+            if(!in_array($scope,['all','selected'],true))throw new RuntimeException('Выберите область применения.');
+            $ids=array_fill_keys(array_map('intval',explode(',',(string)($_POST['selected_ids']??''))),true);
+            unset($ids[0]);
+            if($scope==='selected'&&!$ids)throw new RuntimeException('Выберите панорамы.');
+            $db->beginTransaction();
+            $rows=$db->query("SELECT id,effects FROM panoramas WHERE projection='360' AND stereo='mono'")->fetchAll();
+            $update=$db->prepare('UPDATE panoramas SET effects=? WHERE id=?');
+            $changed=0;
+            foreach($rows as $row){
+                if($scope==='selected'&&!isset($ids[(int)$row['id']]))continue;
+                $fx=json_decode((string)($row['effects']??'{}'),true,512,JSON_THROW_ON_ERROR);
+                if(!is_array($fx))throw new RuntimeException('Некорректные настройки панорамы.');
+                $next=array_replace($fx,$patch);
+                if($next===$fx)continue;
+                $update->execute([json_encode($next,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),(int)$row['id']]);
+                $changed++;
+            }
+            $db->commit();
+            header('Location:/admin/gallery.php?bulk_saved='.$changed);exit;
+        }catch(Throwable $e){
+            if($db->inTransaction())$db->rollBack();
+            $error='Массовое изменение не выполнено: '.$e->getMessage();
+        }
+    } else {
     $find=$db->prepare('SELECT id,title,description,image,effects,projection,stereo FROM panoramas WHERE id=?');
     $find->execute([$id]);
     $current=$find->fetch();
@@ -143,8 +178,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     } else {
         http_response_code(400); exit('Неизвестное действие');
     }
+    }
 }
 
+if(isset($_GET['bulk_saved'])) $message='Настройки обновлены. Изменено панорам: '.max(0,(int)$_GET['bulk_saved']).'.';
 if (isset($_GET['replaced'])) $message='Изображение заменено. Карта глубины и маски сброшены; при необходимости создайте их заново.';
 if (isset($_GET['saved'])) $message='Изменения сохранены.';
 if (isset($_GET['deleted'])) $message='Панорама удалена.';
@@ -262,9 +299,32 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <a href="/admin/embeds.php">⇧ Встраивание</a><a href="/admin/music.php">♫ Музыка</a><a href="/admin/models.php">✦ Нейросети</a>
 <a href="/admin/cleanup.php">♻ Очистка файлов</a><a href="/">↗ Открыть сайт</a><a href="/admin/?logout=1">⏻ Выход</a></aside>
 <main><div class="gallery-wrap">
-<div class="gallery-head"><div><small>CONTENT LIBRARY</small><h1>Галерея рисунков</h1><div class="gallery-count">Просмотр и редактирование панорам</div></div><div class="gallery-actions"><a class="btn" href="/admin/panorama.php">＋ ЗАГРУЗИТЬ</a><span class="gallery-count"><?= $count ?> изображений</span></div></div>
+<div class="gallery-head"><div><small>CONTENT LIBRARY</small><h1>Галерея рисунков</h1><div class="gallery-count">Просмотр и редактирование панорам</div></div><div class="gallery-actions"><a class="btn" href="/admin/panorama.php">＋ ЗАГРУЗИТЬ</a><button type="button" onclick="document.getElementById('bulk-parallax').showModal()">Массовый параллакс</button><span class="gallery-count"><?= $count ?> изображений</span></div></div>
 <?php if($message):?><div class="gallery-notice" role="status"><?=galleryH($message)?></div><?php endif;?>
 <?php if($error):?><div class="gallery-error" role="alert"><?=galleryH($error)?></div><?php endif;?>
+<dialog id="bulk-parallax" style="width:min(680px,92vw);max-height:85vh;overflow:auto;background:#071722;color:#e5f7ff;border:1px solid #43849d;border-radius:12px;padding:20px">
+<form method="post" action="/admin/gallery.php" onsubmit="return confirm('Применить отмеченные параметры к выбранной области?')">
+<input type="hidden" name="csrf" value="<?=galleryH($_SESSION['panorama_gallery_csrf'])?>">
+<input type="hidden" name="action" value="bulk_parallax">
+<h2>Массовая настройка параллакса</h2>
+<p>Изменяются только отмеченные параметры. Карты глубины, включение эффектов и прочие настройки сохраняются.</p>
+<?php foreach(['parallaxStrength'=>['Сила параллакса',75,0,100,1],'parallaxAutoAmplitude'=>['Амплитуда автоматического параллакса',35,0,100,1],'parallaxAutoSpeed'=>['Скорость автоматического параллакса',0.6,0.1,3,0.1]] as $key=>$field):?>
+<div style="display:flex;align-items:center;gap:12px;margin:12px 0"><label style="flex:1"><input type="checkbox" name="apply[<?=$key?>]" value="1"> <?=galleryH($field[0])?></label><input aria-label="<?=galleryH($field[0])?>" type="number" name="<?=$key?>" value="<?=$field[1]?>" min="<?=$field[2]?>" max="<?=$field[3]?>" step="<?=$field[4]?>" required style="width:95px"></div>
+<?php endforeach;?>
+<label><input type="radio" name="scope" value="all" checked> Все панорамы 360° mono</label>
+<label><input type="radio" name="scope" value="selected"> Только отмеченные</label>
+<div style="margin:10px 0"><input id="bulk-search" type="search" placeholder="Поиск панорам" style="width:100%"><button type="button" id="bulk-select">Отметить видимые</button> <button type="button" id="bulk-clear">Снять все</button></div>
+<div id="bulk-list" style="max-height:28vh;overflow:auto;border:1px solid #315667;padding:8px">
+<?php foreach($panos as $p):if($p['projection']!=='360'||$p['stereo']!=='mono')continue;?>
+<label style="display:block;padding:5px"><input type="checkbox" data-bulk-id value="<?=(int)$p['id']?>"> <?=galleryH((string)$p['title'])?> (#<?=(int)$p['id']?>)</label>
+<?php endforeach;?>
+</div>
+<input type="hidden" name="selected_ids" id="bulk-ids">
+<div class="gallery-actions" style="margin-top:14px"><button type="submit">ПРИМЕНИТЬ</button><button type="button" onclick="this.closest('dialog').close()">Отмена</button></div>
+</form></dialog>
+<script>
+(()=>{const d=document.getElementById('bulk-parallax'),list=d.querySelector('#bulk-list'),rows=[...list.querySelectorAll('label')];d.querySelector('#bulk-search').addEventListener('input',e=>{const q=e.target.value.toLowerCase();rows.forEach(r=>r.hidden=!r.textContent.toLowerCase().includes(q));});d.querySelector('#bulk-select').onclick=()=>rows.filter(r=>!r.hidden).forEach(r=>r.querySelector('input').checked=true);d.querySelector('#bulk-clear').onclick=()=>rows.forEach(r=>r.querySelector('input').checked=false);d.querySelector('form').addEventListener('submit',()=>{d.querySelector('#bulk-ids').value=rows.map(r=>r.querySelector('input')).filter(c=>c.checked).map(c=>c.value).join(',');});})();
+</script>
 <?php if(!$selected):?>
 <div class="gallery-side"><h2>Пока нет изображений</h2><p>Загрузи первую панораму — она появится здесь.</p><a href="/admin/panorama.php">Загрузить изображение →</a></div>
 <?php else:?>
