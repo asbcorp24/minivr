@@ -1,3 +1,4 @@
+import {adaptiveTopology,bandMeshData,refineDepthWithPhoto} from '/assets/adaptive-depth-mesh.js?v=1';
 import {bandBounds,bandWeight,buildThresholds,validThresholds} from '/assets/depth-layer-logic.js?v=adaptive1';
 import {createBloomPipeline} from '/assets/panorama-bloom.js';
 import {createPanorama3DObjects} from '/assets/panorama-3d-objects.js';
@@ -5,7 +6,7 @@ import {createEnvironment} from '/assets/panorama-environment.js';
 import {createMoonlight} from '/assets/panorama-moonlight.js';
 import {createAtmosphere} from '/assets/panorama-atmosphere.js';
 import {createPanoramaEffects} from '/assets/panorama-effects.js?v=4';
-import {createTiledPanorama} from '/assets/tiled-panorama.js?v=sky2k';
+import {createTiledPanorama} from '/assets/tiled-panorama.js?v=adaptive-mesh1';
 import {seamBlurAmount,installPanoramaSeamShader} from '/assets/panorama-seam-blur.js';
 import {seamViewportPenetration} from '/assets/seam-visibility.js';
 import {makeDepthRadiusField,canUseTiledDepth,depthDimensions,sampleDepthPixels} from '/assets/depth-tile-geometry.js?v=2k';
@@ -903,6 +904,11 @@ function makeHybridDepthGroups(source){
  const base=document.createElement('canvas');base.width=w;base.height=h;
  const baseCtx=base.getContext('2d',{willReadFrequently:true});baseCtx.drawImage(image,0,0,w,h);
  const original=baseCtx.getImageData(0,0,w,h).data;
+ const size=depthDimensions(parallaxDepthPixels),guide=document.createElement('canvas');guide.width=size.width;guide.height=size.height;
+ const gc=guide.getContext('2d',{willReadFrequently:true});gc.drawImage(image,0,0,size.width,size.height);
+ const refined=refineDepthWithPhoto(parallaxDepthPixels,gc.getImageData(0,0,size.width,size.height).data);
+ const relief=desktopReliefEnabled(),nx=relief?192:128,ny=nx/2;
+ const topology=adaptiveTopology(refined,0,0,1,1,nx,ny);
  foliageWindMask=null;
  if(effectSettings.parallaxMicroMotion!==false){
   if(manualFoliageMaskImage){const maskCanvas=document.createElement('canvas');maskCanvas.width=512;maskCanvas.height=256;const maskCtx=maskCanvas.getContext('2d');maskCtx.drawImage(manualFoliageMaskImage,0,0,512,256);foliageWindMask=new THREE.CanvasTexture(maskCanvas);foliageWindMask.wrapS=THREE.RepeatWrapping;foliageWindMask.minFilter=THREE.LinearFilter;}
@@ -911,7 +917,7 @@ function makeHybridDepthGroups(source){
  waterMotionMask=null;
  if(manualWaterMaskImage){const maskCanvas=document.createElement('canvas');maskCanvas.width=512;maskCanvas.height=256;maskCanvas.getContext('2d').drawImage(manualWaterMaskImage,0,0,512,256);waterMotionMask=new THREE.CanvasTexture(maskCanvas);waterMotionMask.wrapS=THREE.RepeatWrapping;waterMotionMask.minFilter=THREE.LinearFilter;}
  const depth=new Float32Array(w*h);
- for(let y=0;y<h;y++)for(let x=0;x<w;x++)depth[y*w+x]=remapParallaxDepth(sampleDepthBilinear((x+.5)/w,1-(y+.5)/h));
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)depth[y*w+x]=remapParallaxDepth(sampleDepthPixels(refined,(x+.5)/w,1-(y+.5)/h));
  // Soft screen-space depth-edge shadows. Computed only when explicitly enabled.
  // This is a depth-derived approximation, not physically traced cast shadows.
  const contactStrength=effectSettings.parallaxContactShadows===true
@@ -961,23 +967,11 @@ function makeHybridDepthGroups(source){
   const texture=new THREE.DataTexture(new Uint8Array(pixels),w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
   texture.colorSpace=THREE.SRGBColorSpace;texture.flipY=true;texture.wrapS=THREE.RepeatWrapping;
   texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;
-  const geo=geometry();
-  if(experimentalDepthSurfaces&&desktopReliefEnabled())shapeDepthBandSurface(geo,band,count);
-  if(occlusion>0){
-   // Shift each band to a progressively closer shell. Foreground silhouettes
-   // occlude more of the distant bands during existing camera parallax.
-   const pos=geo.getAttribute('position');
-   const nearBias=occlusion*(band/(count-1))*1.8;
-   for(let k=0;k<pos.count;k++){
-    const x=pos.getX(k),y=pos.getY(k),z=pos.getZ(k);
-    const radius=Math.hypot(x,y,z)||1;
-    const factor=Math.max(.85,(radius-nearBias)/radius);
-    pos.setXYZ(k,x*factor,y*factor,z*factor);
-   }
-   pos.needsUpdate=true;geo.computeBoundingSphere();
-  }
-  
-  if(effectSettings.mirrorHorizontal){const uv=geo.getAttribute('uv');for(let i=0;i<uv.count;i++)uv.setX(i,1-uv.getX(i));uv.needsUpdate=true;}
+  const data=bandMeshData(topology,effectSettings,relief,boundsForBand,occlusion*(band/(count-1))*1.8,!!effectSettings.mirrorHorizontal);
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.BufferAttribute(data.positions,3));
+  geo.setAttribute('uv',new THREE.BufferAttribute(data.uvs,2));geo.setIndex(data.indices);
+  geo.computeBoundingSphere();
   const material=new THREE.MeshBasicMaterial({map:texture,side:THREE.BackSide,transparent:true,depthWrite:false,alphaTest:desktopReliefEnabled()?.055:.015});
   installMicroMotion(material,band,count);
   installWaterMotion(material);
@@ -1041,7 +1035,7 @@ function tiledDepthConfig(settings,pixels){
  const occlusion=settings.parallaxDynamicOcclusion===true
   ?THREE.MathUtils.clamp(Number(settings.parallaxOcclusionStrength??50),0,100)/100:0;
  return {
-  pixels,size:depthDimensions(pixels),field:makeDepthRadiusField(pixels,settings,relief),relief,bands,occlusion,bounds:bands?sceneBands(settings,pixels,bands):[],
+  pixels,settings,size:depthDimensions(pixels),field:makeDepthRadiusField(pixels,settings,relief),relief,bands,occlusion,bounds:bands?sceneBands(settings,pixels,bands):[],
   nonlinear:settings.parallaxNonlinear===true?THREE.MathUtils.clamp(Number(settings.parallaxNonlinearStrength??50),0,100)/100:0
  };
 }
