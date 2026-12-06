@@ -907,7 +907,7 @@ function makeHybridDepthGroups(source){
  const size=depthDimensions(parallaxDepthPixels),guide=document.createElement('canvas');guide.width=size.width;guide.height=size.height;
  const gc=guide.getContext('2d',{willReadFrequently:true});gc.drawImage(image,0,0,size.width,size.height);
  const refined=refineDepthWithPhoto(parallaxDepthPixels,gc.getImageData(0,0,size.width,size.height).data);
- const relief=desktopReliefEnabled(),nx=relief?192:128,ny=nx/2;
+ const relief=desktopReliefEnabled(),nx=relief?256:128,ny=nx/2;
  const topology=adaptiveTopology(refined,0,0,1,1,nx,ny);
  foliageWindMask=null;
  if(effectSettings.parallaxMicroMotion!==false){
