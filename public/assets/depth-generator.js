@@ -1,4 +1,5 @@
-// Browser-only depth estimation: first run downloads a model, later runs reuse browser cache.
+// Browser-only depth estimation: global context plus overlapping local estimates.
+import {generateTiledDepth} from './depth-tiled-estimation.js?v=1';
 const panel=document.querySelector('[data-depth-panel]');
 if(panel){
  const button=panel.querySelector('[data-depth-generate]');
@@ -17,25 +18,12 @@ if(panel){
    });
    const img=new Image();img.crossOrigin='anonymous';img.src=panel.dataset.image;
    await img.decode();
-   // Reduce GPU/CPU memory use. This is a preliminary equirectangular depth estimate.
-   const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=512;
-   canvas.getContext('2d').drawImage(img,0,0,1024,512);
-   status.textContent='Нейросеть вычисляет карту глубины…';
-   const source=await RawImage.fromURL(canvas.toDataURL('image/png'));
-   const result=await estimator(source);
-   const depth=result.depth;
-   if(!depth)throw Error('Модель не вернула карту глубины');
-   const dc=depth.toCanvas();
-   const out=document.createElement('canvas');out.width=1024;out.height=512;
-   const ctx=out.getContext('2d');ctx.drawImage(dc,0,0,1024,512);
-   // Blend both edges to reduce the visible 360° seam.
-   const pixels=ctx.getImageData(0,0,1024,512),data=pixels.data;
-   for(let y=0;y<512;y++)for(let x=0;x<32;x++){
-    const l=(y*1024+x)*4,r=(y*1024+1023-x)*4;
-    const avg=(data[l]+data[r])/2,blend=(32-x)/32;
-    for(const i of [l,r]){data[i]=data[i]*(1-blend)+avg*blend;data[i+1]=data[i];data[i+2]=data[i];}
-   }
-   ctx.putImageData(pixels,0,0);
+   const out=await generateTiledDepth(img,async canvas=>{
+    const source=await RawImage.fromURL(canvas.toDataURL('image/png'));
+    const result=await estimator(source);
+    if(!result.depth)throw Error('Модель не вернула карту глубины');
+    return result.depth.toCanvas();
+   },message=>{status.textContent=message;});
    preview.src=out.toDataURL('image/png');preview.hidden=false;
    const blob=await new Promise(resolve=>out.toBlob(resolve,'image/png'));
    if(!blob)throw Error('Не удалось создать PNG');
@@ -45,7 +33,7 @@ if(panel){
    const uploadResult=await response.json();if(!response.ok||!uploadResult.ok)throw Error(uploadResult.error||'Ошибка сохранения');
    const saved=panel.querySelector('[data-depth-saved]');if(saved){saved.src=uploadResult.url+'?v='+Date.now();saved.hidden=false;}
    const download=panel.querySelector('[data-depth-download]');if(download){download.href=uploadResult.url;download.hidden=false;}
-   status.textContent='Карта глубины сохранена. Параллакс включён; сохраните остальные настройки панорамы.';
+   status.textContent='Карта глубины 2048 × 1024 сохранена. Параллакс включён; сохраните остальные настройки панорамы.';
    panel.dispatchEvent(new CustomEvent('minivr:depth-saved',{bubbles:true,detail:{id:Number(panel.dataset.id),url:uploadResult.url,strength:Number(strength.value)}}));
   }catch(e){status.textContent='Ошибка: '+e.message;console.error('MiniVR depth',e);}
   finally{button.disabled=false;}
