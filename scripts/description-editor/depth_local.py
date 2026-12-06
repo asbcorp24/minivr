@@ -24,6 +24,26 @@ def smooth(x):
     x=np.clip(x,0,1)
     return x*x*(3-2*x)
 
+def depth_quality(values, reference):
+    residual=values.astype(np.float64)-reference
+    cols=residual.mean(axis=0);rows=residual.mean(axis=1)
+    def profile(p,circular):
+        n=len(p);radius=max(2,int(n/32+.5))
+        padded=np.pad(p,radius,mode="wrap" if circular else "edge")
+        blurred=np.convolve(padded,np.ones(2*radius+1)/(2*radius+1),mode="valid")
+        return max(float(p.std()),2*float(np.sqrt(np.mean((p-blurred)**2))))
+    stripes=max(profile(cols,True),profile(rows,False))
+    difference=float(np.sqrt(np.mean(residual**2)))
+    mean=float(cols.mean())
+    severity=max((stripes-.012)/.018,(difference-.065)/.065,(abs(mean)-.025)/.045)
+    mix=1. if severity>=1 else .35+.65*severity if severity>0 else 0.
+    return dict(stripes=stripes,difference=difference,mean=mean,global_mix=mix)
+
+def protect_depth(values,reference):
+    quality=depth_quality(values,reference)
+    mix=quality["global_mix"]
+    return values*(1-mix)+reference*mix,quality
+
 def generate_depth(image, estimate, report=lambda *args:None):
     full=image.convert("RGB").resize((W,H),Image.Resampling.LANCZOS)
     def depth(im,size):
@@ -53,13 +73,20 @@ def generate_depth(image, estimate, report=lambda *args:None):
             report(f"Участков готово: {len(finished)} из 8",1+len(finished),None,finished.copy())
     report("Сшивка и обработка шва",9,None,finished.copy())
     values=np.divide(total,weights,out=global_depth.copy(),where=weights>1e-5)
+    report("Проверка карты на полосы и расхождения глубины",9,None,finished.copy())
+    values,quality=protect_depth(values,global_depth)
+    mix=quality["global_mix"]
+    label="Обнаружены артефакты — использована общая карта" if mix==1 else "Обнаружены расхождения — усилена общая карта" if mix>0 else "Проверка качества пройдена"
+    if mix==1:
+        finished=[(*rect[:4],False) for rect in finished]
     for x in range(8):
         avg=(values[:,x]+values[:,W-1-x])/2
         k=1-smooth(x/8)
         values[:,x]+=(avg-values[:,x])*k
         values[:,W-1-x]+=(avg-values[:,W-1-x])*k
     result=Image.fromarray(np.rint(np.clip(values,0,1)*255).astype(np.uint8))
-    report("Карта готова",10,None,finished.copy())
+    result.info["depth_quality"]=label
+    report(label,10,None,finished.copy())
     return result
 
 def load_estimator(device="auto"):
