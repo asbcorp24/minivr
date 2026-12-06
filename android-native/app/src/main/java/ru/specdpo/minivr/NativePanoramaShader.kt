@@ -66,6 +66,10 @@ object NativePanoramaShader {
         varying vec2 screenPoint;
         uniform sampler2D panorama;
         uniform sampler2D depthMap;
+        uniform sampler2D shellMap;
+        uniform float shellCenters[12];
+        uniform int shellCount;
+        uniform int depthFill;
         uniform sampler2D highAtlas;
         uniform sampler2D waterMask;
         uniform sampler2D foliageMask;
@@ -102,6 +106,13 @@ object NativePanoramaShader {
         vec2 sphereUv(vec3 dir) {
             return vec2(0.5 - atan(dir.z, dir.x) / (2.0 * PI),
                         0.5 - asin(clamp(dir.y, -1.0, 1.0)) / PI);
+        }
+        vec2 sourceUv(vec2 uv) {
+            if(mirrorImage==1) uv.x=1.0-uv.x;
+            return vec2(fract(uv.x+2.0),clamp(uv.y,0.0,1.0));
+        }
+        vec3 shellInfo(vec2 uv) {
+            return floor(texture2D(shellMap,sourceUv(uv)).rgb*255.0+0.5);
         }
         vec3 sphericalDirection(vec2 angles) {
             float cy = cos(angles.x), sy = sin(angles.x);
@@ -162,46 +173,50 @@ object NativePanoramaShader {
                                  up * screenPoint.y * tangent);
             vec2 uv;
             if (projection == 0) {
-                vec3 radial = ray;
-                if (hasDepth == 1 && dot(parallaxOffset, parallaxOffset) > 0.000001) {
-                    vec3 cameraOffset = right * parallaxOffset.x + up * parallaxOffset.y;
-                    for (int i = 0; i < 3; i++) {
-                        vec2 depthUv = sphereUv(radial);
-                        vec2 wrapped = vec2(fract(depthUv.x + 2.0), clamp(depthUv.y, 0.0, 1.0));
-                        float d = texture2D(depthMap, wrapped).r;
-                        if (i == 0) {
-                            // Edge-preserving filter: smooth map noise, never mix a tree
-                            // silhouette with the distant sky across a depth jump.
-                            vec2 texel = depthParams.yz;
-                            float leftD = texture2D(depthMap, vec2(fract(wrapped.x - texel.x + 1.0), wrapped.y)).r;
-                            float rightD = texture2D(depthMap, vec2(fract(wrapped.x + texel.x), wrapped.y)).r;
-                            float upperD = texture2D(depthMap, vec2(wrapped.x, max(0.0, wrapped.y - texel.y))).r;
-                            float lowerD = texture2D(depthMap, vec2(wrapped.x, min(1.0, wrapped.y + texel.y))).r;
-                            float sum = d * 4.0;
-                            float weights = 4.0;
-                            float diff = abs(leftD - d);
-                            if (diff < 0.115) { sum += leftD * (1.0 - diff * 6.0); weights += 1.0 - diff * 6.0; }
-                            diff = abs(rightD - d);
-                            if (diff < 0.115) { sum += rightD * (1.0 - diff * 6.0); weights += 1.0 - diff * 6.0; }
-                            diff = abs(upperD - d);
-                            if (diff < 0.115) { sum += upperD * (1.0 - diff * 6.0); weights += 1.0 - diff * 6.0; }
-                            diff = abs(lowerD - d);
-                            if (diff < 0.115) { sum += lowerD * (1.0 - diff * 6.0); weights += 1.0 - diff * 6.0; }
-                            d = sum / weights;
+                uv = sphereUv(ray);
+                if (hasDepth == 1 && shellCount > 0 && dot(parallaxOffset, parallaxOffset) > 0.000001) {
+                    vec3 cameraOffset=right*parallaxOffset.x+up*parallaxOffset.y;
+                    float len=length(cameraOffset);
+                    cameraOffset*=min(1.0,2.0/max(len,0.0001));
+                    float b=dot(cameraOffset,ray), oo=dot(cameraOffset,cameraOffset);
+                    // Independently intersect concentric spherical layers. No
+                    // iterative resampling across a steep depth discontinuity.
+                    vec2 fallbackUv=uv;
+                    bool fallbackFound=false;
+                    for(int i=11;i>=0;i--){
+                        if(i>=shellCount)continue;
+                        float d=shellCenters[i];
+                        d=mix(d,pow(d,2.2),depthParams.x);
+                        float invR=1.0/58.0+(1.0/8.0-1.0/58.0)*d;
+                        float sb=b*invR;
+                        float hit=-sb+sqrt(max(0.01,1.0+sb*sb-oo*invR*invR));
+                        vec2 candidate=sphereUv(cameraOffset*invR+ray*hit);
+                        vec3 info=shellInfo(candidate);
+                        float owner=floor(info.r/16.0);
+                        float hidden=mod(info.r,16.0);
+                        if(abs(owner-float(i))<0.5){
+                            uv=candidate;
+                            fallbackFound=true;
+                            break;
                         }
-                        float polarFade = clamp(sin(PI * wrapped.y) * 8.0, 0.0, 1.0);
-                        d = mix(0.5, d, polarFade);
-                        d = mix(d, pow(d, 2.2), depthParams.x);
-                        // MiniVR depth convention: 0 is far, 1 is near.
-                        float distance = 1.0 / (1.0 / 58.0 + (1.0 / 8.0 - 1.0 / 58.0) * d);
-                        float projectionLength = dot(cameraOffset, ray);
-                        float disc = max(0.01, projectionLength * projectionLength +
-                                                 distance * distance - dot(cameraOffset, cameraOffset));
-                        float hit = -projectionLength + sqrt(disc);
-                        radial = normalize(cameraOffset + ray * hit);
+                        // A farther layer may extend beneath a nearer object,
+                        // but only using a donor genuinely owned by this layer.
+                        if(depthFill==1 && abs(hidden-float(i))<0.5 && owner>float(i)){
+                            vec2 delta=(info.gb-128.0)*depthParams.yz;
+                            if(mirrorImage==1)delta.x=-delta.x;
+                            vec2 donor=candidate+delta;
+                            donor=vec2(fract(donor.x+2.0),clamp(donor.y,0.0,1.0));
+                            if(abs(floor(shellInfo(donor).r/16.0)-float(i))<0.5){
+                                uv=donor;
+                                fallbackFound=true;
+                                break;
+                            }
+                        }
                     }
+                    // Outside the reconstructed region retain the original
+                    // direction instead of stretching the adjacent surface.
+                    if(!fallbackFound)uv=fallbackUv;
                 }
-                uv = sphereUv(radial);
             } else if (projection == 1) {
                 float longitude = atan(ray.z, ray.x);
                 if (abs(longitude) > PI * 0.5) {
