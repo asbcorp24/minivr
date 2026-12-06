@@ -68,6 +68,7 @@ if($action==='tour'&&$id){
   $s['image']=publicUrl($s['image']);$s['preview']=publicUrl($s['preview']);
   $s['tiles_manifest']=tilesManifest($s['image'],(string)$s['projection'],(string)$s['stereo']);
   $s['scene_audio']=publicUrl($s['scene_audio']);
+  $s['camera_keyframes']=json_decode($s['camera_keyframes']??'[]',true)?:[];
   $s['guided_points']=json_decode($s['guided_points']??'[]',true)?:[];
   $s['effects']=json_decode($s['effects']??'{}',true)?:[];
   $s['objects']=sceneObjects($db,(int)$s['panorama_id']);
