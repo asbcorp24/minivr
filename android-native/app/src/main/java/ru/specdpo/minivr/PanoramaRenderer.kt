@@ -48,7 +48,10 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
 
     private data class NewImage(val bitmap: Bitmap, val format: PanoramaFormat, val effects: NativeSceneEffects)
     private var nextImage: NewImage? = null
-    private var nextDepth: Bitmap? = null
+    private data class DepthData(val map:Bitmap,val atlas:Bitmap,val centers:FloatArray,val count:Int){fun recycle(){map.recycle();atlas.recycle()}}
+    private var nextDepth: DepthData? = null
+    private var shellCenters=FloatArray(12)
+    private var shellCount=0
     private var nextWater: Bitmap? = null
     private var nextFoliage: Bitmap? = null
     private var nextAtlas: Pair<Bitmap, TileAtlasInfo>? = null
@@ -63,6 +66,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     private val environmentLocations = mutableMapOf<String, Int>()
     private var texture = 0
     private var depthTexture = 0
+    private var shellTexture = 0
     private var waterTexture = 0
     private var foliageTexture = 0
     private var atlasTexture = 0
@@ -98,7 +102,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         nextImage = null
     }
     @Synchronized private fun takeImage(): NewImage? = nextImage.also { nextImage = null }
-    @Synchronized fun offerDepth(bitmap: Bitmap) { nextDepth?.recycle(); nextDepth = bitmap }
+    @Synchronized fun offerDepth(bitmap: Bitmap,atlas:Bitmap,centers:FloatArray,count:Int) { nextDepth?.recycle(); nextDepth = DepthData(bitmap,atlas,centers,count) }
     @Synchronized fun offerWaterMask(bitmap: Bitmap) { nextWater?.recycle(); nextWater = bitmap }
     @Synchronized fun offerFoliageMask(bitmap: Bitmap) { nextFoliage?.recycle(); nextFoliage = bitmap }
     @Synchronized fun offerTileAtlas(bitmap: Bitmap, info: TileAtlasInfo) {
@@ -109,7 +113,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         nextEnvironment?.recycle()
         nextEnvironment = masks
     }
-    @Synchronized private fun takeDepth(): Bitmap? = nextDepth.also { nextDepth = null }
+    @Synchronized private fun takeDepth(): DepthData? = nextDepth.also { nextDepth = null }
     @Synchronized private fun takeWater(): Bitmap? = nextWater.also { nextWater = null }
     @Synchronized private fun takeFoliage(): Bitmap? = nextFoliage.also { nextFoliage = null }
     @Synchronized private fun takeAtlas(): Pair<Bitmap, TileAtlasInfo>? = nextAtlas.also { nextAtlas = null }
@@ -174,13 +178,14 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         emitters.initialize()
         particleSpritesSupported = particles.supported
         uniformCache.clear()
-        val textures = IntArray(5)
-        GLES20.glGenTextures(5, textures, 0)
+        val textures = IntArray(6)
+        GLES20.glGenTextures(6, textures, 0)
         texture = textures[0]
         depthTexture = textures[1]
         atlasTexture = textures[2]
         waterTexture = textures[3]
         foliageTexture = textures[4]
+        shellTexture = textures[5]
         for (id in textures) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
@@ -237,9 +242,13 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             return true
         }
         takeDepth()?.let { depth ->
-            depthTexelX = 1f / depth.width.coerceAtLeast(1)
-            depthTexelY = 1f / depth.height.coerceAtLeast(1)
-            if (upload(depth, depthTexture, 1)) hasDepth = true
+            depthTexelX = 1f / depth.map.width.coerceAtLeast(1)
+            depthTexelY = 1f / depth.map.height.coerceAtLeast(1)
+            shellCenters=depth.centers; shellCount=depth.count
+            upload(depth.atlas,shellTexture,5)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_NEAREST)
+            if (upload(depth.map, depthTexture, 1)) hasDepth = true
         }
         if (upload(takeWater(), waterTexture, 3)) hasWater = true
         if (upload(takeFoliage(), foliageTexture, 4)) hasFoliage = true
@@ -269,6 +278,10 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1i(location("highAtlas"), 2)
         GLES20.glUniform1i(location("waterMask"), 3)
         GLES20.glUniform1i(location("foliageMask"), 4)
+        GLES20.glUniform1i(location("shellMap"),5)
+        GLES20.glUniform1fv(location("shellCenters[0]"),12,shellCenters,0)
+        GLES20.glUniform1i(location("shellCount"),shellCount)
+        GLES20.glUniform1i(location("depthFill"),if(sceneEffects.depthFill)1 else 0)
         GLES20.glUniform1i(location("hasDepth"), if (hasDepth && depthEnabled && sceneEffects.depthStrength > 0f) 1 else 0)
         GLES20.glUniform1i(location("hasAtlas"), if (hasAtlas) 1 else 0)
         GLES20.glUniform1i(location("hasWaterMask"), if (hasWater) 1 else 0)
@@ -305,9 +318,9 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         val richSky = hasEnvironment && environmentProgram != 0
         GLES20.glUniform2f(location("skyParams"), if (effectsEnabled && !richSky) fx.clouds else 0f,
             if (effectsEnabled && !richSky) fx.stars else 0f)
-        for (unit in 1..4) {
+        for (unit in 1..5) {
             val id = when (unit) {
-                1 -> depthTexture; 2 -> atlasTexture; 3 -> waterTexture; else -> foliageTexture
+                1 -> depthTexture; 2 -> atlasTexture; 3 -> waterTexture; 4 -> foliageTexture; else -> shellTexture
             }
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unit)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)

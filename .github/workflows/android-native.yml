@@ -34,11 +34,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Test orientation controls and build native APK
+      - name: Build native APK
         working-directory: android-native
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: MiniVR-Native-debug
           path: android-native/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Run unit tests with dependency retry
+        working-directory: android-native
+        run: |
+          for attempt in 1 2 3; do
+            if gradle --no-daemon :app:testDebugUnitTest; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          exit 1

@@ -2,6 +2,7 @@ package ru.specdpo.minivr
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.hardware.Sensor
@@ -511,8 +512,15 @@ class MainActivity : Activity(), SensorEventListener {
         }
         if (depth != null) thread(name = "MiniVR-depth") {
             runCatching {
-                val map = api.bitmap(depth, 1024)
-                if (token == generation.get()) renderer.offerDepth(map) else map.recycle()
+                val map = api.bitmap(depth, 2048)
+                val fx=NativeSceneEffects.from(settings)
+                val raw=IntArray(map.width*map.height)
+                map.getPixels(raw,0,map.width,0,0,map.width,map.height)
+                val histogram=IntArray(256)
+                for(i in raw.indices){raw[i]=(raw[i] ushr 16) and 255;histogram[raw[i]]++}
+                val thresholds=NativeDepthShells.thresholds(fx.depthThresholds,fx.depthGroups,fx.skySeparate,histogram)
+                val atlas=Bitmap.createBitmap(NativeDepthShells.ownershipAtlas(raw,map.width,map.height,thresholds),map.width,map.height,Bitmap.Config.ARGB_8888)
+                if (token == generation.get()) renderer.offerDepth(map,atlas,NativeDepthShells.centers(thresholds),thresholds.size+1) else {map.recycle();atlas.recycle()}
             }
         }
         thread(name = "MiniVR-masks") {
