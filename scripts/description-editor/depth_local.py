@@ -44,6 +44,69 @@ def protect_depth(values,reference):
     mix=quality["global_mix"]
     return values*(1-mix)+reference*mix,quality
 
+def texture_score(rgb):
+    a=rgb.astype(np.float32)/255
+    center=a[4:-4:4,4:-4:4]
+    return float((np.abs(center-a[4:-4:4,8::4]).mean()+np.abs(center-a[8::4,4:-4:4]).mean())/2)
+
+def reconcile_tiles(tiles,w,t):
+    pairs=[]
+    for i,a in enumerate(tiles):
+        for j in range(i+1,len(tiles)):
+            b=tiles[j]
+            yy,xx=np.meshgrid(np.arange(16,t-16,24),np.arange(16,t-16,24),indexing="ij")
+            bx=(a["x"]+xx-b["x"])%w;by=a["y"]+yy-b["y"]
+            m=(bx>=16)&(bx<t-16)&(by>=16)&(by<t-16)
+            if m.sum()>=16:pairs.append((i,j,a["local"][yy[m],xx[m]],b["local"][by[m],bx[m]]))
+    for _ in range(12):
+        updates=[]
+        for i,a in enumerate(tiles):
+            xs=[a["local"][16:-16:24,16:-16:24].ravel()]
+            ys=[a["reference"][16:-16:24,16:-16:24].ravel()]
+            ws=[np.ones_like(xs[0])]
+            for p,q,u,v in pairs:
+                if i not in (p,q):continue
+                other=tiles[q if i==p else p]
+                x,y=(u,v) if i==p else (v,u)
+                y=y*other["scale"]+other["offset"]
+                error=np.abs(a["scale"]*x+a["offset"]-y)
+                xs.append(x);ys.append(y);ws.append(240/len(x)*np.minimum(1,.06/np.maximum(error,1e-6)))
+            x,y,weight=map(np.concatenate,(xs,ys,ws))
+            mx=np.average(x,weights=weight);my=np.average(y,weights=weight)
+            variance=np.sum(weight*(x-mx)**2)
+            if variance<.01:updates.append((a["scale"],a["offset"]));continue
+            scale=float(np.clip(np.sum(weight*(x-mx)*(y-my))/variance,max(.05,a["anchor_scale"]*.65),min(4,a["anchor_scale"]*1.35)))
+            offset=float(np.clip(my-scale*mx,a["anchor_offset"]-.08,a["anchor_offset"]+.08))
+            updates.append(((a["scale"]+scale)/2,(a["offset"]+offset)/2))
+        for a,(scale,offset) in zip(tiles,updates):a["scale"],a["offset"]=scale,offset
+
+def blur_depth(a,radius):
+    def axis_blur(a,axis):
+        p=np.pad(a,[(radius,radius) if i==axis else (0,0) for i in range(2)],mode="edge")
+        c=np.cumsum(p,axis=axis,dtype=np.float64)
+        c=np.concatenate((np.zeros_like(np.take(c,[0],axis=axis)),c),axis=axis)
+        n=a.shape[axis];k=2*radius+1
+        return ((np.take(c,np.arange(k,k+n),axis=axis)-np.take(c,np.arange(n),axis=axis))/k).astype(np.float32)
+    return axis_blur(axis_blur(a,1),0)
+
+def tile_detail(a):
+    residual=np.clip(a["local"]*a["scale"]+a["offset"],0,1)-a["reference"]
+    return np.clip(residual-blur_depth(residual,24),-.12,.12)
+
+def integrate_gradients(gx,gy,confidence,on_pass=lambda n:None):
+    a=np.zeros_like(gx)
+    lam=.12+1.5*(1-np.clip(confidence,0,1))
+    denominator=np.full_like(a,4)+lam
+    denominator[0]-=1;denominator[-1]-=1
+    rhs=np.roll(gx,1,axis=1)-gx
+    rhs[1:]+=gy[:-1];rhs[:-1]-=gy[:-1]
+    for step in range(32):
+        b=np.roll(a,1,axis=1)+np.roll(a,-1,axis=1)+rhs
+        b[1:]+=a[:-1];b[:-1]+=a[1:]
+        a=b/denominator
+        if (step+1)%8==0:on_pass(step+1)
+    return a
+
 def generate_depth(image, estimate, report=lambda *args:None):
     full=image.convert("RGB").resize((W,H),Image.Resampling.LANCZOS)
     def depth(im,size):
@@ -51,7 +114,7 @@ def generate_depth(image, estimate, report=lambda *args:None):
     report("Общий план",0,None,[])
     global_depth=depth(full.resize((1024,512),Image.Resampling.LANCZOS),(W,H))
     source=np.asarray(full)
-    total=np.zeros((H,W),np.float32);weights=np.zeros_like(total)
+    accepted=[]
     finished=[]
     edge=np.minimum(smooth(np.arange(T)/128),smooth((T-1-np.arange(T))/128))
     for y in (0,256):
@@ -59,20 +122,36 @@ def generate_depth(image, estimate, report=lambda *args:None):
             rect=(x,y,T,T)
             report(f"Участок {len(finished)+1} из 8",1+len(finished),rect,finished.copy())
             ix=np.arange(x,x+T)%W
-            local=depth(Image.fromarray(source[y:y+T][:,ix]),(T,T))
+            crop=source[y:y+T][:,ix]
+            score=texture_score(crop)
+            if score<.012:
+                finished.append((*rect,False))
+                report(f"Участок {len(finished)} из 8: мало деталей, пропуск",1+len(finished),None,finished.copy())
+                continue
+            local=depth(Image.fromarray(crop),(T,T))
             ref=global_depth[y:y+T][:,ix]
             fit=align_depth(local,ref)
             if fit is not None:
-                wy=np.minimum(np.ones(T) if y==0 else smooth(np.arange(T)/128),
-                              np.ones(T) if y+T==H else smooth((T-1-np.arange(T))/128))
-                weight=(wy[:,None]*edge[None,:]).astype(np.float32)
-                refined=np.clip(local*fit[0]+fit[1],0,1)
-                total[y:y+T,ix]+=weight*(.85*refined+.15*ref)
-                weights[y:y+T,ix]+=weight
+                accepted.append(dict(x=x,y=y,local=local,reference=ref,scale=fit[0],offset=fit[1],anchor_scale=fit[0],anchor_offset=fit[1],score=score))
             finished.append((*rect,fit is not None))
             report(f"Участков готово: {len(finished)} из 8",1+len(finished),None,finished.copy())
-    report("Сшивка и обработка шва",9,None,finished.copy())
-    values=np.divide(total,weights,out=global_depth.copy(),where=weights>1e-5)
+    report("Глобальное согласование участков",9,None,finished.copy())
+    reconcile_tiles(accepted,W,T)
+    report("Перенос мелких деталей и градиентов",9,None,finished.copy())
+    gx=np.zeros((H,W),np.float32);gy=np.zeros_like(gx);wx=np.zeros_like(gx);wy=np.zeros_like(gx)
+    for a in accepted:
+        x,y=a["x"],a["y"];ix=np.arange(x,x+T)%W
+        d=tile_detail(a)
+        vertical=np.minimum(np.ones(T) if y==0 else smooth(np.arange(T)/128),
+                            np.ones(T) if y+T==H else smooth((T-1-np.arange(T))/128))
+        weight=(vertical[:,None]*edge[None,:]*np.clip((a["score"]-.012)/.04,.2,1)).astype(np.float32)
+        ex=np.minimum(weight[:,:-1],weight[:,1:])
+        ey=np.minimum(weight[:-1],weight[1:])
+        gx[y:y+T,ix[:-1]]+=ex*np.diff(d,axis=1);wx[y:y+T,ix[:-1]]+=ex
+        gy[y:y+T-1,ix]+=ey*np.diff(d,axis=0);wy[y:y+T-1,ix]+=ey
+    gx/=np.maximum(1,wx);gy/=np.maximum(1,wy)
+    detail=integrate_gradients(gx,gy,np.maximum(wx,wy),lambda n:report(f"Градиентная сшивка: {n} / 32",9,None,finished.copy())) if accepted else np.zeros_like(global_depth)
+    values=np.clip(global_depth+np.clip(detail,-.12,.12),0,1)
     report("Проверка карты на полосы и расхождения глубины",9,None,finished.copy())
     values,quality=protect_depth(values,global_depth)
     mix=quality["global_mix"]
