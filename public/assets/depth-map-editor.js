@@ -13,7 +13,7 @@ if (panel) {
   const status = panel.querySelector('[data-depth-status]');
   const form = panel.closest('form');
   if (root && saved && form) {
-    const canvas = root.querySelector('canvas');
+    const canvas = root.querySelector('.depth-editor-photo canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const viewport = root.querySelector('.depth-editor-viewport');
     const stage = root.querySelector('.depth-editor-photo');
@@ -342,7 +342,7 @@ if (panel) {
       aiMask = null; aiSelecting = false;
       aiApply.disabled = true; aiCancel.disabled = true;
       canvas.classList.remove('depth-ai-selecting');
-      dirty = Number(root.dataset.groupsVersion || 0) < 2;
+      dirty = Number(root.dataset.groupsVersion || 0) < 2 || !validThresholds(thresholds,count());
       refreshThresholds();updateLayerList(true);
       scheduleDraw();
     }
@@ -707,7 +707,7 @@ if (panel) {
         saved.src = data.url + '?v=' + Date.now();
         const download = panel.querySelector('[data-depth-download]');
         if (download) download.href = data.url;
-        thresholds=data.thresholds||null;sky=!!data.skySeparate;await load(); history.length = 0; redo.length = 0; dirty = false;
+        thresholds=data.thresholds||null;sky=!!data.skySeparate;if(thresholds&&groupInput){groupInput.value=String(thresholds.length+1);editorGroups.value=groupInput.value;}await load(); history.length = 0; redo.length = 0; dirty = false;
         status.textContent = 'Автоматическая карта восстановлена.';
       } catch (e) {
         status.textContent = 'Ошибка: ' + e.message;
