@@ -50,7 +50,7 @@ export async function createTiledPanorama({url,scene,camera,renderer,mirror=fals
  // Reproduce the existing hybrid band weights on the GPU instead of uploading
  // a full-size transparent panorama texture separately for every depth band.
  function bandMaterial(texture,level,x,y,band){
-  const count=depth.bands,foreground=band/(count-1),center=(band+.5)/count;
+  const count=depth.bands,foreground=band/(count-1),bounds=depth.bounds[band];
   const material=new THREE.MeshBasicMaterial({map:texture,side:THREE.BackSide,transparent:true,depthWrite:false,alphaTest:depth.relief?.055:.015});
   const transform=new THREE.Vector4(x*manifest.tileSize/level.width,y*manifest.tileSize/level.height,
    Math.min(manifest.tileSize/level.width,1-x*manifest.tileSize/level.width),
@@ -58,17 +58,19 @@ export async function createTiledPanorama({url,scene,camera,renderer,mirror=fals
   material.onBeforeCompile=shader=>{
    shader.uniforms.depthAtlas={value:depthAtlas};
    shader.uniforms.depthUvTransform={value:transform};
-   shader.uniforms.depthBand={value:new THREE.Vector4(center,1/count,depth.nonlinear,1+depth.occlusion*foreground*2.2)};
+   shader.uniforms.depthBand={value:new THREE.Vector4(bounds.lo,bounds.hi,bounds.fade,depth.nonlinear)};
+   shader.uniforms.depthBandFlags={value:new THREE.Vector3(bounds.hardLo?1:0,bounds.hardHi?1:0,1+depth.occlusion*foreground*2.2)};
    shader.vertexShader=shader.vertexShader.replace('void main() {','varying vec2 vDepthTileUv; uniform vec4 depthUvTransform;\nvoid main() {')
     .replace('#include <uv_vertex>','#include <uv_vertex>\n vDepthTileUv = depthUvTransform.xy + vec2(uv.x, 1.0 - uv.y) * depthUvTransform.zw;');
-   shader.fragmentShader=shader.fragmentShader.replace('void main() {','varying vec2 vDepthTileUv; uniform sampler2D depthAtlas; uniform vec4 depthBand;\nvoid main() {')
+   shader.fragmentShader=shader.fragmentShader.replace('void main() {','varying vec2 vDepthTileUv; uniform sampler2D depthAtlas; uniform vec4 depthBand; uniform vec3 depthBandFlags;\nvoid main() {')
     .replace('#include <map_fragment>',`#include <map_fragment>
       float depthValue = texture2D(depthAtlas, vDepthTileUv).r;
-      depthValue = mix(depthValue, pow(depthValue, 2.2), depthBand.z);
-      float coverage = clamp((depthBand.y - abs(depthValue - depthBand.x)) / (depthBand.y * 0.5), 0.0, 1.0);
-      diffuseColor.a *= pow(coverage, depthBand.w);`);
+      depthValue = mix(depthValue, pow(depthValue, 2.2), depthBand.w);
+      float coverage = clamp(1.0 - max(max(depthBand.x-depthValue,depthValue-depthBand.y),0.0)/depthBand.z,0.0,1.0);
+      if ((depthBandFlags.x>0.5 && depthValue<depthBand.x)||(depthBandFlags.y>0.5 && depthValue>=depthBand.y)) coverage=0.0;
+      diffuseColor.a *= pow(coverage, depthBandFlags.z);`);
   };
-  material.customProgramCacheKey=()=> 'minivr-depth-tiles-v1';
+  material.customProgramCacheKey=()=> 'minivr-depth-tiles-v2';
   return material;
  }
  function makeAutomaticWindMask(texture){
