@@ -30,6 +30,39 @@ export function alignDepth(local,global,w,h){
  for(let i=0;i<local.length;i+=37){error+=Math.abs(local[i]*scale+offset-global[i]);n++;}
  return {scale,offset,reliable:error/Math.max(1,n)<.20};
 }
+// Measure coherent row/column errors relative to the global estimate, not real scene edges.
+export function depthQuality(values,reference,w,h){
+ const cols=new Float64Array(w),rows=new Float64Array(h);
+ let squared=0;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=y*w+x,d=values[i]-reference[i];
+  cols[x]+=d/h;rows[y]+=d/w;squared+=d*d;
+ }
+ function profile(p,circular){
+  const n=p.length,mean=p.reduce((a,b)=>a+b,0)/n;
+  let variance=0,edge=0;
+  const radius=Math.max(2,Math.round(n/32));
+  for(let i=0;i<n;i++){
+   let sum=0;
+   for(let j=-radius;j<=radius;j++)sum+=p[circular?wrap(i+j,n):clamp(i+j,0,n-1)];
+   variance+=(p[i]-mean)**2;
+   edge+=(p[i]-sum/(2*radius+1))**2;
+  }
+  return Math.max(Math.sqrt(variance/n),2*Math.sqrt(edge/n));
+ }
+ const stripes=Math.max(profile(cols,true),profile(rows,false));
+ const difference=Math.sqrt(squared/(w*h));
+ const mean=cols.reduce((a,b)=>a+b,0)/w;
+ // Conservative thresholds in normalized inverse-depth units.
+ const severity=Math.max((stripes-.012)/.018,(difference-.065)/.065,(Math.abs(mean)-.025)/.045);
+ const globalMix=severity>=1?1:severity>0?.35+.65*severity:0;
+ return {stripes,difference,mean,globalMix};
+}
+export function protectDepth(values,reference,w,h){
+ const quality=depthQuality(values,reference,w,h);
+ for(let i=0;i<values.length;i++)values[i]=values[i]*(1-quality.globalMix)+reference[i]*quality.globalMix;
+ return quality;
+}
 export async function generateTiledDepth(img,estimate,progress=()=>{}){
  const W=WIDTH,H=HEIGHT,T=768,STEP=512,FEATHER=128;
  const full=canvas(W,H),fc=full.getContext('2d');
@@ -71,6 +104,12 @@ export async function generateTiledDepth(img,estimate,progress=()=>{}){
  const output=canvas(W,H),ctx=output.getContext('2d'),pixels=ctx.createImageData(W,H);
  const values=new Float32Array(W*H);
  for(let i=0;i<values.length;i++)values[i]=weights[i]>1e-5?sum[i]/weights[i]:global[i];
+ await report('quality','Проверка карты на полосы и расхождения глубины',9);
+ const quality=protectDepth(values,global,W,H);
+ const qualityLabel=quality.globalMix===1?'Обнаружены артефакты — использована общая карта':quality.globalMix>0?'Обнаружены расхождения — усилена общая карта':'Проверка качества пройдена';
+ if(quality.globalMix===1)for(const rect of finished)rect.fallback=true;
+ output.dataset.depthQuality=qualityLabel;
+ output.dataset.depthGlobalMix=String(quality.globalMix);
  // Only the narrow wrap edge is blended, avoiding blur of nearby objects.
  for(let y=0;y<H;y++)for(let x=0;x<8;x++){
   const l=y*W+x,r=y*W+W-1-x,avg=(values[l]+values[r])/2,k=1-smooth(x/8);
@@ -78,6 +117,6 @@ export async function generateTiledDepth(img,estimate,progress=()=>{}){
  }
  for(let i=0;i<values.length;i++){const v=Math.round(clamp(values[i],0,1)*255);pixels.data[i*4]=v;pixels.data[i*4+1]=v;pixels.data[i*4+2]=v;pixels.data[i*4+3]=255;}
  ctx.putImageData(pixels,0,0);
- await report('merged','Карта глубины собрана',10);
+ await report('merged',qualityLabel,10);
  return output;
 }

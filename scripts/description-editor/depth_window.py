@@ -101,7 +101,7 @@ class DepthWindow(tk.Toplevel):
                 elif kind=="generated":
                     self.result=value;im=value.copy();im.thumbnail((420,210))
                     self.preview_photo=ImageTk.PhotoImage(im);self.preview.configure(image=self.preview_photo,text="")
-                    self.status.set("Карта готова. Проверьте и отправьте на сайт.");self.set_busy(False)
+                    self.status.set(value.info.get("depth_quality","Карта готова")+". Проверьте и отправьте на сайт.");self.set_busy(False)
                 elif kind=="saved":
                     self.progress.set(11);self.status.set("Сохранено: "+value);self.set_busy(False)
                 elif kind=="error":

@@ -1,5 +1,5 @@
 // Browser-only depth estimation: global context plus overlapping local estimates.
-import {generateTiledDepth} from './depth-tiled-estimation.js?v=2';
+import {generateTiledDepth} from './depth-tiled-estimation.js?v=3';
 const panel=document.querySelector('[data-depth-panel]');
 if(panel){
  const button=panel.querySelector('[data-depth-generate]');
@@ -18,7 +18,7 @@ if(panel){
   const now=performance.now(),elapsed=(now-started)/1000;
   let remaining='расчёт…';
   if(state?.phase==='done')remaining='0 с';
-  else if(state?.phase==='upload'||state?.phase==='merge'||state?.phase==='merged')remaining='завершающий этап';
+  else if(state?.phase==='upload'||state?.phase==='merge'||state?.phase==='merged'||state?.phase==='quality')remaining='завершающий этап';
   else if(tileTimes.length&&state?.phase==='tile'){
    const avg=tileTimes.reduce((a,b)=>a+b,0)/tileTimes.length;
    remaining='≈ '+duration(Math.max(0,avg-(now-phaseStarted)/1000)+avg*Math.max(0,8-state.done));
@@ -82,7 +82,7 @@ if(panel){
    const uploadResult=await response.json();if(!response.ok||!uploadResult.ok)throw Error(uploadResult.error||'Ошибка сохранения');
    const saved=panel.querySelector('[data-depth-saved]');if(saved){saved.src=uploadResult.url+'?v='+Date.now();saved.hidden=false;}
    const download=panel.querySelector('[data-depth-download]');if(download){download.href=uploadResult.url;download.hidden=false;}
-   report({...state,phase:'done',label:'Карта глубины 2048 × 1024 сохранена. Параллакс включён; сохраните остальные настройки панорамы.',done:11});
+   report({...state,phase:'done',label:'Карта глубины 2048 × 1024 сохранена. '+(out.dataset.depthQuality||'')+'. Параллакс включён; сохраните остальные настройки панорамы.',done:11});
    panel.dispatchEvent(new CustomEvent('minivr:depth-saved',{bubbles:true,detail:{id:Number(panel.dataset.id),url:uploadResult.url,strength:Number(strength.value)}}));
   }catch(e){status.textContent='Ошибка: '+e.message;count.textContent='Генерация прервана';eta.textContent='Прошло: '+duration((performance.now()-started)/1000);bar.value=state?.done||0;console.error('MiniVR depth',e);}
   finally{clearInterval(timer);timer=null;button.disabled=false;}
