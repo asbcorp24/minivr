@@ -26,9 +26,10 @@ try{
   if(!$ownedPath($original)||!is_file(__DIR__.'/..'.$original))throw new RuntimeException('Исходная карта глубины не найдена');
   $current=$effects['parallaxDepth']??null;
   $effects['parallaxDepth']=$original;unset($effects['parallaxDepthOriginal']);
+  if(isset($effects['parallaxOriginalBands'])){foreach($effects['parallaxOriginalBands'] as $key=>$value)$effects[$key]=$value;unset($effects['parallaxOriginalBands']);}
   $q=db()->prepare('UPDATE panoramas SET effects=? WHERE id=?');$q->execute([json_encode($effects,JSON_UNESCAPED_UNICODE),$id]);
   if($ownedPath($current)&&$current!==$original)@unlink(__DIR__.'/..'.$current);
-  echo json_encode(['ok'=>true,'url'=>$original]);exit;
+  echo json_encode(['ok'=>true,'url'=>$original,'thresholds'=>$effects['parallaxThresholds']??null,'skySeparate'=>$effects['parallaxSkySeparate']??false]);exit;
  }
  if(!isset($_FILES['depth'])||$_FILES['depth']['error']!==UPLOAD_ERR_OK)throw new RuntimeException('Карта глубины не загружена');
  $f=$_FILES['depth'];
@@ -43,26 +44,36 @@ try{
    if($previousInfo&&($info[0]<$previousInfo[0]||$info[1]<$previousInfo[1]))throw new RuntimeException('Редактор уменьшает карту глубины. Обновите страницу и повторите сохранение.');
   }
  }
+ $groups=max(2,min(12,(int)($_POST['groups']??12)));
+ $thresholds=null;$sky=false;
+ if(isset($_POST['thresholds'])){
+  $thresholds=json_decode((string)$_POST['thresholds'],true);
+  if(!is_array($thresholds)||count($thresholds)!==$groups-1)throw new RuntimeException('Неверные границы слоёв');
+  $prev=0;foreach($thresholds as $v){if(!is_int($v)||$v<1||$v>254||$v<=$prev)throw new RuntimeException('Границы должны возрастать');$prev=$v;}
+  $sky=($_POST['skySeparate']??'')==='1';
+  if($sky&&$thresholds[0]!==1)throw new RuntimeException('Неверная граница неба');
+ }
  $dir=__DIR__.'/../uploads/depth';if(!is_dir($dir)&&!mkdir($dir,0755,true))throw new RuntimeException('Невозможно создать каталог');
  $name='p'.$id.'-'.bin2hex(random_bytes(8)).'.png';
  if(!move_uploaded_file($f['tmp_name'],$dir.'/'.$name))throw new RuntimeException('Ошибка сохранения');
  $old=$effects['parallaxDepth']??null;
  $original=$effects['parallaxDepthOriginal']??null;
  if($isManual){
-  if(!$ownedPath($original)&&$ownedPath($old))$effects['parallaxDepthOriginal']=$old;
+  if(!$ownedPath($original)&&$ownedPath($old)){$effects['parallaxDepthOriginal']=$old;$effects['parallaxOriginalBands']=['parallaxThresholds'=>$effects['parallaxThresholds']??null,'parallaxSkySeparate'=>$effects['parallaxSkySeparate']??false,'parallaxGroups'=>$effects['parallaxGroups']??12];}
   // The editor's masks are based on these settings. Persist them together
   // with the corrected PNG so the next panorama view uses the same layers.
   if(isset($_POST['groups'])){$effects['parallaxGroups']=max(2,min(12,(int)$_POST['groups']));$effects['parallaxGroupsEditorVersion']=2;}
   if(isset($_POST['nonlinear']))$effects['parallaxNonlinear']=$_POST['nonlinear']==='1';
   if(isset($_POST['nonlinearStrength']))$effects['parallaxNonlinearStrength']=max(0,min(100,(int)$_POST['nonlinearStrength']));
  }else{
-  unset($effects['parallaxDepthOriginal']);
+  unset($effects['parallaxDepthOriginal'],$effects['parallaxOriginalBands'],$effects['parallaxThresholds'],$effects['parallaxSkySeparate']);
  }
+ if($thresholds!==null){$effects['parallaxThresholds']=$thresholds;$effects['parallaxSkySeparate']=$sky;$effects['parallaxGroups']=$groups;$effects['parallaxGroupsEditorVersion']=2;}
  $effects['parallaxDepth']='/uploads/depth/'.$name;
  $effects['parallaxEnabled']=true;
  $effects['parallaxStrength']=max(0,min(100,(int)($_POST['strength']??($desktop?($effects['parallaxStrength']??25):25))));
  $q=db()->prepare('UPDATE panoramas SET effects=? WHERE id=?');$q->execute([json_encode($effects,JSON_UNESCAPED_UNICODE),$id]);
  if($ownedPath($old)&&$old!==($effects['parallaxDepthOriginal']??null))@unlink(__DIR__.'/..'.$old);
  if(!$isManual&&$ownedPath($original)&&$original!==$old)@unlink(__DIR__.'/..'.$original);
- echo json_encode(['ok'=>true,'url'=>$effects['parallaxDepth']]);
+ echo json_encode(['ok'=>true,'url'=>$effects['parallaxDepth'],'thresholds'=>$effects['parallaxThresholds']??null,'skySeparate'=>$effects['parallaxSkySeparate']??false]);
 }catch(Throwable $e){http_response_code(400);echo json_encode(['error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);}
