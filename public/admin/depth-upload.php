@@ -5,6 +5,15 @@ header('Content-Type: application/json; charset=utf-8');
 if(!($_SESSION['admin']??false)){http_response_code(403);echo json_encode(['error'=>'Доступ запрещён']);exit;}
 if($_SERVER['REQUEST_METHOD']!=='POST'){http_response_code(405);exit;}
 try{
+ $desktop=isset($_POST['desktop_csrf']);
+ if($desktop){
+  $token=(string)$_POST['desktop_csrf'];
+  $valid=false;
+  foreach(['desktop_description_csrf','desktop_audio_csrf'] as $key){
+   if(!empty($_SESSION[$key])&&hash_equals($_SESSION[$key],$token))$valid=true;
+  }
+  if(!$valid){http_response_code(403);echo json_encode(['error'=>'Неверный защитный токен']);exit;}
+ }
  $id=(int)($_POST['id']??0);
  $q=db()->prepare('SELECT id,image,projection,stereo,effects FROM panoramas WHERE id=?');$q->execute([$id]);$p=$q->fetch();
  if(!$p||$p['projection']!=='360'||$p['stereo']!=='mono')throw new RuntimeException('Требуется сохранённая моно-панорама 360°');
@@ -43,7 +52,7 @@ try{
  }
  $effects['parallaxDepth']='/uploads/depth/'.$name;
  $effects['parallaxEnabled']=true;
- $effects['parallaxStrength']=max(0,min(100,(int)($_POST['strength']??25)));
+ $effects['parallaxStrength']=max(0,min(100,(int)($_POST['strength']??($desktop?($effects['parallaxStrength']??25):25))));
  $q=db()->prepare('UPDATE panoramas SET effects=? WHERE id=?');$q->execute([json_encode($effects,JSON_UNESCAPED_UNICODE),$id]);
  if($ownedPath($old)&&$old!==($effects['parallaxDepthOriginal']??null))@unlink(__DIR__.'/..'.$old);
  if(!$isManual&&$ownedPath($original)&&$original!==$old)@unlink(__DIR__.'/..'.$original);
