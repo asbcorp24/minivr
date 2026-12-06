@@ -1,5 +1,5 @@
 import * as THREE from '/assets/vendor/three/three.module.js';
-import {sampleDepthRadius} from '/assets/depth-tile-geometry.js';
+import {sampleDepthRadius} from '/assets/depth-tile-geometry.js?v=2k';
 import {makeTileFoliageMask} from '/assets/tile-foliage-mask.js';
 import {seamBlurAmount,blendSeamTilePixels} from '/assets/panorama-seam-blur.js';
 /* Independent tiled panorama layer. Never modifies Cardboard renderer or eye cameras. */
@@ -26,9 +26,9 @@ export async function createTiledPanorama({url,scene,camera,renderer,mirror=fals
   manualWindMask.minFilter=THREE.LinearFilter;
   manualWindMask.magFilter=THREE.LinearFilter;
  }
- // One 256×128 atlas is shared by every tile and every depth band. Image
+ // One source-resolution depth atlas is shared by every tile and every depth band. Image
  // resolution, however, is selected independently by the normal tile LOD.
- const depthAtlas=depth?.bands>0?new THREE.DataTexture(new Uint8Array(depth.pixels),256,128,THREE.RGBAFormat,THREE.UnsignedByteType):null;
+ const depthAtlas=depth?.bands>0?new THREE.DataTexture(new Uint8Array(depth.pixels),depth.size.width,depth.size.height,THREE.RGBAFormat,THREE.UnsignedByteType):null;
  if(depthAtlas){depthAtlas.wrapS=THREE.RepeatWrapping;depthAtlas.minFilter=THREE.LinearFilter;depthAtlas.magFilter=THREE.LinearFilter;depthAtlas.needsUpdate=true;}
  const geometry=(level,x,y,radiusBias=0,backdrop=false)=>{
   const cols=level.cols,rows=level.rows,sw=level.width,sh=level.height,ts=manifest.tileSize;
