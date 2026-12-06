@@ -101,7 +101,11 @@ class MainActivity : Activity(), SensorEventListener {
             val dt = ((now - rotationClock).coerceIn(0L, 100L)) / 1000f
             rotationClock = now
             val scene = current
-            if (rotationReady && scene != null && scene.projection == "360" &&
+            val time=audio.sceneTime()
+            val pose=if(scene!=null&&time!=null&&!gyro) sampleCameraTrack(scene,time) else null
+            if(pose!=null&&rotationReady){
+                renderer.yaw=pose[0];renderer.pitch=pose[1];renderer.fieldOfView=pose[2]
+            } else if (rotationReady && scene != null && scene.projection == "360" &&
                 scene.stereo == "mono" && !gyro && !touchingPanorama) {
                 val fx = scene.effects
                 val speed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
@@ -114,6 +118,24 @@ class MainActivity : Activity(), SensorEventListener {
             }
             ui.postDelayed(this, 16L)
         }
+    }
+    private fun sampleCameraTrack(scene:SceneEntry,time:Double):FloatArray? {
+        val frames=scene.cameraFrames
+        if(frames.length()==0)return null
+        var at=0.0;var a=floatArrayOf(scene.startYaw?:0f,scene.startPitch?:0f,scene.startFov?:75f)
+        var bt=0.0;var b=a
+        for(i in 0 until frames.length()){
+            val row=frames.optJSONObject(i)?:continue
+            val t=row.optDouble("time");val p=floatArrayOf(row.optDouble("yaw").toFloat(),row.optDouble("pitch").toFloat(),row.optDouble("fov").toFloat())
+            if(!t.isFinite()||t<0||p.any{!it.isFinite()})continue
+            bt=t;b=p
+            if(t>time)break
+            at=t;a=p
+        }
+        if(bt<=at)return a
+        var u=((time-at)/(bt-at)).toFloat().coerceIn(0f,1f);u=u*u*(3-2*u)
+        val delta=((b[0]-a[0]+540f)%360f)-180f
+        return floatArrayOf(((a[0]+delta*u+540f)%360f)-180f,a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u)
     }
     private var autoplay = false
     private val nextScene = Runnable { if (autoplay) moveScene(1) }
