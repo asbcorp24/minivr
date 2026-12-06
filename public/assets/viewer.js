@@ -5,10 +5,10 @@ import {createEnvironment} from '/assets/panorama-environment.js';
 import {createMoonlight} from '/assets/panorama-moonlight.js';
 import {createAtmosphere} from '/assets/panorama-atmosphere.js';
 import {createPanoramaEffects} from '/assets/panorama-effects.js?v=4';
-import {createTiledPanorama} from '/assets/tiled-panorama.js?v=adaptive1';
+import {createTiledPanorama} from '/assets/tiled-panorama.js?v=sky2k';
 import {seamBlurAmount,installPanoramaSeamShader} from '/assets/panorama-seam-blur.js';
 import {seamViewportPenetration} from '/assets/seam-visibility.js';
-import {makeDepthRadiusField,canUseTiledDepth} from '/assets/depth-tile-geometry.js';
+import {makeDepthRadiusField,canUseTiledDepth,depthDimensions,sampleDepthPixels} from '/assets/depth-tile-geometry.js?v=2k';
 import {createScenePreloader,fetchPreparedScene} from '/assets/scene-preloader.js';
 import {createDesktop3DWindow} from '/assets/desktop-3d-window.js';
 import {createMobileMotionParallax} from '/assets/mobile-motion-parallax.js';
@@ -475,19 +475,18 @@ async function fetchParallaxDepth(settings,projectionMode,stereo,preloadedBlob=n
  if(projectionMode!=='360'||stereo!=='mono'||!settings.parallaxEnabled||!settings.parallaxDepth)return null;
  try{
   const img=await decodeSceneImage(settings.parallaxDepth,preloadedBlob,true);
-  const canvas=document.createElement('canvas');canvas.width=256;canvas.height=128;
-  const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0,256,128);
-  return ctx.getImageData(0,0,256,128).data;
+  const canvas=document.createElement('canvas');
+  const limit=Math.min(2048,renderer.capabilities.maxTextureSize||2048);
+  const width=Math.max(2,Math.floor(Math.min(img.naturalWidth||img.width,limit)/2)*2);
+  canvas.width=width;canvas.height=width/2;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingEnabled=settings.parallaxSkySeparate!==true;
+  ctx.drawImage(img,0,0,canvas.width,canvas.height);
+  return ctx.getImageData(0,0,canvas.width,canvas.height).data;
  }catch(e){console.warn('MiniVR depth map unavailable',e);return null;}
 }
 function sampleDepthBilinear(u,v){
- // Longitude wraps at the seam; latitude clamps at the poles.
- const x=((u%1)+1)%1*256-.5,y=Math.max(0,Math.min(127,(1-v)*128-.5));
- const x0=Math.floor(x),y0=Math.floor(y),fx=x-x0,fy=y-y0;
- const read=(ix,iy)=>parallaxDepthPixels[(Math.max(0,Math.min(127,iy))*256+((ix%256)+256)%256)*4]/255;
- const top=read(x0,y0)*(1-fx)+read(x0+1,y0)*fx;
- const bottom=read(x0,y0+1)*(1-fx)+read(x0+1,y0+1)*fx;
- return top*(1-fy)+bottom*fy;
+ return sampleDepthPixels(parallaxDepthPixels,u,v);
 }
 // Optional near-field emphasis. Depth maps use 0=far and 1=near.
 function remapParallaxDepth(depth){
@@ -918,13 +917,16 @@ function makeHybridDepthGroups(source){
  const contactStrength=effectSettings.parallaxContactShadows===true
   ?THREE.MathUtils.clamp(Number(effectSettings.parallaxContactShadowStrength??40),0,100)/100:0;
  const contactShadow=contactStrength>0?new Float32Array(w*h):null;
+ const skyLimit=effectSettings.parallaxSkySeparate===true?remapParallaxDepth(.5/255):-1;
  if(contactShadow){
   const radius=Math.max(1,Math.round(w/1024*3));
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
    const i=y*w+x,d=depth[i];let edge=0;
+   if(d<=skyLimit)continue;
    for(const [dx,dy] of [[-radius,0],[radius,0],[0,-radius],[0,radius],[-radius,-radius],[radius,radius]]){
     const nx=(x+dx+w)%w,ny=Math.max(0,Math.min(h-1,y+dy));
-    const difference=depth[ny*w+nx]-d;
+    const neighbor=depth[ny*w+nx];if(neighbor<=skyLimit)continue;
+    const difference=neighbor-d;
     if(difference>.06)edge=Math.max(edge,Math.min(1,(difference-.06)*3.5));
    }
    contactShadow[i]=edge;
@@ -935,11 +937,11 @@ function makeHybridDepthGroups(source){
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d'),frame=ctx.createImageData(w,h),pixels=frame.data;
   const boundsForBand=bounds[band],center=(boundsForBand.lo+boundsForBand.hi)/2;
-  const occlusion=effectSettings.parallaxDynamicOcclusion===true||desktopReliefEnabled()
-   ?Math.max(desktopReliefEnabled()?.55:0,THREE.MathUtils.clamp(Number(effectSettings.parallaxOcclusionStrength??50),0,100)/100):0;
+  const occlusion=effectSettings.parallaxDynamicOcclusion===true
+   ?THREE.MathUtils.clamp(Number(effectSettings.parallaxOcclusionStrength??50),0,100)/100:0;
   for(let i=0;i<depth.length;i++){
    const weight=bandWeight(depth[i],boundsForBand);
-   if(weight<=0)continue;
+   // Preserve RGB even outside the mask to avoid dark bilinear fringes.
    // Sharper coverage on near bands gives them a more definite silhouette,
    // while retaining a feathered transition at depth boundaries.
    const foreground=band/(count-1);
@@ -948,7 +950,7 @@ function makeHybridDepthGroups(source){
    const j=i*4;
    // Darken only the deeper receiving bands near a nearer depth boundary.
    // Preserve source colors when the feature is disabled.
-   const shadow=contactShadow&&depth[i]<boundsForBand.hi
+   const shadow=contactShadow&&depth[i]>skyLimit&&depth[i]<boundsForBand.hi
     ?contactShadow[i]*contactStrength*.48:0;
    const light=1-shadow;
    pixels[j]=Math.round(original[j]*light);
@@ -956,8 +958,9 @@ function makeHybridDepthGroups(source){
    pixels[j+2]=Math.round(original[j+2]*light);
    pixels[j+3]=Math.round(255*coverage);
   }
-  ctx.putImageData(frame,0,0);
-  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+  const texture=new THREE.DataTexture(new Uint8Array(pixels),w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
+  texture.colorSpace=THREE.SRGBColorSpace;texture.flipY=true;texture.wrapS=THREE.RepeatWrapping;
+  texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;
   const geo=geometry();
   if(experimentalDepthSurfaces&&desktopReliefEnabled())shapeDepthBandSurface(geo,band,count);
   if(occlusion>0){
@@ -1035,10 +1038,10 @@ function tiledDepthConfig(settings,pixels){
  const hybrid=relief||settings.parallaxMode==='hybrid';
  const budget=parallaxQualityBudget();
  const bands=hybrid?Math.max(2,Math.min(budget.layers,Number(settings.parallaxGroups)||12)):0;
- const occlusion=settings.parallaxDynamicOcclusion===true||relief
-  ?Math.max(relief?.55:0,THREE.MathUtils.clamp(Number(settings.parallaxOcclusionStrength??50),0,100)/100):0;
+ const occlusion=settings.parallaxDynamicOcclusion===true
+  ?THREE.MathUtils.clamp(Number(settings.parallaxOcclusionStrength??50),0,100)/100:0;
  return {
-  pixels,field:makeDepthRadiusField(pixels,settings,relief),relief,bands,occlusion,bounds:bands?sceneBands(settings,pixels,bands):[],
+  pixels,size:depthDimensions(pixels),field:makeDepthRadiusField(pixels,settings,relief),relief,bands,occlusion,bounds:bands?sceneBands(settings,pixels,bands):[],
   nonlinear:settings.parallaxNonlinear===true?THREE.MathUtils.clamp(Number(settings.parallaxNonlinearStrength??50),0,100)/100:0
  };
 }

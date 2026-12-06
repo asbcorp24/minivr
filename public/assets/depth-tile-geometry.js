@@ -1,18 +1,23 @@
 // Common 360° depth field for independently tessellated image tiles. It uses
 // the same inverse-distance mapping and seam-aware smoothing as viewer.js.
 // U wraps across the equirectangular seam; V is bottom-to-top texture UV.
+export function depthDimensions(pixels){
+ const h=Math.sqrt((pixels?.length||0)/8);
+ return Number.isInteger(h)&&h>0?{width:h*2,height:h}:null;
+}
 export function sampleDepthPixels(pixels,u,v){
- if(!pixels||pixels.length!==256*128*4)return .5;
- const x=((u%1)+1)%1*256-.5,y=Math.max(0,Math.min(127,(1-v)*128-.5));
+ const size=depthDimensions(pixels);if(!size)return .5;
+ const {width:w,height:h}=size;
+ const x=((u%1)+1)%1*w-.5,y=Math.max(0,Math.min(h-1,(1-v)*h-.5));
  const x0=Math.floor(x),y0=Math.floor(y),fx=x-x0,fy=y-y0;
- const read=(ix,iy)=>pixels[(Math.max(0,Math.min(127,iy))*256+((ix%256)+256)%256)*4]/255;
+ const read=(ix,iy)=>pixels[(Math.max(0,Math.min(h-1,iy))*w+((ix%w)+w)%w)*4]/255;
  const top=read(x0,y0)*(1-fx)+read(x0+1,y0)*fx;
  const bottom=read(x0,y0+1)*(1-fx)+read(x0+1,y0+1)*fx;
  return top*(1-fy)+bottom*fy;
 }
 
 export function makeDepthRadiusField(pixels,settings={},relief=false){
- if(!pixels||pixels.length!==256*128*4)throw new Error('Invalid panorama depth map');
+ if(!depthDimensions(pixels))throw new Error('Invalid panorama depth map');
  const width=relief?385:257,height=relief?193:129;
  const radii=new Float32Array(width*height);
  const strength=Math.max(0,Math.min(100,Number(settings.parallaxStrength)||0))/100;
