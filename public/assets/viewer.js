@@ -830,7 +830,7 @@ function parallaxQualityBudget(){
  const isCardboard=mode==='cardboard';
  const auto=isCardboard||mobile&&memory>0&&memory<=4?'low':mobile?'medium':'high';
  const quality=parallaxQuality==='auto'?auto:parallaxQuality;
- const budgets={high:{width:4096,layers:5},medium:{width:2048,layers:3},low:{width:1024,layers:2}};
+ const budgets={high:{width:2048,layers:12},medium:{width:2048,layers:6},low:{width:1024,layers:3}};
  return budgets[quality];
 }
 function installParallaxQualityControl(){
@@ -877,7 +877,7 @@ function shapeDepthBandSurface(geo,band,count){
 }
 function makeHybridDepthGroups(source){
  const budget=parallaxQualityBudget();
- const count=Math.max(2,Math.min(budget.layers,Number(effectSettings.parallaxGroups)||5));
+ const count=Math.max(2,Math.min(budget.layers,Number(effectSettings.parallaxGroups)||12));
  const image=source.image;if(!image?.width||!image?.height)return false;
  const maxTextureSize=renderer.capabilities.maxTextureSize||4096;
  const sourceWidth=image.naturalWidth||image.videoWidth||image.width,sourceHeight=image.naturalHeight||image.videoHeight||image.height;
@@ -1017,7 +1017,7 @@ function tiledDepthConfig(settings,pixels){
  const relief=getViewerMode()===ViewerMode.DESKTOP;
  const hybrid=relief||settings.parallaxMode==='hybrid';
  const budget=parallaxQualityBudget();
- const bands=hybrid?Math.max(2,Math.min(budget.layers,Number(settings.parallaxGroups)||5)):0;
+ const bands=hybrid?Math.max(2,Math.min(budget.layers,Number(settings.parallaxGroups)||12)):0;
  const occlusion=settings.parallaxDynamicOcclusion===true||relief
   ?Math.max(relief?.55:0,THREE.MathUtils.clamp(Number(settings.parallaxOcclusionStrength??50),0,100)/100):0;
  return {

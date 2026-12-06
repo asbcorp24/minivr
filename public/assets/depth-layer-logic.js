@@ -1,7 +1,7 @@
 // The viewer creates soft, overlapping groups from one grayscale depth map.
 // Keep the manual editor's layer selection and paint targets in that same space.
 export function depthGroupCount(value) {
-  return Math.max(2, Math.min(10, Math.round(Number(value) || 5)));
+  return Math.max(2, Math.min(12, Math.round(Number(value) || 12)));
 }
 
 export function renderedDepth(raw, nonlinear = false, nonlinearStrength = 50) {

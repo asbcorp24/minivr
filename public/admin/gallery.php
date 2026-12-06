@@ -52,7 +52,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                     $effects['parallaxEnabled']=isset($_POST['parallaxEnabled']);
                     $effects['parallaxStrength']=max(0,min(100,(int)($_POST['parallaxStrength']??75)));
                     $effects['parallaxMode']=in_array($_POST['parallaxMode']??'hybrid',['hybrid','mesh'],true)?$_POST['parallaxMode']:'hybrid';
-                    $effects['parallaxGroups']=max(2,min(10,(int)($_POST['parallaxGroups']??5)));
+                    $effects['parallaxGroups']=max(2,min(12,(int)($_POST['parallaxGroups']??12)));
                     $effects['parallaxNonlinear']=isset($_POST['parallaxNonlinear']);
                     $effects['parallaxNonlinearStrength']=max(0,min(100,(int)($_POST['parallaxNonlinearStrength']??50)));
                     $effects['parallaxMicroMotion']=isset($_POST['parallaxMicroMotion']);
@@ -304,7 +304,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <option value="hybrid" <?=($selectedEffects['parallaxMode']??'hybrid')==='hybrid'?'selected':''?>>Гибридный — слои и плавная глубина</option>
 <option value="mesh" <?=($selectedEffects['parallaxMode']??'hybrid')==='mesh'?'selected':''?>>Одна 3D-сетка</option>
 </select></label>
-<label>Количество групп глубины <input type="number" name="parallaxGroups" min="2" max="10" value="<?=galleryH((string)($selectedEffects['parallaxGroups']??5))?>"></label>
+<label>Количество групп глубины <input type="number" name="parallaxGroups" min="2" max="12" value="<?=galleryH((string)($selectedEffects['parallaxGroups']??12))?>"></label>
 <label class="check"><input type="checkbox" name="parallaxNonlinear" <?=!empty($selectedEffects['parallaxNonlinear'])?'checked':''?>> Усилить объём ближних объектов (нелинейный параллакс)</label>
 <label>Сила нелинейности, % <input type="range" name="parallaxNonlinearStrength" min="0" max="100" value="<?=galleryH((string)($selectedEffects['parallaxNonlinearStrength']??50))?>" oninput="this.nextElementSibling.textContent=this.value+'%'"><output><?=galleryH((string)($selectedEffects['parallaxNonlinearStrength']??50))?>%</output></label>
 <label class="check"><input type="checkbox" name="parallaxMicroMotion" <?=!empty($selectedEffects['parallaxMicroMotion'])?'checked':''?>> Микродвижение растительности</label>
@@ -359,7 +359,7 @@ function updateParallaxPanel(item){
  parallaxFieldset.hidden=!supported;parallaxUnavailable.hidden=supported;
  if(!supported)return;
  const fx=item.effects||{};
- for(const [name,fallback] of Object.entries({parallaxEnabled:false,parallaxStrength:75,parallaxMode:'hybrid',parallaxGroups:5,parallaxNonlinear:false,parallaxNonlinearStrength:50,parallaxMicroMotion:false,rotation:false,rotationSpeed:1,hideSeamDuringRotation:false}))setField(name,fx[name]??fallback);
+ for(const [name,fallback] of Object.entries({parallaxEnabled:false,parallaxStrength:75,parallaxMode:'hybrid',parallaxGroups:12,parallaxNonlinear:false,parallaxNonlinearStrength:50,parallaxMicroMotion:false,rotation:false,rotationSpeed:1,hideSeamDuringRotation:false}))setField(name,fx[name]??fallback);
  depthPanel.dataset.id=item.id;depthPanel.dataset.image=item.image;
  depthPreview.hidden=true;depthPreview.removeAttribute('src');
  if(item.depthExists&&item.depthUrl){
