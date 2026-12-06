@@ -59,6 +59,8 @@ struct App {
 
 
     float depthStrength{.75f};
+    float depthMotionGain{1.f},depthRotationGain{1.f},sceneRotationSpeed{0.f};
+    float autoRotationPhase{0.f};
     float depthNonlinear{.5f};
     bool progressiveActive{false};
     bool inTour{false};
@@ -1104,6 +1106,9 @@ static int menuCall(App& a,const char* name,int arg=0){
             if(!env->ExceptionCheck()){auto scale=env->GetStaticMethodID(bridge,"menuScale","()F");if(scale)a.panelScale=env->CallStaticFloatMethod(bridge,scale);
                 auto strength=env->GetStaticMethodID(bridge,"depthStrength","()F");if(strength)a.depthStrength=env->CallStaticFloatMethod(bridge,strength);
                 auto nonlinear=env->GetStaticMethodID(bridge,"depthNonlinear","()F");if(nonlinear)a.depthNonlinear=env->CallStaticFloatMethod(bridge,nonlinear);
+                auto motionGain=env->GetStaticMethodID(bridge,"depthMotionGain","()F");if(motionGain)a.depthMotionGain=env->CallStaticFloatMethod(bridge,motionGain);
+                auto rotationGain=env->GetStaticMethodID(bridge,"depthRotationGain","()F");if(rotationGain)a.depthRotationGain=env->CallStaticFloatMethod(bridge,rotationGain);
+                auto rotationSpeed=env->GetStaticMethodID(bridge,"sceneRotationSpeed","()F");if(rotationSpeed)a.sceneRotationSpeed=env->CallStaticFloatMethod(bridge,rotationSpeed);
                 auto quality=env->GetStaticMethodID(bridge,"parallaxIterations","()I");if(quality)a.parallaxIterations=std::clamp((int)env->CallStaticIntMethod(bridge,quality),3,24);}
         }
         if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();result=-1;}
@@ -1126,7 +1131,7 @@ static void pollMedia(App& a){
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
         if(loadPanorama(a,a.pendingIndex)){
-            if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.lookYaw=0.f;a.lookPitch=0.f;loadStartGaze(a,a.pendingIndex);loadCameraTrack(a,a.pendingIndex);a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+            if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.autoRotationPhase=0.f;a.lookYaw=0.f;a.lookPitch=0.f;loadStartGaze(a,a.pendingIndex);loadCameraTrack(a,a.pendingIndex);a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
     }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
     if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
@@ -1410,6 +1415,8 @@ static void renderFrame(App& a) {
             a.startGazePending=false;
         }
         updateCameraTrack(a);
+        const bool autoRotating=a.hasPanorama&&!a.menuVisible&&!a.grabActive&&!a.trackWasPlaying&&a.sceneRotationSpeed>0.f&&std::abs(lx)<.1f&&std::abs(ly)<.1f&&std::abs(sx)<.1f&&std::abs(sy)<.1f;
+        if(autoRotating){a.lookYaw+=a.sceneRotationSpeed*dt*.01745329252f;a.autoRotationPhase=std::remainder(a.autoRotationPhase+dt*.6f,6.2831853f);}
         a.lookYaw=std::remainder(a.lookYaw,6.2831853f);
         a.lookPitch=std::clamp(a.lookPitch,-1.2f,1.2f);
         XrQuaternionf yaw{0.f,std::sin(a.lookYaw*.5f),0.f,std::cos(a.lookYaw*.5f)};
@@ -1470,7 +1477,9 @@ static void renderFrame(App& a) {
             sceneView.fov.angleDown=zoomAngle(views[i].fov.angleDown);
             shifted={shifted.x+motion.x,shifted.y+motion.y,shifted.z+motion.z};
             shifted=rotateVector(sceneRotation,shifted);
-            drawPanorama(a,sceneView,shifted);
+            XrVector3f depthOffset{shifted.x*a.depthMotionGain,shifted.y*a.depthMotionGain,shifted.z*a.depthMotionGain};
+            if(autoRotating){auto sway=rotateVector(sceneView.pose.orientation,{std::sin(a.autoRotationPhase)*.035f*a.depthRotationGain,0.f,0.f});depthOffset.x+=sway.x;depthOffset.y+=sway.y;depthOffset.z+=sway.z;}
+            drawPanorama(a,sceneView,depthOffset);
             drawEmitters(a,sceneView,shifted,(float)eye.height);
             if (a.menuVisible && a.hasMenuTexture) {
                 drawMenu(a,views[i]);
