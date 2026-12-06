@@ -14,7 +14,7 @@ $csrf=$_SESSION['desktop_description_csrf'];
 session_write_close();
 try{
  $db=db();
- $fields='id,title,description,audio_description,image,preview,published';
+ $fields='id,title,description,audio_description,image,preview,published,projection,stereo';
  if($_SERVER['REQUEST_METHOD']==='GET'){
   desktopReply(['panoramas'=>$db->query("SELECT $fields FROM panoramas ORDER BY id")->fetchAll(PDO::FETCH_ASSOC),'csrf'=>$csrf]);
  }
