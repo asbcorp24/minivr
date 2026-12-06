@@ -185,3 +185,41 @@ def png_bytes(image):
     output=io.BytesIO()
     image.save(output,format="PNG",optimize=True)
     return output.getvalue()
+
+def build_thresholds(hist,count=12,sky=False):
+    start=int(sky);groups=count-start
+    result=[1] if sky else []
+    total=int(sum(hist[start:]));cumulative=0;j=start
+    for k in range(1,groups):
+        target=total*k/groups
+        while j<255 and cumulative+int(hist[j])<target:
+            cumulative+=int(hist[j]);j+=1
+        candidate=j+1 if total else int(start+(255-start)*k/groups+.5)
+        result.append(max((result[-1] if result else 0)+1,min(254-(groups-1-k),candidate)))
+    return result
+
+def apply_adaptive_bands(image,depth,device="auto",report=lambda s:None):
+    """Reserve zero for semantic sky; non-sky starts at one."""
+    values=np.array(depth.convert("L"),dtype=np.uint8)
+    sky=False
+    try:
+        import torch
+        from transformers import pipeline
+        target=0 if device!="cpu" and torch.cuda.is_available() else -1
+        report("Распознавание неба нейросетью…")
+        segment=pipeline("image-segmentation",model="nvidia/segformer-b0-finetuned-ade-512-512",device=target)
+        results=segment(image.convert("RGB").resize((1024,512),Image.Resampling.LANCZOS))
+        mask=next((x["mask"] for x in results if x["label"].strip().lower()=="sky"),None)
+        if mask is not None:
+            selected=np.asarray(mask.convert("L").resize(depth.size,Image.Resampling.NEAREST))>=128
+            if selected.any():
+                values=np.where(selected,0,np.maximum(values,1)).astype(np.uint8)
+                sky=True
+        del segment
+    except Exception as exc:
+        report("Распознавание неба недоступно: "+str(exc))
+    result=Image.fromarray(values)
+    result.info.update(depth.info)
+    result.info["thresholds"]=build_thresholds(np.bincount(values.ravel(),minlength=256),12,sky)
+    result.info["sky_separate"]=sky
+    return result
