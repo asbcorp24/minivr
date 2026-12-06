@@ -1,3 +1,4 @@
+import {adaptiveTopology,bandMeshData} from '/assets/adaptive-depth-mesh.js?v=1';
 import * as THREE from '/assets/vendor/three/three.module.js';
 import {sampleDepthRadius} from '/assets/depth-tile-geometry.js?v=2k';
 import {makeTileFoliageMask} from '/assets/tile-foliage-mask.js';
@@ -182,11 +183,20 @@ uniform vec4 foliageTileUv;\n`+shader.fragmentShader;
     // LOD before its transparent bands are composited. This avoids ghosting.
     const backdrop=new THREE.Mesh(geometry(level,x,y,0,true),new THREE.MeshBasicMaterial({map:texture,side:THREE.BackSide,transparent:true,depthWrite:false}));
     backdrop.renderOrder=level.level*(depth.bands+1);meshes.push(backdrop);
+    const u0=x*manifest.tileSize/level.width,u1=Math.min(1,(x+1)*manifest.tileSize/level.width);
+    const v0=y*manifest.tileSize/level.height,v1=Math.min(1,(y+1)*manifest.tileSize/level.height);
+    const nx=Math.max(6,Math.min(24,Math.ceil((u1-u0)*(depth.relief?192:128))));
+    const ny=Math.max(6,Math.min(24,Math.ceil((v1-v0)*(depth.relief?96:64))));
+    const topology=adaptiveTopology(depth.pixels,u0,v0,u1,v1,nx,ny);
     for(let band=0;band<depth.bands;band++){
      const bias=depth.occlusion*(band/(depth.bands-1))*1.8;
      const material=bandMaterial(texture,level,x,y,band);
      installTileWind(material,level,x,y,band,windMask);
-     const mesh=new THREE.Mesh(geometry(level,x,y,bias),material);
+     const data=bandMeshData(topology,depth.settings,depth.relief,depth.bounds[band],bias,mirror,true);
+     const geo=new THREE.BufferGeometry();
+     geo.setAttribute('position',new THREE.BufferAttribute(data.positions,3));
+     geo.setAttribute('uv',new THREE.BufferAttribute(data.uvs,2));geo.setIndex(data.indices);geo.computeBoundingSphere();
+     const mesh=new THREE.Mesh(geo,material);
      mesh.renderOrder=level.level*(depth.bands+1)+band+1;meshes.push(mesh);
     }
    }else{
