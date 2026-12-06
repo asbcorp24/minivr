@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {sampleDepthPixels,makeDepthRadiusField,sampleDepthRadius,canUseTiledDepth} from '../public/assets/depth-tile-geometry.js';
+import {depthDimensions,sampleDepthPixels,makeDepthRadiusField,sampleDepthRadius,canUseTiledDepth} from '../public/assets/depth-tile-geometry.js';
 
 // Deliberately asymmetric depths across longitude: a seam-safe interpolator
 // must give identical results at both horizontal edges of the panorama.
@@ -39,3 +39,11 @@ assert.equal(canUseTiledDepth({...compatible,parallaxMicroMotion:true}),true,'Wi
 assert.equal(canUseTiledDepth({...compatible,parallaxMicroMotion:undefined}),true,'Historical wind default works with depth tiles');
 assert.equal(canUseTiledDepth({...compatible,parallaxEnabled:false}),false);
 console.log('depth-tile-geometry: inverse-depth shell, seam, poles, fallback and zero-strength passed');
+
+const full=new Uint8Array(2048*1024*4);
+assert.deepEqual(depthDimensions(full),{width:2048,height:1024});
+full[(512*2048+1000)*4]=255;
+assert.equal(sampleDepthPixels(full,1000.5/2048,1-512.5/1024),1);
+assert.equal(sampleDepthPixels(full,1001.5/2048,1-512.5/1024),0);
+assert.equal(sampleDepthPixels(full,0,.5),sampleDepthPixels(full,1,.5));
+assert.ok(makeDepthRadiusField(full,{parallaxStrength:80},true).radii.every(Number.isFinite));
