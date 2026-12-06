@@ -2,6 +2,7 @@ package ru.specdpo.minivr
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.hardware.Sensor
