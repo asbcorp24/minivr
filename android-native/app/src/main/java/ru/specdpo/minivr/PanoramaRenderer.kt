@@ -62,6 +62,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     private val environmentLocations = mutableMapOf<String, Int>()
     private var texture = 0
     private var depthTexture = 0
+    private var bandTexture = 0
     private var waterTexture = 0
     private var foliageTexture = 0
     private var atlasTexture = 0
@@ -173,13 +174,14 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         emitters.initialize()
         particleSpritesSupported = particles.supported
         uniformCache.clear()
-        val textures = IntArray(5)
-        GLES20.glGenTextures(5, textures, 0)
+        val textures = IntArray(6)
+        GLES20.glGenTextures(6, textures, 0)
         texture = textures[0]
         depthTexture = textures[1]
         atlasTexture = textures[2]
         waterTexture = textures[3]
         foliageTexture = textures[4]
+        bandTexture = textures[5]
         for (id in textures) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
@@ -238,6 +240,17 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         takeDepth()?.let { depth ->
             depthTexelX = 1f / depth.width.coerceAtLeast(1)
             depthTexelY = 1f / depth.height.coerceAtLeast(1)
+            val histogram = IntArray(256)
+            val row = IntArray(depth.width)
+            for (y in 0 until depth.height) {
+                depth.getPixels(row,0,depth.width,0,y,depth.width,1)
+                for (pixel in row) histogram[(pixel ushr 16) and 255]++
+            }
+            val bands = NativeDepthBands.thresholds(sceneEffects.depthThresholds,sceneEffects.depthGroups,sceneEffects.skySeparate,histogram)
+            val lookup = Bitmap.createBitmap(NativeDepthBands.lookup(bands),256,1,Bitmap.Config.ARGB_8888)
+            upload(lookup,bandTexture,5)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_NEAREST)
             if (upload(depth, depthTexture, 1)) hasDepth = true
         }
         if (upload(takeWater(), waterTexture, 3)) hasWater = true
@@ -268,6 +281,9 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1i(location("highAtlas"), 2)
         GLES20.glUniform1i(location("waterMask"), 3)
         GLES20.glUniform1i(location("foliageMask"), 4)
+        GLES20.glUniform1i(location("depthBands"), 5)
+        GLES20.glUniform1i(location("skySeparate"), if(sceneEffects.skySeparate) 1 else 0)
+        GLES20.glUniform1i(location("depthFill"), if(sceneEffects.depthFill) 1 else 0)
         GLES20.glUniform1i(location("hasDepth"), if (hasDepth && depthEnabled && sceneEffects.depthStrength > 0f) 1 else 0)
         GLES20.glUniform1i(location("hasAtlas"), if (hasAtlas) 1 else 0)
         GLES20.glUniform1i(location("hasWaterMask"), if (hasWater) 1 else 0)
@@ -304,9 +320,9 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         val richSky = hasEnvironment && environmentProgram != 0
         GLES20.glUniform2f(location("skyParams"), if (effectsEnabled && !richSky) fx.clouds else 0f,
             if (effectsEnabled && !richSky) fx.stars else 0f)
-        for (unit in 1..4) {
+        for (unit in 1..5) {
             val id = when (unit) {
-                1 -> depthTexture; 2 -> atlasTexture; 3 -> waterTexture; else -> foliageTexture
+                1 -> depthTexture; 2 -> atlasTexture; 3 -> waterTexture; 4 -> foliageTexture; else -> bandTexture
             }
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unit)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
