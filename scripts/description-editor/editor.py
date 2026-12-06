@@ -159,6 +159,8 @@ class App(tk.Tk):
         self.next_btn.pack(side="left",padx=3)
         self.depth_btn=ttk.Button(buttons,text="Карта глубины",command=self.open_depth)
         self.depth_btn.pack(side="left",padx=3)
+        self.batch_depth_btn=ttk.Button(left,text="Пакетная генерация глубины",command=self.open_batch_depth)
+        self.batch_depth_btn.pack(fill="x",pady=4)
         ttk.Label(self,textvariable=self.status,padding=6).pack(fill="x")
         self.update_count()
 
@@ -177,6 +179,11 @@ class App(tk.Tk):
             self.tour_audio.lift()
             return
         self.tour_audio=TourAudio(self)
+
+    def open_batch_depth(self):
+        if self.busy or not self.session:return
+        from depth_batch_window import BatchDepthWindow
+        BatchDepthWindow(self,self.base,self.session,self.csrf,self.rows).grab_set()
 
     def open_depth(self):
         if self.busy or not self.session or self.current is None:return
@@ -320,7 +327,7 @@ class App(tk.Tk):
     def set_busy(self,value):
         self.busy=value
         state="disabled" if value else "normal"
-        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn):
+        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.batch_depth_btn):
             w.configure(state=state)
         self.desc.configure(state=state)
         self.topic.configure(state=state)
