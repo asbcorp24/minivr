@@ -81,6 +81,8 @@ struct App {
     bool progressiveDepthApplied{false};
     GLuint depthTexture{0};
     GLuint menuTexture{0};
+    GLuint menuUploadTexture{0};
+    std::string menuContentStamp;
     GLuint menuProgram{0};
     GLuint menuMesh{0};
     XrQuaternionf menuOrientation{0.f,0.f,0.f,1.f};
@@ -434,7 +436,18 @@ static bool initPanoramaRenderer(App& a) {
         uniform int layerMode;
         uniform vec4 layerTint;
         uniform vec4 rectUv;
+        uniform int cutoutCount;
+        uniform vec4 cutouts[32];
         void main(){
+            if(layerMode==0){
+                for(int i=0;i<32;i++){
+                    if(i>=cutoutCount)break;
+                    vec4 r=cutouts[i];
+                    if(all(greaterThanEqual(uv,r.xy))&&all(lessThanEqual(uv,r.zw))){
+                        color=vec4(.02,.06,.095,.96);return;
+                    }
+                }
+            }
             vec4 sampleColor = texture(menuImage, vec2(uv.x, 1.0 - uv.y));
             if (showCursor == 1) sampleColor.rgb += vec3(0.1,0.4,0.5)*exp(-distance(uv,cursorUv)*90.);
             if(layerMode==1){color=layerTint;return;}
@@ -465,14 +478,15 @@ static bool initPanoramaRenderer(App& a) {
     glBindBuffer(GL_ARRAY_BUFFER,a.menuMesh);
     glBufferData(GL_ARRAY_BUFFER,menuVertices.size()*sizeof(float),menuVertices.data(),GL_STATIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER,0);
-    glGenTextures(1, &a.menuTexture);
-    glBindTexture(GL_TEXTURE_2D, a.menuTexture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    std::vector<uint8_t> transparentMenu(1024u * 512u * 4u, 0);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, transparentMenu.data());
+    glGenTextures(1,&a.menuTexture);glGenTextures(1,&a.menuUploadTexture);
+    for(GLuint tex:{a.menuTexture,a.menuUploadTexture}){
+        glBindTexture(GL_TEXTURE_2D,tex);
+        glTexStorage2D(GL_TEXTURE_2D,12,GL_RGBA8,2048,1024);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    }
     a.hasMenuTexture = false; // Transparent placeholder is not a usable menu.
     LOGI("GL resources: panorama=%u menu=%u texture=%u",a.panoramaProgram,a.menuProgram,a.menuTexture);
 
@@ -819,59 +833,65 @@ static void startCatalog(App& a) {
     if(attached)vm->DetachCurrentThread();
 }
 static bool updateMenuTexture(App& a) {
-    JavaVM* vm = a.android->activity->vm;
-    JNIEnv* env = nullptr; bool attached = false;
-    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) { LOGE("Menu JNI attach failed"); return false; }
-        attached = true;
+    if(!a.menuVisible)return a.hasMenuTexture;
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return false;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){
+        auto m=env->GetStaticMethodID(bridge,"requestMenuBitmap","(Landroid/content/Context;IZ)V");
+        if(m)env->CallStaticVoidMethod(bridge,m,a.android->activity->clazz,(jint)a.selectedPanoramaIndex,(jboolean)a.browsingTours);
+        if(env->ExceptionCheck())env->ExceptionClear();
+        env->DeleteLocalRef(bridge);
     }
-    jclass bridge = bridgeClass(a, env);
-    bool success = false;
-    if (bridge) {
-        jmethodID method = env->GetStaticMethodID(bridge, "menuBitmap",
-            "(Landroid/content/Context;IZZ)Landroid/graphics/Bitmap;");
-        jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
-            a.android->activity->clazz, (jint)a.selectedPanoramaIndex,
-            (jboolean)a.menuVisible, (jboolean)a.browsingTours) : nullptr;
-        if (env->ExceptionCheck()) { LOGE("Menu JNI exception"); env->ExceptionDescribe(); env->ExceptionClear(); }
-        if (!method) LOGE("menuBitmap method not found");
-        if (!bitmap) LOGE("menuBitmap returned null");
-        if (bitmap) {
-            auto geometry=env->GetStaticMethodID(bridge,"menuGeometry","(IZ)I");
-            if(geometry){
-                int value=env->CallStaticIntMethod(bridge,geometry,(jint)a.selectedPanoramaIndex,(jboolean)a.browsingTours);
-                if(!env->ExceptionCheck()){a.menuLayout=value/100;a.menuCardCount=value%100;}
+    if(attached)vm->DetachCurrentThread();
+    a.menuDirty=false;
+    return a.hasMenuTexture;
+}
+static void pollMenuTexture(App& a){
+    if(!a.menuVisible)return;
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    bool changed=false;
+    if(bridge){
+        auto stamp=env->GetStaticMethodID(bridge,"menuContentStamp","()Ljava/lang/String;");
+        auto value=stamp?(jstring)env->CallStaticObjectMethod(bridge,stamp):nullptr;
+        if(env->ExceptionCheck())env->ExceptionClear();
+        if(value){
+            const char* chars=env->GetStringUTFChars(value,nullptr);
+            if(chars){changed=a.menuContentStamp!=chars;a.menuContentStamp=chars;env->ReleaseStringUTFChars(value,chars);}
+            env->DeleteLocalRef(value);
+        }
+        auto take=env->GetStaticMethodID(bridge,"takeMenuBitmap","()Landroid/graphics/Bitmap;");
+        jobject bitmap=take?env->CallStaticObjectMethod(bridge,take):nullptr;
+        if(env->ExceptionCheck())env->ExceptionClear();
+        if(bitmap){
+            AndroidBitmapInfo info{};void* pixels=nullptr;
+            if(AndroidBitmap_getInfo(env,bitmap,&info)==ANDROID_BITMAP_RESULT_SUCCESS&&info.format==ANDROID_BITMAP_FORMAT_RGBA_8888&&info.width==2048&&info.height==1024&&AndroidBitmap_lockPixels(env,bitmap,&pixels)==ANDROID_BITMAP_RESULT_SUCCESS){
+                for(int n=0;n<16&&glGetError()!=GL_NO_ERROR;++n){}
+                glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,a.menuUploadTexture);
+                glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,(GLint)(info.stride/4));
+                glTexSubImage2D(GL_TEXTURE_2D,0,0,0,2048,1024,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH,0);glGenerateMipmap(GL_TEXTURE_2D);
+                GLenum err=glGetError();
+                AndroidBitmap_unlockPixels(env,bitmap);
+                if(err==GL_NO_ERROR){
+                    auto geometry=env->GetStaticMethodID(bridge,"preparedMenuGeometry","()I");
+                    int layout=geometry?env->CallStaticIntMethod(bridge,geometry):0;
+                    if(!env->ExceptionCheck()){
+                        std::swap(a.menuTexture,a.menuUploadTexture);
+                        a.menuLayout=layout/100;a.menuCardCount=layout%100;a.hasMenuTexture=true;
+                    }else env->ExceptionClear();
+                }else LOGE("Menu upload failed %x; retaining previous texture",err);
             }
-            if(env->ExceptionCheck())env->ExceptionClear();
-            AndroidBitmapInfo info{}; void* pixels = nullptr;
-            int result=AndroidBitmap_getInfo(env, bitmap, &info);
-            if(result!=ANDROID_BITMAP_RESULT_SUCCESS || info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width!=2048 || info.height!=1024) {
-                LOGE("Menu bitmap info result=%d size=%ux%u format=%d stride=%u",result,info.width,info.height,info.format,info.stride);
-            } else {
-                result=AndroidBitmap_lockPixels(env, bitmap, &pixels);
-                if(result==ANDROID_BITMAP_RESULT_SUCCESS && pixels) {
-                    for(int n=0;n<16 && glGetError()!=GL_NO_ERROR;n++) {}
-                    glActiveTexture(GL_TEXTURE0);
-                    glBindTexture(GL_TEXTURE_2D, a.menuTexture);
-                    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                    glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(info.stride / 4));
-                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2048, 1024, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-                    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-                    GLenum error=glGetError();
-                    success = error == GL_NO_ERROR && a.menuTexture!=0 && a.menuProgram!=0;
-                    if(!success) LOGE("Menu texture upload error=%x texture=%u program=%u",error,a.menuTexture,a.menuProgram);
-                    AndroidBitmap_unlockPixels(env, bitmap);
-                } else LOGE("Menu bitmap lock failed: %d",result);
-            }
-            env->DeleteLocalRef(bitmap);
+            jclass cls=env->GetObjectClass(bitmap);
+            auto recycle=env->GetMethodID(cls,"recycle","()V");if(recycle)env->CallVoidMethod(bitmap,recycle);
+            if(env->ExceptionCheck())env->ExceptionClear();env->DeleteLocalRef(cls);env->DeleteLocalRef(bitmap);
         }
         env->DeleteLocalRef(bridge);
     }
-    if (attached) vm->DetachCurrentThread();
-    a.hasMenuTexture = success;
-    LOGI("Catalogue texture: %s", success ? "ready" : "failed");
-    a.menuDirty = false;
-    return success;
+    if(attached)vm->DetachCurrentThread();
+    if(changed)updateMenuTexture(a);
 }
 
 // A shader-free test panel works even when JNI or menu shaders fail.
@@ -921,7 +941,7 @@ static bool menuContains(const MenuRect& r,float u,float v){
     return x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;
 }
 static float menuRelief(const App& a,const MenuRect& r){
-    return .045f+(a.menuCursorValid&&menuContains(r,a.menuCursor.x,a.menuCursor.y)?a.menuHover*.045f:0.f);
+    return .045f; // stable geometry; hover changes only the tint
 }
 static void drawMenu(App& a,const XrView& view) {
     if(!a.menuAnchored)return;
@@ -947,13 +967,21 @@ static void drawMenu(App& a,const XrView& view) {
         glUniform4f(loc("layerTint"),.22f*tint,.7f*tint,tint,alpha);
         glDrawArrays(GL_TRIANGLE_STRIP,0,50);
     };
+    const auto cards=menuCards(a);
+    std::array<float,128> cutouts{};
+    const int count=std::min(32,(int)cards.size());
+    for(int i=0;i<count;++i){
+        const auto& r=cards[i];cutouts[i*4]=r.x/1024.f;cutouts[i*4+1]=1.f-(r.y+r.h)/512.f;
+        cutouts[i*4+2]=(r.x+r.w)/1024.f;cutouts[i*4+3]=1.f-r.y/512.f;
+    }
+    glUniform1i(loc("cutoutCount"),count);
+    glUniform4fv(loc("cutouts[0]"),count,cutouts.data());
     surface({0,0,1024,512},0,0,0,0);
-    for(const auto& r:menuCards(a)){
+    for(const auto& r:cards){
         bool hover=a.menuCursorValid&&menuContains(r,a.menuCursor.x,a.menuCursor.y);
         float lift=menuRelief(a,r);
-        // Stacked curved surfaces form a visible beveled rim and a raised face.
-        surface({r.x-2,r.y-2,r.w+4,r.h+4},lift*.45f,1,.38f,1.f);
-        surface({r.x-1,r.y-1,r.w+2,r.h+2},lift*.82f,1,hover?.9f:.55f,1.f);
+        // One opaque rim and one raised face; no duplicate button on the base.
+        surface({r.x-2,r.y-2,r.w+4,r.h+4},lift*.82f,1,hover?.9f:.55f,1.f);
         surface(r,lift,2,1.f,hover?a.menuHover*.19f:0.f);
     }
     glDisableVertexAttribArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_BLEND);glUseProgram(0);
@@ -1333,7 +1361,7 @@ static void renderFrame(App& a) {
     updateController(a);
     static auto lastMenu = std::chrono::steady_clock::now();
     auto now = std::chrono::steady_clock::now();
-    if(a.menuVisible && now-lastMenu>std::chrono::seconds(1)){updateMenuTexture(a);lastMenu=now;}
+    if(a.menuVisible && now-lastMenu>std::chrono::milliseconds(120)){pollMenuTexture(a);lastMenu=now;}
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     XrResult beginResult=xrBeginFrame(a.session, &bi);
     if (XR_FAILED(beginResult)) { LOGE("xrBeginFrame: %d",beginResult); return; }
@@ -1560,6 +1588,7 @@ void android_main(android_app* android) {
     if (a.panoramaTexture) glDeleteTextures(1, &a.panoramaTexture);
     if (a.depthTexture) glDeleteTextures(1, &a.depthTexture);
     if (a.menuTexture) glDeleteTextures(1, &a.menuTexture);
+    if (a.menuUploadTexture) glDeleteTextures(1,&a.menuUploadTexture);
     if (a.menuProgram) glDeleteProgram(a.menuProgram);
     if (a.menuMesh) glDeleteBuffers(1,&a.menuMesh);
     if (a.rayProgram) glDeleteProgram(a.rayProgram);
