@@ -121,10 +121,17 @@ class TourAudio(tk.Toplevel):
             b=ttk.Button(f,text=label,command=cmd);b.pack(side="left",padx=3);self.buttons.append(b)
         self.depth_btn=ttk.Button(self,text="Карта глубины выбранной панорамы",command=self.open_depth)
         self.depth_btn.pack(anchor="w",padx=10)
+        self.batch_depth_btn=ttk.Button(self,text="Пакетная генерация глубины экскурсии",command=self.open_batch_depth)
+        self.batch_depth_btn.pack(anchor="w",padx=10)
         ttk.Label(self,textvariable=self.status,wraplength=1000,padding=8).pack(fill="x")
         for var in (self.voice,self.role,self.speed):
             var.trace_add("write",lambda *_:self.refresh())
         self.refresh()
+
+    def open_batch_depth(self):
+        if self.busy or not self.session or not self.scenes:return
+        from depth_batch_window import BatchDepthWindow
+        BatchDepthWindow(self,self.base,self.session,self.csrf,self.scenes).grab_set()
 
     def open_depth(self):
         if self.busy or not self.session or not self.scene:return
@@ -142,6 +149,7 @@ class TourAudio(tk.Toplevel):
             ok=[enabled,valid,not self.busy,not self.busy,enabled and bool(self.scene.get("scene_audio")) if self.scene else False,valid][i]
             b.configure(state="normal" if ok else "disabled")
         self.depth_btn.configure(state="normal" if enabled else "disabled")
+        self.batch_depth_btn.configure(state="normal" if self.scenes and not self.busy else "disabled")
         self.login.configure(state="disabled" if self.busy else "normal")
         for w in (self.tourbox,self.scenebox):
             w.configure(state="disabled" if self.busy else "readonly")
