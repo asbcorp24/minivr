@@ -1,5 +1,6 @@
 """Depth generation window shared by description and tour audio editors."""
 import io
+import json
 import queue
 import threading
 import time
@@ -48,7 +49,7 @@ class DepthWindow(tk.Toplevel):
         self.status.set("Загрузка оригинальной панорамы и модели…")
         device=self.device.get()
         def work():
-            from depth_local import load_estimator,generate_depth
+            from depth_local import load_estimator,generate_depth,apply_adaptive_bands
             url=urljoin(self.base+"/",self.row["image"])
             with requests.get(url,timeout=90,stream=True) as r:
                 r.raise_for_status();data=bytearray()
@@ -59,7 +60,9 @@ class DepthWindow(tk.Toplevel):
             self.events.put(("image",im.resize((640,320),Image.Resampling.LANCZOS)))
             estimator,backend=load_estimator(device)
             self.events.put(("status","Модель загружена: "+backend))
-            return generate_depth(im,estimator,lambda *args:self.events.put(("progress",args)))
+            depth=generate_depth(im,estimator,lambda *args:self.events.put(("progress",args)))
+            del estimator
+            return apply_adaptive_bands(im,depth,device,lambda s:self.events.put(("status",s)))
         self.run(work,"generated")
     def save(self):
         if self.busy or self.result is None:return
@@ -68,7 +71,7 @@ class DepthWindow(tk.Toplevel):
         def work():
             from depth_local import png_bytes
             # Existing authenticated uploader preserves the other panorama effects.
-            r=self.session.post(self.base+"/admin/depth-upload.php",data={"id":self.pid,"desktop_csrf":self.csrf},files={"depth":("depth.png",png_bytes(image),"image/png")},timeout=90,allow_redirects=False)
+            r=self.session.post(self.base+"/admin/depth-upload.php",data={"id":self.pid,"desktop_csrf":self.csrf,"groups":12,"thresholds":json.dumps(image.info["thresholds"]),"skySeparate":"1" if image.info.get("sky_separate") else "0"},files={"depth":("depth.png",png_bytes(image),"image/png")},timeout=90,allow_redirects=False)
             d=r.json()
             if not r.ok or not d.get("ok"):raise RuntimeError(d.get("error","Ошибка загрузки"))
             return d["url"]
