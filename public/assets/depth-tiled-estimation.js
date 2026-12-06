@@ -34,7 +34,9 @@ export async function generateTiledDepth(img,estimate,progress=()=>{}){
  const W=WIDTH,H=HEIGHT,T=768,STEP=512,FEATHER=128;
  const full=canvas(W,H),fc=full.getContext('2d');
  fc.drawImage(img,0,0,W,H);
- progress('Карта глубины: общий план сцены…');
+ const finished=[];
+ const report=async(phase,label,done,rect=null)=>{progress({phase,label,done,total:11,rect,finished:finished.slice()});await new Promise(resolve=>setTimeout(resolve,0));};
+ await report('overview','Общий план сцены',0);
  const overview=canvas(1024,512);overview.getContext('2d').drawImage(full,0,0,1024,512);
  const global=readDepth(await estimate(overview),W,H);
  const sum=new Float32Array(W*H),weights=new Float32Array(W*H);
@@ -42,7 +44,8 @@ export async function generateTiledDepth(img,estimate,progress=()=>{}){
  const starts=[-128,384,896,1408],ys=[0,256];
  let done=0;
  for(const y0 of ys)for(const x0 of starts){
-  progress('Карта глубины: детализация участка '+(++done)+' / 8…');
+  const rect={x:x0,y:y0,w:T,h:T};
+  await report('tile','Детализация участка '+(++done)+' / 8',done,rect);
   const x=wrap(x0,W),first=Math.min(T,W-x);
   tc.clearRect(0,0,T,T);
   tc.drawImage(full,x,y0,first,T,0,0,first,T);
@@ -50,7 +53,7 @@ export async function generateTiledDepth(img,estimate,progress=()=>{}){
   const local=readDepth(await estimate(tile),T,T),reference=new Float32Array(T*T);
   for(let y=0;y<T;y++)for(let x=0;x<T;x++)reference[y*T+x]=global[(y+y0)*W+wrap(x+x0,W)];
   const fit=alignDepth(local,reference,T,T);
-  if(!fit.reliable)continue;
+  if(!fit.reliable){finished.push({...rect,fallback:true});await report('tileDone','Участок '+done+' / 8: использована общая карта',done+1);continue;}
   for(let y=0;y<T;y++){
    const wy=Math.min(y0===0?1:smooth(y/FEATHER),y0+T===H?1:smooth((T-1-y)/FEATHER));
    for(let x=0;x<T;x++){
@@ -61,8 +64,10 @@ export async function generateTiledDepth(img,estimate,progress=()=>{}){
     sum[j]+=weight*(.85*refined+.15*global[j]);weights[j]+=weight;
    }
   }
+  finished.push(rect);
+  await report('tileDone','Участок '+done+' / 8 готов',done+1);
  }
- progress('Карта глубины: сшивка и обработка шва…');
+ await report('merge','Сшивка и обработка шва',9);
  const output=canvas(W,H),ctx=output.getContext('2d'),pixels=ctx.createImageData(W,H);
  const values=new Float32Array(W*H);
  for(let i=0;i<values.length;i++)values[i]=weights[i]>1e-5?sum[i]/weights[i]:global[i];
@@ -73,5 +78,6 @@ export async function generateTiledDepth(img,estimate,progress=()=>{}){
  }
  for(let i=0;i<values.length;i++){const v=Math.round(clamp(values[i],0,1)*255);pixels.data[i*4]=v;pixels.data[i*4+1]=v;pixels.data[i*4+2]=v;pixels.data[i*4+3]=255;}
  ctx.putImageData(pixels,0,0);
+ await report('merged','Карта глубины собрана',10);
  return output;
 }
