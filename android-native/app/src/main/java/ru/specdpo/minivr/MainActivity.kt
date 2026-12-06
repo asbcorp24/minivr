@@ -95,6 +95,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var rotationImageWidth = 4096
     private var touchingPanorama = false
     private var rotationClock = 0L
+    private var lastCameraPose:FloatArray?=null
     private val rotationTick = object : Runnable {
         override fun run() {
             val now = android.os.SystemClock.uptimeMillis()
@@ -104,12 +105,17 @@ class MainActivity : Activity(), SensorEventListener {
             val time=audio.sceneTime()
             val pose=if(scene!=null&&time!=null&&!gyro) sampleCameraTrack(scene,time) else null
             if(pose!=null&&rotationReady){
-                renderer.yaw=pose[0];renderer.pitch=pose[1];renderer.fieldOfView=pose[2]
-            } else if (rotationReady && scene != null && scene.projection == "360" &&
+                val prev=lastCameraPose?:floatArrayOf(scene?.startYaw?:0f,scene?.startPitch?:0f,scene?.startFov?:75f)
+                renderer.yaw+=((pose[0]-prev[0]+540f)%360f)-180f
+                renderer.pitch=(renderer.pitch+pose[1]-prev[1]).coerceIn(-85f,85f)
+                renderer.fieldOfView=(renderer.fieldOfView+pose[2]-prev[2]).coerceIn(30f,95f)
+                lastCameraPose=pose
+            }
+            if (rotationReady && scene != null && scene.projection == "360" &&
                 scene.stereo == "mono" && !gyro && !touchingPanorama) {
                 val fx = scene.effects
                 val speed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
-                if (fx.optBoolean("rotation") && speed > 0f && scene.cameraFrames.length()==0) {
+                if (fx.optBoolean("rotation") && speed > 0f) {
                     val step = NativeViewOrientation.rotate(renderer.yaw, rotationDirection,
                         speed * dt, fx.optBoolean("hideSeamDuringRotation"), rotationImageWidth)
                     renderer.yaw = step.yaw
@@ -416,6 +422,7 @@ class MainActivity : Activity(), SensorEventListener {
         rotationReady = false
         rotationDirection = 1
         current = scene
+        lastCameraPose=null
         renderer.native3DObjects.setModels(emptyList())
         guidedIndex = -1
         overlay.hotspots = emptyList()
