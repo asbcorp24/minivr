@@ -109,7 +109,7 @@ class MainActivity : Activity(), SensorEventListener {
                 scene.stereo == "mono" && !gyro && !touchingPanorama) {
                 val fx = scene.effects
                 val speed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
-                if (fx.optBoolean("rotation") && speed > 0f) {
+                if (fx.optBoolean("rotation") && speed > 0f && scene.cameraFrames.length()==0) {
                     val step = NativeViewOrientation.rotate(renderer.yaw, rotationDirection,
                         speed * dt, fx.optBoolean("hideSeamDuringRotation"), rotationImageWidth)
                     renderer.yaw = step.yaw
