@@ -227,6 +227,7 @@ object QuestBridge {
     @Volatile private var depthStatus="3D: не загружено"
     @Volatile private var sceneStrength=.75f
     @Volatile private var sceneNonlinear=.5f
+    @Volatile private var sceneInfinity=-1f
     @Volatile private var userStrength=1f
     private val parallaxLimits=intArrayOf(3,6,12,24)
     @Volatile private var parallaxQuality=2
@@ -234,6 +235,7 @@ object QuestBridge {
     private fun qualityLabel()="Параллакс: "+parallaxIterations()
     @JvmStatic fun depthStrength():Float=sceneStrength*userStrength
     @JvmStatic fun depthNonlinear():Float=sceneNonlinear
+    @JvmStatic fun depthInfinity():Float=sceneInfinity
     private val mediaLoading=java.util.concurrent.atomic.AtomicBoolean(false)
     private val mediaLock=Any()
     private val generation=java.util.concurrent.atomic.AtomicInteger()
@@ -298,6 +300,7 @@ object QuestBridge {
                 require(detail!=null){"Панорама недоступна"}
                 val fx=detail.optJSONObject("effects")?:JSONObject()
                 sceneStrength=(fx.optDouble("parallaxStrength",75.0)/100.0).toFloat().coerceIn(0f,1f)
+                sceneInfinity=if(fx.optBoolean("parallaxInfiniteBackground")) (fx.optDouble("parallaxInfinityThreshold",5.0).coerceIn(0.0,50.0)/100.0).toFloat() else -1f
                 sceneNonlinear=if(fx.optBoolean("parallaxNonlinear",true))(fx.optDouble("parallaxNonlinearStrength",50.0)/100.0).toFloat().coerceIn(0f,1f)else 0f
                 val loadDepth = {
                 mediaWorkers.execute {
