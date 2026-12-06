@@ -97,7 +97,7 @@ function sceneNarrationPoints(){
  let points=[];try{points=typeof raw==='string'?JSON.parse(raw):raw}catch{}
  return Array.isArray(points)?points.filter(p=>Number.isFinite(Number(p.yaw))&&Number.isFinite(Number(p.pitch))&&Number(p.duration)>0).slice(0,50):[];
 }
-let trackFrames=cameraFrames(tourData.scenes[tourData.current]?.camera_keyframes),trackInitial={yaw:0,pitch:0,fov:75};
+let trackFrames=cameraFrames(tourData.scenes[tourData.current]?.camera_keyframes),trackInitial={yaw:0,pitch:0,fov:75},trackLast=null;
 let guidedPoints=sceneNarrationPoints();
 let guidedIndex=-1,guidedTimer=null,guidedTarget=null,guidedPanel=null;
 let guidedDurationPassed=false,guidedAudioFinished=true,sceneAudioButton=null;
@@ -371,7 +371,7 @@ function applySceneStartView(item){
  lon=values[0];lat=THREE.MathUtils.clamp(values[1],-85,85);camera.fov=THREE.MathUtils.clamp(values[2],30,95);camera.updateProjectionMatrix();
 }
 applySceneStartView(tourData.scenes[tourData.current]);
-trackInitial={yaw:lon,pitch:lat,fov:camera.fov};
+trackInitial={yaw:lon,pitch:lat,fov:camera.fov};trackLast=trackInitial;
 if(root.dataset.startPicker==='1'){
  const params=new URLSearchParams(location.search);
  applySceneStartView({start_yaw:params.get('yaw'),start_pitch:params.get('pitch'),start_fov:params.get('fov')});
@@ -1608,7 +1608,7 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
  tourData.current=nextTour.current??-1;
  applySceneStartView(nextTour.scenes?.[tourData.current]);
  tourData.title=nextTour.title||'';tourData.description=nextTour.description||'';if(descriptionDialog?.open)descriptionDialog.close();
- trackFrames=cameraFrames(nextTour.scenes?.[tourData.current]?.camera_keyframes);trackInitial={yaw:lon,pitch:lat,fov:camera.fov};
+ trackFrames=cameraFrames(nextTour.scenes?.[tourData.current]?.camera_keyframes);trackInitial={yaw:lon,pitch:lat,fov:camera.fov};trackLast=trackInitial;
  guidedPoints=sceneNarrationPoints();
  guidedEnabled=!!tour&&guidedPoints.length>0;
  guidedSetup();
@@ -1759,14 +1759,23 @@ renderer.setAnimationLoop((time)=>{
  const trackTime=narration.sceneTime();
  if(trackTime!==null&&trackFrames.length&&getViewerMode()===ViewerMode.DESKTOP&&!orientation&&!guidedTarget){
   const frame=sampleCamera(trackFrames,trackTime,trackInitial);
-  if(frame){lon=frame.yaw;lat=frame.pitch;if(Math.abs(camera.fov-frame.fov)>.001){camera.fov=frame.fov;camera.updateProjectionMatrix()}}
+  if(frame){
+   const prev=trackLast||trackInitial;
+   // Add the authored change to the current view; do not overwrite user input.
+   const dy=((frame.yaw-prev.yaw+540)%360)-180;
+   if(down){lon0+=dy;lat0+=frame.pitch-prev.pitch;}
+   lon+=dy;lat=THREE.MathUtils.clamp(lat+frame.pitch-prev.pitch,-85,85);
+   const fov=THREE.MathUtils.clamp(camera.fov+frame.fov-prev.fov,30,95);
+   if(Math.abs(camera.fov-fov)>.001){camera.fov=fov;camera.updateProjectionMatrix()}
+   trackLast=frame;
+  }
  }
  if(guidedTarget&&getViewerMode()===ViewerMode.DESKTOP&&!orientation){const delta=((guidedTarget.yaw-lon+540)%360)-180;lon+=delta*.045;lat+=(guidedTarget.pitch-lat)*.045;if(Math.abs(delta)<.12&&Math.abs(guidedTarget.pitch-lat)<.12)guidedTarget=null;}
  // GPU-side micro-motion for the nearest depth groups; no CPU texture updates.
  for(const entry of microMotionMaterials)entry.phase.value=time*.001*entry.speed;
  tiledPanorama?.update(time);
  effectSystem?.update(time,camera);atmosphereSystem?.update(time,camera);moonSystem?.update(time,camera);environmentSystem?.update(time,camera);panoramaObjectSystem?.update(time);
- if(getViewerMode()===ViewerMode.DESKTOP&&!down&&!orientation&&effectSettings.rotation&&!(trackFrames.length&&narration.hasScene())){
+ if(getViewerMode()===ViewerMode.DESKTOP&&!down&&!orientation&&effectSettings.rotation){
   const dt=lastEffectTime?Math.min(.05,(time-lastEffectTime)/1000):0;
   const step=dt*Math.max(0,Math.min(10,Number(effectSettings.rotationSpeed)||1));
   if(effectSettings.hideSeamDuringRotation===true&&projection==='360'&&stereoMode==='mono'){
