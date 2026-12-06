@@ -14,7 +14,7 @@ try {
  if($_SERVER['REQUEST_METHOD']==='GET'){
   $id=(int)($_GET['tour_id']??0);
   if(!$id)reply(['tours'=>$db->query('SELECT id,title,published FROM tours ORDER BY title,id')->fetchAll(PDO::FETCH_ASSOC),'csrf'=>$_SESSION['desktop_audio_csrf']]);
-  $q=$db->prepare("SELECT s.id,s.panorama_id,COALESCE(NULLIF(s.title,''),p.title) AS title,p.description,p.audio_description,p.preview,p.image,s.scene_audio FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? ORDER BY s.sort_order,s.id");
+  $q=$db->prepare("SELECT s.id,s.panorama_id,COALESCE(NULLIF(s.title,''),p.title) AS title,p.description,p.audio_description,p.preview,p.image,p.projection,p.stereo,s.scene_audio FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? ORDER BY s.sort_order,s.id");
   $q->execute([$id]);reply(['scenes'=>$q->fetchAll(PDO::FETCH_ASSOC),'csrf'=>$_SESSION['desktop_audio_csrf']]);
  }
  if($_SERVER['REQUEST_METHOD']!=='POST')reply(['error'=>'Требуется POST'],405);
