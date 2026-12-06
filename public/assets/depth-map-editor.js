@@ -1,9 +1,9 @@
 // Layer-based corrections of the panorama's saved grayscale depth map.
 // The photograph is the background; only the transparent mask is drawn here.
 import {
-  depthGroupCount, layerCoverage, rawForLayer, rawOutsideLayer,
+  depthGroupCount, layerCoverage, rawForLayer, rawOutsideLayer, buildThresholds, validThresholds, bandBounds, bandWeight, renderedDepth,
   fittedPanoramaSize, boundedPanOffsets
-} from './depth-layer-logic.js?v=12-2k';
+} from './depth-layer-logic.js?v=adaptive1';
 import { chooseMaskAtPoint, maskToEditorPixels } from './depth-ai-selection.js';
 
 const panel = document.querySelector('[data-depth-panel]');
@@ -13,7 +13,7 @@ if (panel) {
   const status = panel.querySelector('[data-depth-status]');
   const form = panel.closest('form');
   if (root && saved && form) {
-    const canvas = root.querySelector('canvas');
+    const canvas = root.querySelector('.depth-editor-photo canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const viewport = root.querySelector('.depth-editor-viewport');
     const stage = root.querySelector('.depth-editor-photo');
@@ -142,6 +142,30 @@ if (panel) {
       editorGroups.value = String(depthGroupCount(groupInput.value));
     }
     const count = () => depthGroupCount(groupInput?.value);
+    let sky = root.dataset.skySeparate === '1';
+    let thresholds;
+    try { thresholds=JSON.parse(root.dataset.thresholds||'null'); } catch { thresholds=null; }
+    const controls=root.querySelector('[data-threshold-controls]');
+    const histCanvas=root.querySelector('[data-depth-histogram]');
+    function histogram(){
+      if(!histogramCache&&working){histogramCache=new Uint32Array(256);for(let i=0;i<W*H;i++)histogramCache[working.data[i*4]]++;}
+      return histogramCache||new Uint32Array(256);
+    }
+    function ensureThresholds(){if(!validThresholds(thresholds,count()))thresholds=buildThresholds(histogram(),count(),sky);return thresholds;}
+    function refreshThresholds(){
+      const values=ensureThresholds();controls.replaceChildren();
+      for(let i=0;i<values.length;i++){
+        const label=document.createElement('label');label.textContent=(i+1)+' / '+(i+2)+' ';
+        const input=document.createElement('input');input.type='number';input.min=i?values[i-1]+1:1;input.max=i+1<values.length?values[i+1]-1:254;input.value=values[i];input.disabled=sky&&i===0;input.style.width='58px';
+        input.addEventListener('change',()=>{values[i]=Math.max(+input.min,Math.min(+input.max,Math.round(+input.value)||values[i]));dirty=true;refreshThresholds();updateLayerList();scheduleDraw();});
+        label.append(input);controls.append(label);
+      }
+      const c=histCanvas.getContext('2d'),h=histogram(),max=Math.max(1,...h);c.clearRect(0,0,256,64);c.fillStyle='#659ab4';
+      for(let i=0;i<256;i++){const v=63*Math.log1p(h[i])/Math.log1p(max);c.fillRect(i,64-v,1,v);}
+      c.strokeStyle='#ffce55';for(const v of values){c.beginPath();c.moveTo(v,0);c.lineTo(v,64);c.stroke();}
+    }
+    root.querySelector('[data-threshold-auto]').addEventListener('click',()=>{thresholds=buildThresholds(histogram(),count(),sky);dirty=true;refreshThresholds();updateLayerList();scheduleDraw();});
+    root.querySelector('[data-threshold-even]').addEventListener('click',()=>{thresholds=buildThresholds(new Uint32Array(256).fill(1),count(),sky);dirty=true;refreshThresholds();updateLayerList();scheduleDraw();});
     const brushRadius = () => Math.max(1, Number(brush.value));
     const nonlinear = () => !!nonlinearInput?.checked;
     const nonlinearStrength = () => Number(nonlinearStrengthInput?.value || 50);
@@ -158,11 +182,11 @@ if (panel) {
         for (let j = 0; j < W * H; j++) histogramCache[working.data[j * 4]]++;
       }
       const histogram = histogramCache;
-      const curved = nonlinear(), curve = nonlinearStrength();
+      const curved = nonlinear(), curve = nonlinearStrength(), bounds=bandBounds(n,ensureThresholds(),curved,curve,sky);
       return Array.from({ length: n }, (_, i) => {
         let pixels = 0;
         for (let v = 0; v < 256; v++) {
-          if (layerCoverage(v / 255, i, n, curved, curve) >= .5) pixels += histogram[v];
+          if (bandWeight(renderedDepth(v / 255,curved,curve),bounds[i]) >= .5) pixels += histogram[v];
         }
         return ' · ' + Math.round(pixels / (W * H) * 100) + '%';
       });
@@ -219,20 +243,21 @@ if (panel) {
       if (!working) return;
       const n = count(), all = showAll.checked, colors = Array.from({ length: n }, (_, i) => colorFor(i, n));
       const alpha = Number(overlayOpacity.value) / 100;
+      const bounds=bandBounds(n,ensureThresholds(),nonlinear(),nonlinearStrength(),sky);
       // Only 256 possible grayscale values: calculate each group's contribution
       // once per value, then use a fast lookup at full 2K resolution.
       const lut = new Uint8ClampedArray(256 * 4);
       for (let v = 0; v < 256; v++) {
         const j = v * 4, raw = v / 255;
         if (!all) {
-          const coverage = layerCoverage(raw, selected, n, nonlinear(), nonlinearStrength());
+          const coverage = bandWeight(renderedDepth(raw,nonlinear(),nonlinearStrength()),bounds[selected]);
           const rgb = colors[selected];
           lut[j] = rgb[0]; lut[j + 1] = rgb[1]; lut[j + 2] = rgb[2];
           lut[j + 3] = Math.round(255 * coverage * alpha);
         } else {
           let total = 0, visibility = 0, r = 0, g = 0, b = 0;
           for (let i = 0; i < n; i++) {
-            const coverage = layerCoverage(raw, i, n, nonlinear(), nonlinearStrength());
+            const coverage = bandWeight(renderedDepth(raw,nonlinear(),nonlinearStrength()),bounds[i]);
             const weight = coverage * (i === selected ? 2.2 : .65);
             total += weight; visibility = Math.max(visibility, coverage);
             r += colors[i][0] * weight; g += colors[i][1] * weight; b += colors[i][2] * weight;
@@ -317,18 +342,18 @@ if (panel) {
       aiMask = null; aiSelecting = false;
       aiApply.disabled = true; aiCancel.disabled = true;
       canvas.classList.remove('depth-ai-selecting');
-      dirty = Number(root.dataset.groupsVersion || 0) < 2;
-      updateLayerList(true);
+      dirty = Number(root.dataset.groupsVersion || 0) < 2 || !validThresholds(thresholds,count());
+      refreshThresholds();updateLayerList(true);
       scheduleDraw();
     }
     function paint(x, y) {
       const radius = brushRadius();
       const pressure = Number(opacity.value) / 100;
       const n = count(), isNonlinear = nonlinear(), curve = nonlinearStrength();
-      const target = rawForLayer(selected, n, isNonlinear, curve) * 255;
+      const target = rawForLayer(selected, n, isNonlinear, curve,ensureThresholds(),sky) * 255;
       const pixels = working.data, baseline = original.data;
       const smoothSource = tool.value === 'smooth' && history.length ? history[history.length - 1] : null;
-      const removeLut = tool.value === 'remove' ? Float32Array.from({length:256},(_,v)=>rawOutsideLayer(v/255,selected,n,isNonlinear,curve)*255) : null;
+      const removeLut = tool.value === 'remove' ? Float32Array.from({length:256},(_,v)=>rawOutsideLayer(v/255,selected,n,isNonlinear,curve,ensureThresholds(),sky)*255) : null;
       for (let yy = Math.max(0, Math.floor(y - radius)); yy <= Math.min(H - 1, Math.ceil(y + radius)); yy++) {
         for (let xx = Math.floor(x - radius); xx <= Math.ceil(x + radius); xx++) {
           const dx = xx - x, dy = yy - y, distance = Math.hypot(dx, dy);
@@ -538,7 +563,7 @@ if (panel) {
       if (!aiMask || !working || saving) return;
       snapshot();
       const pixels = working.data;
-      const target = Math.round(rawForLayer(selected, count(), nonlinear(), nonlinearStrength()) * 255);
+      const target = Math.round(rawForLayer(selected, count(), nonlinear(), nonlinearStrength(),ensureThresholds(),sky) * 255);
       for (let i = 0; i < aiMask.length; i++) {
         const alpha = aiMask[i] / 255;
         if (alpha < .08) continue;
@@ -605,11 +630,11 @@ if (panel) {
       });
     }
     layer.addEventListener('change', () => selectLayer(Number(layer.value)));
-    groupInput?.addEventListener('input', () => { if(editorGroups)editorGroups.value=String(count()); updateLayerList(true); scheduleDraw(); });
+    groupInput?.addEventListener('input', () => { if(editorGroups)editorGroups.value=String(count()); thresholds=null;refreshThresholds();dirty=true;updateLayerList(true); scheduleDraw(); });
     editorGroups?.addEventListener('change', () => {
       if(groupInput)groupInput.value=String(depthGroupCount(editorGroups.value));
       editorGroups.value=String(count());
-      if(working)dirty=true;
+      thresholds=null;refreshThresholds();if(working)dirty=true;
       updateLayerList(true); scheduleDraw();
     });
     nonlinearInput?.addEventListener('change', () => { updateLayerList(); scheduleDraw(); });
@@ -652,6 +677,8 @@ if (panel) {
         // Save settings that determine the edited layer boundaries together
         // with the depth PNG, or the viewer could display different groups.
         uploadForm.append('groups', String(count()));
+        uploadForm.append('thresholds',JSON.stringify(ensureThresholds()));
+        uploadForm.append('skySeparate',sky?'1':'0');
         uploadForm.append('nonlinear', nonlinear() ? '1' : '0');
         uploadForm.append('nonlinearStrength', String(nonlinearStrength()));
         uploadForm.append('depth', blob, 'manual-depth.png');
@@ -680,7 +707,7 @@ if (panel) {
         saved.src = data.url + '?v=' + Date.now();
         const download = panel.querySelector('[data-depth-download]');
         if (download) download.href = data.url;
-        await load(); history.length = 0; redo.length = 0; dirty = false;
+        thresholds=data.thresholds||null;sky=!!data.skySeparate;if(thresholds&&groupInput){groupInput.value=String(thresholds.length+1);editorGroups.value=groupInput.value;}await load(); history.length = 0; redo.length = 0; dirty = false;
         status.textContent = 'Автоматическая карта восстановлена.';
       } catch (e) {
         status.textContent = 'Ошибка: ' + e.message;
@@ -693,7 +720,8 @@ if (panel) {
       e.preventDefault();
       e.returnValue = '';
     });
-    panel.addEventListener('minivr:depth-saved', () => {
+    panel.addEventListener('minivr:depth-saved', (event) => {
+      thresholds=event.detail.thresholds||null;sky=!!event.detail.skySeparate;
       load().catch(e => { status.textContent = 'Не удалось обновить редактор: ' + e.message; });
     });
     load().catch(e => {

@@ -1,5 +1,25 @@
 // Browser-only depth estimation: global context plus overlapping local estimates.
 import {generateTiledDepth} from './depth-tiled-estimation.js?v=4';
+import {buildThresholds} from './depth-layer-logic.js?v=adaptive1';
+async function separateSky(out,img,pipeline,RawImage,status){
+ // Semantic segmentation, not a color heuristic: ADE20K sky class.
+ const segment=await pipeline('image-segmentation','Xenova/segformer-b0-finetuned-ade-512-512',{device:'wasm'});
+ try {
+  const c=document.createElement('canvas');c.width=1024;c.height=512;
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  const result=await segment(await RawImage.fromURL(c.toDataURL('image/png')));
+  const sky=result.find(x=>String(x.label).trim().toLowerCase()==='sky');
+  if(!sky?.mask)return false;
+  const m=document.createElement('canvas');m.width=out.width;m.height=out.height;
+  const mc=m.getContext('2d');mc.imageSmoothingEnabled=false;mc.drawImage(sky.mask.toCanvas(),0,0,m.width,m.height);
+  const mask=mc.getImageData(0,0,m.width,m.height).data;
+  const ctx=out.getContext('2d'),frame=ctx.getImageData(0,0,out.width,out.height);
+  let n=0;for(let i=0;i<mask.length;i+=4)if(mask[i]>=128)n++;
+  if(!n)return false;
+  for(let i=0;i<mask.length;i+=4){const v=mask[i]>=128?0:Math.max(1,frame.data[i]);frame.data[i]=frame.data[i+1]=frame.data[i+2]=v;}
+  ctx.putImageData(frame,0,0);return true;
+ }finally{await segment.dispose?.();}
+}
 const panel=document.querySelector('[data-depth-panel]');
 if(panel){
  const button=panel.querySelector('[data-depth-generate]');
@@ -73,17 +93,24 @@ if(panel){
     if(!result.depth)throw Error('Модель не вернула карту глубины');
     return result.depth.toCanvas();
    },report);
+   status.textContent='Распознавание неба нейросетью…';
+   let skySeparate=false;
+   try{skySeparate=await separateSky(out,img,pipeline,RawImage,status);}catch(e){console.warn('MiniVR sky segmentation unavailable',e);status.textContent='Распознавание неба недоступно — обычное распределение глубины';}
+   const hist=new Uint32Array(256),pixels=out.getContext('2d').getImageData(0,0,out.width,out.height).data;
+   for(let i=0;i<pixels.length;i+=4)hist[pixels[i]]++;
+   const thresholds=buildThresholds(hist,12,skySeparate);
    preview.src=out.toDataURL('image/png');preview.hidden=false;
    const blob=await new Promise(resolve=>out.toBlob(resolve,'image/png'));
    if(!blob)throw Error('Не удалось создать PNG');
-   const form=new FormData();form.append('id',panel.dataset.id);form.append('strength',strength.value);form.append('depth',blob,'depth.png');
+   const form=new FormData();form.append('id',panel.dataset.id);form.append('strength',strength.value);form.append('depth',blob,'depth.png');form.append('groups','12');form.append('thresholds',JSON.stringify(thresholds));form.append('skySeparate',skySeparate?'1':'0');
    report({...state,phase:'upload',label:'Сохраняю карту глубины на сервере…',done:10});
    const response=await fetch('/admin/depth-upload.php',{method:'POST',body:form,credentials:'same-origin'});
    const uploadResult=await response.json();if(!response.ok||!uploadResult.ok)throw Error(uploadResult.error||'Ошибка сохранения');
    const saved=panel.querySelector('[data-depth-saved]');if(saved){saved.src=uploadResult.url+'?v='+Date.now();saved.hidden=false;}
    const download=panel.querySelector('[data-depth-download]');if(download){download.href=uploadResult.url;download.hidden=false;}
    report({...state,phase:'done',label:'Карта глубины 2048 × 1024 сохранена. '+(out.dataset.depthQuality||'')+'. Параллакс включён; сохраните остальные настройки панорамы.',done:11});
-   panel.dispatchEvent(new CustomEvent('minivr:depth-saved',{bubbles:true,detail:{id:Number(panel.dataset.id),url:uploadResult.url,strength:Number(strength.value)}}));
+   const groupInput=panel.closest('form').querySelector('[name="parallaxGroups"]');if(groupInput)groupInput.value='12';
+   panel.dispatchEvent(new CustomEvent('minivr:depth-saved',{bubbles:true,detail:{id:Number(panel.dataset.id),url:uploadResult.url,strength:Number(strength.value),thresholds,skySeparate}}));
   }catch(e){status.textContent='Ошибка: '+e.message;count.textContent='Генерация прервана';eta.textContent='Прошло: '+duration((performance.now()-started)/1000);bar.value=state?.done||0;console.error('MiniVR depth',e);}
   finally{clearInterval(timer);timer=null;button.disabled=false;}
  });

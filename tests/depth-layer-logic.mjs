@@ -49,3 +49,11 @@ assert.deepEqual(boundedPanOffsets(100, -100, 1, 375, 187.5, 375, 600), { x: 0, 
   'Image cannot drift away from its frame at 100% zoom');
 
 console.log('Manual depth layer coverage, zoom, fit and pan boundary tests passed');
+
+const adaptive=await import('data:text/javascript;base64,'+source.toString('base64'));
+const hist=new Uint32Array(256);hist[0]=20000;hist[30]=2000;hist[80]=5000;hist[180]=1000;
+const thresholds=adaptive.buildThresholds(hist,12,true);
+assert.equal(thresholds[0],1);assert.ok(adaptive.validThresholds(thresholds,12));
+assert.equal(adaptive.layerCoverage(0,0,12,false,50,thresholds,true),1);
+assert.equal(adaptive.layerCoverage(1/255,0,12,false,50,thresholds,true),0);
+for(let i=0;i<12;i++){const raw=adaptive.rawForLayer(i,12,true,70,thresholds,true);assert.equal(adaptive.layerCoverage(raw,i,12,true,70,thresholds,true),1);}
