@@ -1,5 +1,5 @@
 // Browser-only depth estimation: global context plus overlapping local estimates.
-import {generateTiledDepth} from './depth-tiled-estimation.js?v=3';
+import {generateTiledDepth} from './depth-tiled-estimation.js?v=4';
 const panel=document.querySelector('[data-depth-panel]');
 if(panel){
  const button=panel.querySelector('[data-depth-generate]');
