@@ -64,6 +64,7 @@ export function rawForRenderedDepth(target, nonlinear = false, nonlinearStrength
 
 export function rawForLayer(band, count, nonlinear = false, nonlinearStrength = 50, thresholds=null, sky=false) {
   const b=bandBounds(count,thresholds,nonlinear,nonlinearStrength,sky)[band];
+  if(validThresholds(thresholds,count)){const edges=[0,...thresholds,256];return Math.floor((edges[band]+edges[band+1]-1)/2)/255;}
   return rawForRenderedDepth((b.lo+b.hi)/2, nonlinear, nonlinearStrength);
 }
 
@@ -72,6 +73,10 @@ export function rawForLayer(band, count, nonlinear = false, nonlinearStrength = 
 export function rawOutsideLayer(raw, band, count, nonlinear = false, nonlinearStrength = 50, thresholds=null,sky=false) {
   if (layerCoverage(raw, band, count, nonlinear, nonlinearStrength,thresholds,sky) === 0) return raw;
   const b=bandBounds(count,thresholds,nonlinear,nonlinearStrength,sky)[band];
+  if(validThresholds(thresholds,count)){
+    const candidates=Array.from({length:256},(_,v)=>v/255).filter(v=>bandWeight(renderedDepth(v,nonlinear,nonlinearStrength),b)===0);
+    if(candidates.length)return candidates.reduce((a,c)=>Math.abs(a-raw)<=Math.abs(c-raw)?a:c);
+  }
   const current = renderedDepth(raw, nonlinear, nonlinearStrength);
   const lower = b.lo-b.fade-.012;
   const upper = b.hi+b.fade+.012;
