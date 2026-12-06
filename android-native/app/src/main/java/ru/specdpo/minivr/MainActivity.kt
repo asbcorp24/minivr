@@ -511,7 +511,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         if (depth != null) thread(name = "MiniVR-depth") {
             runCatching {
-                val map = api.bitmap(depth, 1024)
+                val map = api.bitmap(depth, 2048)
                 if (token == generation.get()) renderer.offerDepth(map) else map.recycle()
             }
         }
