@@ -154,6 +154,25 @@ object QuestBridge {
     fun catalogCount(isTour: Boolean): Int =
         runCatching { if (isTour) tourIds().size else panoramaIds().size }.getOrDefault(0)
 
+    @JvmStatic fun narrationTime():Float=QuestAudio.sceneTime()
+    @JvmStatic fun cameraTrack(index:Int,scene:Int,tour:Boolean):FloatArray {
+        if(!tour)return floatArrayOf()
+        val row=tourScene(index,scene)?.second?:return floatArrayOf()
+        val raw=row.optJSONArray("camera_keyframes")?:runCatching{org.json.JSONArray(row.optString("camera_keyframes","[]"))}.getOrNull()?:return floatArrayOf()
+        val frames=mutableListOf<FloatArray>()
+        for(i in 0 until minOf(raw.length(),500)){
+            val p=raw.optJSONObject(i)?:continue
+            val f=floatArrayOf(p.optDouble("time").toFloat(),p.optDouble("yaw").toFloat(),p.optDouble("pitch").toFloat(),p.optDouble("fov").toFloat())
+            if(f.all{it.isFinite()}&&f[0] in 0f..86400f&&f[1] in -180f..180f&&f[2] in -85f..85f&&f[3] in 30f..95f)frames.add(f)
+        }
+        if(frames.isEmpty())return floatArrayOf()
+        val yaw=row.optDouble("start_yaw",0.0).toFloat().takeIf{it.isFinite()}?:0f
+        val pitch=row.optDouble("start_pitch",0.0).toFloat().takeIf{it.isFinite()}?:0f
+        val fov=row.optDouble("start_fov",75.0).toFloat().takeIf{it.isFinite()}?:75f
+        val out=mutableListOf(0f,yaw,pitch,fov)
+        for(f in frames.sortedBy{it[0]})out.addAll(f.toList())
+        return out.toFloatArray()
+    }
     @JvmStatic fun startView(index:Int,scene:Int,tour:Boolean):FloatArray {
         if(!tour)return floatArrayOf()
         val row=tourScene(index,scene)?.second?:return floatArrayOf()
