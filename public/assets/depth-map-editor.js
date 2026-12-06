@@ -3,7 +3,7 @@
 import {
   depthGroupCount, layerCoverage, rawForLayer, rawOutsideLayer,
   fittedPanoramaSize, boundedPanOffsets
-} from './depth-layer-logic.js';
+} from './depth-layer-logic.js?v=12-2k';
 import { chooseMaskAtPoint, maskToEditorPixels } from './depth-ai-selection.js';
 
 const panel = document.querySelector('[data-depth-panel]');
@@ -20,13 +20,15 @@ if (panel) {
     const fullscreenButton = root.querySelector('[data-toggle-fullscreen]');
     const zoomInput = root.querySelector('[data-zoom]');
     const zoomOutput = root.querySelector('[data-zoom-output]');
-    const W = 512, H = 256;
+    const W = 2048, H = 1024;
+    const HISTORY_LIMIT = 20;
     canvas.width = W;
     canvas.height = H;
 
     const photo = root.querySelector('[data-layer-photo]');
     photo.src = root.dataset.image;
     const groupInput = form.querySelector('[name="parallaxGroups"]');
+    const editorGroups = root.querySelector('[data-group-count]');
     const nonlinearInput = form.querySelector('[name="parallaxNonlinear"]');
     const nonlinearStrengthInput = form.querySelector('[name="parallaxNonlinearStrength"]');
     const strengthInput = form.querySelector('[name="parallaxStrength"]');
@@ -54,6 +56,8 @@ if (panel) {
     const palette = [[33, 122, 233], [31, 186, 185], [91, 187, 113],
       [245, 182, 56], [244, 96, 76]];
     let original = null, working = null, selected = 0, painting = false;
+    let histogramCache = null, loadVersion = 0;
+    const invalidateHistogram = () => { histogramCache = null; };
     let last = null, dirty = false, saving = false, pendingFrame = false;
     let zoom = 1, panX = 0, panY = 0, panning = false, panStart = null, spaceDown = false;
     let aiPipeline = null, aiLoading = false, aiSelecting = false, aiMask = null;
@@ -131,7 +135,14 @@ if (panel) {
     window.addEventListener('resize', fitStage);
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { if (isFullscreen()) fitStage(); }).observe(viewport);
 
+    // Old panoramas keep their stored value until the user saves. Opening the
+    // editor prepares twelve bands, with an explicit local count control.
+    if (groupInput && editorGroups) {
+      groupInput.value = '12';
+      editorGroups.value = '12';
+    }
     const count = () => depthGroupCount(groupInput?.value);
+    const brushRadius = () => Math.max(1, Number(brush.value));
     const nonlinear = () => !!nonlinearInput?.checked;
     const nonlinearStrength = () => Number(nonlinearStrengthInput?.value || 50);
     const colorFor = (i, n) => {
@@ -142,8 +153,11 @@ if (panel) {
     const labelFor = (i, n) => i === 0 ? 'дальний' : i === n - 1 ? 'ближний' : 'промежуточный';
     const layerPercentages = n => {
       if (!working) return Array(n).fill('');
-      const histogram = new Uint32Array(256);
-      for (let j = 0; j < W * H; j++) histogram[working.data[j * 4]]++;
+      if (!histogramCache) {
+        histogramCache = new Uint32Array(256);
+        for (let j = 0; j < W * H; j++) histogramCache[working.data[j * 4]]++;
+      }
+      const histogram = histogramCache;
       const curved = nonlinear(), curve = nonlinearStrength();
       return Array.from({ length: n }, (_, i) => {
         let pixels = 0;
@@ -206,7 +220,7 @@ if (panel) {
       const n = count(), all = showAll.checked, colors = Array.from({ length: n }, (_, i) => colorFor(i, n));
       const alpha = Number(overlayOpacity.value) / 100;
       // Only 256 possible grayscale values: calculate each group's contribution
-      // once per value, then use a fast lookup while rendering 131k pixels.
+      // once per value, then use a fast lookup at full 2K resolution.
       const lut = new Uint8ClampedArray(256 * 4);
       for (let v = 0; v < 256; v++) {
         const j = v * 4, raw = v / 255;
@@ -237,18 +251,21 @@ if (panel) {
         data[j] = lut[k]; data[j + 1] = lut[k + 1];
         data[j + 2] = lut[k + 2]; data[j + 3] = lut[k + 3];
       }
-      ctx.putImageData(frame, 0, 0);
       if (aiMask) {
-        const overlay = ctx.createImageData(W, H);
         for (let i = 0; i < aiMask.length; i++) {
-          const a = aiMask[i];
-          if (a < 24) continue;
+          const mask = aiMask[i];
+          if (mask < 24) continue;
           const j = i * 4;
-          overlay.data[j] = 255; overlay.data[j + 1] = 220; overlay.data[j + 2] = 35;
-          overlay.data[j + 3] = Math.round(Math.min(220, a * .78));
+          const a = Math.min(220, mask * .78) / 255;
+          const old = data[j + 3] / 255 * (1 - a);
+          const total = a + old;
+          data[j] = (255 * a + data[j] * old) / total;
+          data[j + 1] = (220 * a + data[j + 1] * old) / total;
+          data[j + 2] = (35 * a + data[j + 2] * old) / total;
+          data[j + 3] = total * 255;
         }
-        ctx.putImageData(overlay, 0, 0);
       }
+      ctx.putImageData(frame, 0, 0);
       buttons.undo.disabled = saving || history.length === 0;
       buttons.redo.disabled = saving || redo.length === 0;
       buttons.save.disabled = saving || !dirty;
@@ -259,37 +276,59 @@ if (panel) {
         requestAnimationFrame(renderOverlay);
       }
     }
+    // One grayscale byte per pixel in undo/redo, not four RGBA bytes.
+    function captureDepth() {
+      const out = new Uint8Array(W * H);
+      for (let i = 0; i < out.length; i++) out[i] = working.data[i * 4];
+      return out;
+    }
     function snapshot() {
-      history.push(new Uint8ClampedArray(working.data));
-      if (history.length > 20) history.shift();
+      history.push(captureDepth());
+      if (history.length > HISTORY_LIMIT) history.shift();
       redo.length = 0;
     }
     function setPixels(pixels) {
-      working.data.set(pixels);
+      if (pixels.length === W * H) {
+        for (let i = 0; i < pixels.length; i++) {
+          const j = i * 4;
+          working.data[j] = working.data[j+1] = working.data[j+2] = pixels[i];
+          working.data[j+3] = 255;
+        }
+      } else working.data.set(pixels);
+      invalidateHistogram();
       dirty = true;
       updateLayerList();
       scheduleDraw();
     }
     async function load() {
+      const version = ++loadVersion;
       const img = new Image();
       img.src = saved.src;
       await img.decode();
+      if (version !== loadVersion) return;
+      if (img.naturalWidth > W || img.naturalHeight > H) throw Error('Карта превышает разрешение редактора; сохранение запрещено во избежание потери данных');
       ctx.clearRect(0, 0, W, H);
       ctx.drawImage(img, 0, 0, W, H);
       original = ctx.getImageData(0, 0, W, H);
       working = ctx.createImageData(W, H);
       working.data.set(original.data);
+      invalidateHistogram();
+      history.length = 0; redo.length = 0;
+      aiMask = null; aiSelecting = false;
+      aiApply.disabled = true; aiCancel.disabled = true;
+      canvas.classList.remove('depth-ai-selecting');
       dirty = false;
       updateLayerList(true);
       scheduleDraw();
     }
     function paint(x, y) {
-      const radius = Math.max(1, Number(brush.value));
+      const radius = brushRadius();
       const pressure = Number(opacity.value) / 100;
       const n = count(), isNonlinear = nonlinear(), curve = nonlinearStrength();
       const target = rawForLayer(selected, n, isNonlinear, curve) * 255;
       const pixels = working.data, baseline = original.data;
-      const smoothSource = tool.value === 'smooth' && history.length ? history[history.length - 1] : pixels;
+      const smoothSource = tool.value === 'smooth' && history.length ? history[history.length - 1] : null;
+      const removeLut = tool.value === 'remove' ? Float32Array.from({length:256},(_,v)=>rawOutsideLayer(v/255,selected,n,isNonlinear,curve)*255) : null;
       for (let yy = Math.max(0, Math.floor(y - radius)); yy <= Math.min(H - 1, Math.ceil(y + radius)); yy++) {
         for (let xx = Math.floor(x - radius); xx <= Math.ceil(x + radius); xx++) {
           const dx = xx - x, dy = yy - y, distance = Math.hypot(dx, dy);
@@ -300,12 +339,12 @@ if (panel) {
           const old = pixels[idx];
           let nextTarget = target;
           if (tool.value === 'erase') nextTarget = baseline[idx];
-          if (tool.value === 'remove') nextTarget = rawOutsideLayer(old / 255, selected, n, isNonlinear, curve) * 255;
+          if (tool.value === 'remove') nextTarget = removeLut[old];
           if (tool.value === 'smooth') {
             let sum = 0;
             for (let sy = -2; sy <= 2; sy++) for (let sx = -2; sx <= 2; sx++) {
               const py = Math.max(0, Math.min(H - 1, yy + sy)), qx = (px + sx + W) % W;
-              sum += smoothSource[(py * W + qx) * 4];
+              sum += smoothSource ? smoothSource[py * W + qx] : pixels[(py * W + qx) * 4];
             }
             nextTarget = sum / 25;
           }
@@ -314,6 +353,7 @@ if (panel) {
           pixels[idx + 3] = 255;
         }
       }
+      invalidateHistogram();
       dirty = true;
     }
     const position = e => {
@@ -507,7 +547,7 @@ if (panel) {
         pixels[j] = pixels[j + 1] = pixels[j + 2] = value;
         pixels[j + 3] = 255;
       }
-      aiMask = null; dirty = true;
+      aiMask = null; dirty = true; invalidateHistogram();
       aiApply.disabled = true; aiCancel.disabled = true;
       aiStatus.textContent = 'Объект добавлен в слой ' + (selected + 1) + '. Проверьте края и сохраните карту.';
       updateLayerList(); scheduleDraw();
@@ -546,7 +586,7 @@ if (panel) {
       if (!painting || !last) return;
       e.preventDefault();
       const p = position(e);
-      const steps = Math.max(1, Math.ceil(Math.hypot(p.x - last.x, p.y - last.y) / Math.max(1, Number(brush.value) / 3)));
+      const steps = Math.max(1, Math.ceil(Math.hypot(p.x - last.x, p.y - last.y) / Math.max(1, brushRadius() / 3)));
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
         paint(last.x + (p.x - last.x) * t, last.y + (p.y - last.y) * t);
@@ -565,18 +605,22 @@ if (panel) {
       });
     }
     layer.addEventListener('change', () => selectLayer(Number(layer.value)));
-    groupInput?.addEventListener('input', () => { updateLayerList(true); scheduleDraw(); });
+    groupInput?.addEventListener('input', () => { if(editorGroups)editorGroups.value=String(count()); updateLayerList(true); scheduleDraw(); });
+    editorGroups?.addEventListener('change', () => {
+      if(groupInput)groupInput.value=String(depthGroupCount(editorGroups.value));
+      updateLayerList(true); scheduleDraw();
+    });
     nonlinearInput?.addEventListener('change', () => { updateLayerList(); scheduleDraw(); });
     nonlinearStrengthInput?.addEventListener('input', () => { updateLayerList(); scheduleDraw(); });
     showAll.addEventListener('change', scheduleDraw);
     overlayOpacity.addEventListener('input', scheduleDraw);
     buttons.undo.addEventListener('click', () => {
       if (!history.length || saving) return;
-      redo.push(new Uint8ClampedArray(working.data)); setPixels(history.pop());
+      redo.push(captureDepth()); setPixels(history.pop());
     });
     buttons.redo.addEventListener('click', () => {
       if (!redo.length || saving) return;
-      history.push(new Uint8ClampedArray(working.data)); setPixels(redo.pop());
+      history.push(captureDepth()); setPixels(redo.pop());
     });
     buttons.reset.addEventListener('click', () => {
       if (!original || saving || !confirm('Отменить все локальные правки карты?')) return;
@@ -616,7 +660,7 @@ if (panel) {
         original = ctx.createImageData(W, H);
         original.data.set(working.data);
         dirty = false; history.length = 0; redo.length = 0;
-        status.textContent = 'Карта сохранена. Изменения слоёв появятся в просмотрщике при следующем открытии панорамы.';
+        status.textContent = 'Карта 2048 × 1024 сохранена. Изменения слоёв появятся в просмотрщике при следующем открытии панорамы.';
       } catch (e) {
         status.textContent = 'Ошибка: ' + e.message;
       } finally {
@@ -645,6 +689,9 @@ if (panel) {
       if (!dirty) return;
       e.preventDefault();
       e.returnValue = '';
+    });
+    panel.addEventListener('minivr:depth-saved', () => {
+      load().catch(e => { status.textContent = 'Не удалось обновить редактор: ' + e.message; });
     });
     load().catch(e => {
       status.textContent = 'Не удалось открыть карту глубины: ' + e.message;
