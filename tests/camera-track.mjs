@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const source=await readFile(new URL('../public/assets/camera-track.js',import.meta.url),'utf8');
+const {cameraFrames,sampleCamera}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const initial={yaw:170,pitch:0,fov:75};
+const frames=cameraFrames([{time:10,yaw:-170,pitch:20,fov:45},{time:20,yaw:-140,pitch:0,fov:75}]);
+assert.deepEqual(sampleCamera([],5,initial),null);
+assert.equal(sampleCamera(frames,0,initial).yaw,170);
+const middle=sampleCamera(frames,5,initial);
+assert.equal(Math.abs(middle.yaw),180);
+assert.equal(middle.pitch,10);
+assert.equal(middle.fov,60);
+assert.equal(sampleCamera(frames,10,initial).yaw,-170);
+assert.equal(sampleCamera(frames,30,initial).fov,75);
+assert.equal(cameraFrames('bad').length,0);
+assert.equal(cameraFrames([{time:-1,yaw:0,pitch:0,fov:75}]).length,0);
+console.log('Camera track timing OK');
