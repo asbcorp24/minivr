@@ -138,8 +138,8 @@ if (panel) {
     // Old panoramas keep their stored value until the user saves. Opening the
     // editor prepares twelve bands, with an explicit local count control.
     if (groupInput && editorGroups) {
-      groupInput.value = '12';
-      editorGroups.value = '12';
+      if (Number(root.dataset.groupsVersion || 0) < 2) groupInput.value = '12';
+      editorGroups.value = String(depthGroupCount(groupInput.value));
     }
     const count = () => depthGroupCount(groupInput?.value);
     const brushRadius = () => Math.max(1, Number(brush.value));
@@ -317,7 +317,7 @@ if (panel) {
       aiMask = null; aiSelecting = false;
       aiApply.disabled = true; aiCancel.disabled = true;
       canvas.classList.remove('depth-ai-selecting');
-      dirty = false;
+      dirty = Number(root.dataset.groupsVersion || 0) < 2;
       updateLayerList(true);
       scheduleDraw();
     }
@@ -608,6 +608,8 @@ if (panel) {
     groupInput?.addEventListener('input', () => { if(editorGroups)editorGroups.value=String(count()); updateLayerList(true); scheduleDraw(); });
     editorGroups?.addEventListener('change', () => {
       if(groupInput)groupInput.value=String(depthGroupCount(editorGroups.value));
+      editorGroups.value=String(count());
+      if(working)dirty=true;
       updateLayerList(true); scheduleDraw();
     });
     nonlinearInput?.addEventListener('change', () => { updateLayerList(); scheduleDraw(); });
@@ -659,6 +661,7 @@ if (panel) {
         if (download) download.href = data.url;
         original = ctx.createImageData(W, H);
         original.data.set(working.data);
+        root.dataset.groupsVersion = '2';
         dirty = false; history.length = 0; redo.length = 0;
         status.textContent = 'Карта 2048 × 1024 сохранена. Изменения слоёв появятся в просмотрщике при следующем открытии панорамы.';
       } catch (e) {
