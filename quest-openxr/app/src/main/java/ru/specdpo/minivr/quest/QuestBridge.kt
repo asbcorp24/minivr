@@ -228,6 +228,12 @@ object QuestBridge {
     @Volatile private var sceneStrength=.75f
     @Volatile private var sceneNonlinear=.5f
     @Volatile private var userStrength=1f
+    @Volatile private var sceneMotionGain=1f
+    @Volatile private var sceneRotationGain=1f
+    @Volatile private var sceneRotationSpeed=0f
+    @JvmStatic fun depthMotionGain():Float=sceneMotionGain
+    @JvmStatic fun depthRotationGain():Float=sceneRotationGain
+    @JvmStatic fun sceneRotationSpeed():Float=sceneRotationSpeed
     private val parallaxLimits=intArrayOf(3,6,12,24)
     @Volatile private var parallaxQuality=2
     @JvmStatic fun parallaxIterations():Int=parallaxLimits[parallaxQuality]
@@ -298,6 +304,9 @@ object QuestBridge {
                 require(detail!=null){"Панорама недоступна"}
                 val fx=detail.optJSONObject("effects")?:JSONObject()
                 sceneStrength=(fx.optDouble("parallaxStrength",75.0)/100.0).toFloat().coerceIn(0f,1f)
+                sceneMotionGain=(fx.optDouble("parallaxMotionStrength",100.0)/100.0).toFloat().coerceIn(0f,2f)
+                sceneRotationGain=(fx.optDouble("parallaxRotationStrength",100.0)/100.0).toFloat().coerceIn(0f,2f)
+                sceneRotationSpeed=if(fx.optBoolean("rotation") && fx.optBoolean("parallaxAuto",true)) fx.optDouble("rotationSpeed",1.0).toFloat().coerceIn(0f,10f) else 0f
                 sceneNonlinear=if(fx.optBoolean("parallaxNonlinear",true))(fx.optDouble("parallaxNonlinearStrength",50.0)/100.0).toFloat().coerceIn(0f,1f)else 0f
                 val loadDepth = {
                 mediaWorkers.execute {
