@@ -1,3 +1,4 @@
+import {bandBounds,bandWeight,buildThresholds,validThresholds} from '/assets/depth-layer-logic.js?v=adaptive1';
 import {createBloomPipeline} from '/assets/panorama-bloom.js';
 import {createPanorama3DObjects} from '/assets/panorama-3d-objects.js';
 import {createEnvironment} from '/assets/panorama-environment.js';
@@ -875,9 +876,26 @@ function shapeDepthBandSurface(geo,band,count){
  geo.computeVertexNormals();
  geo.computeBoundingSphere();
 }
+function sceneBands(settings,pixels,count){
+ const hist=new Uint32Array(256);for(let i=0;i<pixels.length;i+=4)hist[pixels[i]]++;
+ const sky=settings.parallaxSkySeparate===true;
+ const full=Math.max(2,Math.min(12,Number(settings.parallaxGroups)||12));
+ let thresholds=validThresholds(settings.parallaxThresholds,full)?settings.parallaxThresholds:buildThresholds(hist,full,sky);
+ if(count!==full){
+  // Keep sky isolated at reduced quality, merge adjacent saved bands.
+  const selected=[];if(sky)selected.push(thresholds[0]);
+  for(let i=1;i<count-(sky?1:0);i++){
+   const index=sky?Math.round(i*(full-1)/(count-1)):Math.round(i*full/count)-1;
+   selected.push(thresholds[index]);
+  }
+  thresholds=selected;
+ }
+ return bandBounds(count,thresholds,!!settings.parallaxNonlinear,settings.parallaxNonlinearStrength??50,sky);
+}
 function makeHybridDepthGroups(source){
  const budget=parallaxQualityBudget();
  const count=Math.max(2,Math.min(budget.layers,Number(effectSettings.parallaxGroups)||12));
+ const bounds=sceneBands(effectSettings,parallaxDepthPixels,count);
  const image=source.image;if(!image?.width||!image?.height)return false;
  const maxTextureSize=renderer.capabilities.maxTextureSize||4096;
  const sourceWidth=image.naturalWidth||image.videoWidth||image.width,sourceHeight=image.naturalHeight||image.videoHeight||image.height;
@@ -916,12 +934,11 @@ function makeHybridDepthGroups(source){
  for(let band=0;band<count;band++){
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d'),frame=ctx.createImageData(w,h),pixels=frame.data;
-  const center=(band+.5)/count,halfWidth=1/count;
+  const boundsForBand=bounds[band],center=(boundsForBand.lo+boundsForBand.hi)/2;
   const occlusion=effectSettings.parallaxDynamicOcclusion===true||desktopReliefEnabled()
    ?Math.max(desktopReliefEnabled()?.55:0,THREE.MathUtils.clamp(Number(effectSettings.parallaxOcclusionStrength??50),0,100)/100):0;
   for(let i=0;i<depth.length;i++){
-   const distance=Math.abs(depth[i]-center);
-   const weight=Math.max(0,Math.min(1,(halfWidth-distance)/(.5/count)));
+   const weight=bandWeight(depth[i],boundsForBand);
    if(weight<=0)continue;
    // Sharper coverage on near bands gives them a more definite silhouette,
    // while retaining a feathered transition at depth boundaries.
@@ -931,7 +948,7 @@ function makeHybridDepthGroups(source){
    const j=i*4;
    // Darken only the deeper receiving bands near a nearer depth boundary.
    // Preserve source colors when the feature is disabled.
-   const shadow=contactShadow&&depth[i]<center+.5/count
+   const shadow=contactShadow&&depth[i]<boundsForBand.hi
     ?contactShadow[i]*contactStrength*.48:0;
    const light=1-shadow;
    pixels[j]=Math.round(original[j]*light);
@@ -1021,7 +1038,7 @@ function tiledDepthConfig(settings,pixels){
  const occlusion=settings.parallaxDynamicOcclusion===true||relief
   ?Math.max(relief?.55:0,THREE.MathUtils.clamp(Number(settings.parallaxOcclusionStrength??50),0,100)/100):0;
  return {
-  pixels,field:makeDepthRadiusField(pixels,settings,relief),relief,bands,occlusion,
+  pixels,field:makeDepthRadiusField(pixels,settings,relief),relief,bands,occlusion,bounds:bands?sceneBands(settings,pixels,bands):[],
   nonlinear:settings.parallaxNonlinear===true?THREE.MathUtils.clamp(Number(settings.parallaxNonlinearStrength??50),0,100)/100:0
  };
 }
