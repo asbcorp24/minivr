@@ -60,6 +60,7 @@ struct App {
 
     float depthStrength{.75f};
     float depthNonlinear{.5f};
+    float depthInfinity{-1.f};
     bool progressiveActive{false};
     bool inTour{false};
     bool tourMenu{false};
@@ -316,7 +317,7 @@ static bool initPanoramaRenderer(App& a) {
         uniform float motionTime;
         uniform vec3 headOffset;
         uniform vec4 viewQuat,fovAngles;
-        uniform float depthStrength,depthNonlinear;
+        uniform float depthStrength,depthNonlinear,depthInfinity;
         vec3 rot(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
         vec2 uvFor(vec3 v){
             v=normalize(v);
@@ -332,15 +333,24 @@ static bool initPanoramaRenderer(App& a) {
                 origin*=min(1.,.45/max(len,.0001));
                 if(len>.00001){
                     float b=dot(origin,ray),oo=dot(origin,origin);
+                    float initialDepth=textureLod(depthMap,uv,0.).r;
                     vec2 previousDelta=vec2(0.);
                     vec2 texel=1./vec2(textureSize(depthMap,0));
                     for(int i=0;i<24;i++){
                         if(i>=parallaxIterations)break;
                         float d=textureLod(depthMap,uv,0.).r;
+                        // Infinite background is rotation-only, including the per-eye IPD.
+                        // Use the original ray's far classification to avoid pulling nearby
+                        // geometry into the sky during inverse-ray iteration.
+                        float farWeight=depthInfinity>=0.?smoothstep(depthInfinity, min(1.,depthInfinity+.08),initialDepth):1.;
+                        if(farWeight<=0.){uv=uvFor(ray);break;}
+                        float transition=depthInfinity>=0.?smoothstep(depthInfinity,min(1.,depthInfinity+.08),d):1.;
                         d=mix(d,pow(clamp(d,0.,1.),.55),depthNonlinear);
-                        float radius=1./mix(.045,1.25,d*d);
-                        float t=-b+sqrt(max(.0001,b*b+radius*radius-oo));
-                        vec2 next=uvFor(origin+ray*t);
+                        float inverseRadius=mix(.045,1.25,d*d)*min(farWeight,transition);
+                        // Solve in normalized radius units; no huge-radius precision loss.
+                        float scaledB=b*inverseRadius;
+                        float hit=-scaledB+sqrt(max(.0001,1.+scaledB*scaledB-oo*inverseRadius*inverseRadius));
+                        vec2 next=uvFor(origin*inverseRadius+ray*hit);
                         vec2 delta=next-uv;
                         delta.x=fract(delta.x+.5)-.5;
                         // Dampen reversals near depth discontinuities, not normal convergence.
@@ -993,6 +1003,7 @@ static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffse
     glUniform3f(glGetUniformLocation(program, "headOffset"), headOffset.x, headOffset.y, headOffset.z);
     glUniform1f(glGetUniformLocation(program, "depthStrength"), a.depthStrength);
     glUniform1f(glGetUniformLocation(program, "depthNonlinear"), a.depthNonlinear);
+    glUniform1f(glGetUniformLocation(program, "depthInfinity"), a.depthInfinity);
     const auto& q = view.pose.orientation;
     glUniform4f(glGetUniformLocation(program, "viewQuat"), q.x, q.y, q.z, q.w);
     glUniform4f(glGetUniformLocation(program, "fovAngles"),
@@ -1104,6 +1115,7 @@ static int menuCall(App& a,const char* name,int arg=0){
             if(!env->ExceptionCheck()){auto scale=env->GetStaticMethodID(bridge,"menuScale","()F");if(scale)a.panelScale=env->CallStaticFloatMethod(bridge,scale);
                 auto strength=env->GetStaticMethodID(bridge,"depthStrength","()F");if(strength)a.depthStrength=env->CallStaticFloatMethod(bridge,strength);
                 auto nonlinear=env->GetStaticMethodID(bridge,"depthNonlinear","()F");if(nonlinear)a.depthNonlinear=env->CallStaticFloatMethod(bridge,nonlinear);
+                auto infinity=env->GetStaticMethodID(bridge,"depthInfinity","()F");if(infinity)a.depthInfinity=env->CallStaticFloatMethod(bridge,infinity);
                 auto quality=env->GetStaticMethodID(bridge,"parallaxIterations","()I");if(quality)a.parallaxIterations=std::clamp((int)env->CallStaticIntMethod(bridge,quality),3,24);}
         }
         if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();result=-1;}
