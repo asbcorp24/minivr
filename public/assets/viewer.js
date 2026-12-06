@@ -1867,11 +1867,13 @@ renderer.setAnimationLoop((time)=>{
   depthPointerSmooth.lerp(rotatingPanorama?new THREE.Vector2(0,0):depthPointer,pointerDamping);
   // Soft, elliptical translation with small vertical and forward components.
   // Avoid large head bobbing; foreground objects should move more than far ones.
-  const sway=autoEnabled?amount*autoAmplitude:0;
+  const manualGain=THREE.MathUtils.clamp(Number(effectSettings.parallaxMotionStrength??100),0,200)/100;
+  const rotationGain=THREE.MathUtils.clamp(Number(effectSettings.parallaxRotationStrength??100),0,200)/100;
+  const sway=autoEnabled?amount*autoAmplitude*rotationGain:0;
   depthLocalOffset.set(
-   depthPointerSmooth.x*amount*(desktopReliefEnabled()?.35:1.15)+Math.sin(depthAutoPhase)*sway*.85+desktopWindowOffset.x,
-   depthPointerSmooth.y*amount*(desktopReliefEnabled()?.2:(.55+depthWindow*.15))+Math.sin(depthAutoPhase*.65+.4)*sway*.18+desktopWindowOffset.y,
-   Math.cos(depthAutoPhase)*sway*.2+depthWindow*amount*.12
+   depthPointerSmooth.x*amount*manualGain*(desktopReliefEnabled()?.35:1.15)+Math.sin(depthAutoPhase)*sway*.85+desktopWindowOffset.x*manualGain,
+   depthPointerSmooth.y*amount*manualGain*(desktopReliefEnabled()?.2:(.55+depthWindow*.15))+Math.sin(depthAutoPhase*.65+.4)*sway*.18+desktopWindowOffset.y*manualGain,
+   Math.cos(depthAutoPhase)*sway*.2+depthWindow*amount*.12*manualGain
   );
   if(portraitPhone&&amount>0){
    // Bounded portrait gain: noticeable near-field motion without crossing

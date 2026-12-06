@@ -12,6 +12,8 @@ import org.json.JSONObject
 /** GPU effect parameters copied from the existing MiniVR panorama settings. */
 data class NativeSceneEffects(
     val depthStrength: Float = 0f,
+    val depthMotionGain: Float = 1f,
+    val depthRotationGain: Float = 1f,
     val depthNonlinear: Float = 0f,
     val depthAuto: Float = 0f,
     val depthAutoSpeed: Float = .6f,
@@ -81,6 +83,8 @@ data class NativeSceneEffects(
                 }
             }
             return NativeSceneEffects(
+                depthMotionGain = (settings.optDouble("parallaxMotionStrength",100.0)/100.0).toFloat().coerceIn(0f,2f),
+                depthRotationGain = (settings.optDouble("parallaxRotationStrength",100.0)/100.0).toFloat().coerceIn(0f,2f),
                 depthStrength = if (settings.optBoolean("parallaxEnabled")) amount("parallaxStrength", 75.0) else 0f,
                 depthNonlinear = if (settings.optBoolean("parallaxNonlinear"))
                     amount("parallaxNonlinearStrength", 50.0) else 0f,

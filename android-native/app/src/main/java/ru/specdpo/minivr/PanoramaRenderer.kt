@@ -34,6 +34,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         private set
     @Volatile var particleSpritesSupported = false
         private set
+    @Volatile var automaticRotation = false
     @Volatile var motionX = 0f
     @Volatile var motionY = 0f
     @Volatile var viewportWidth = 1080
@@ -281,8 +282,8 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(location("clockTime"), clock)
         val autoX = if (fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed) * fx.depthAuto * .25f else 0f
         val autoY = if (fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed * .6f) * fx.depthAuto * .12f else 0f
-        GLES20.glUniform2f(location("parallaxOffset"), (motionX + autoX) * fx.depthStrength * 2.5f,
-            (motionY + autoY) * fx.depthStrength * 2.5f)
+        GLES20.glUniform2f(location("parallaxOffset"), (motionX * fx.depthMotionGain + autoX * fx.depthRotationGain) * fx.depthStrength * 2.5f,
+            (motionY * fx.depthMotionGain + autoY * fx.depthRotationGain) * fx.depthStrength * 2.5f)
         GLES20.glUniform3f(location("depthParams"), fx.depthNonlinear, depthTexelX, depthTexelY)
         GLES20.glUniform4f(location("waterParams"), if (effectsEnabled) fx.waterStrength else 0f, fx.waterSpeed, 0f,
             Math.toRadians(fx.waterRadius.toDouble()).toFloat())
