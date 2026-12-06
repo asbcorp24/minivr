@@ -401,6 +401,6 @@ document.addEventListener('minivr:depth-saved',event=>{
  depthStatus.textContent='Карта глубины создана и сохранена на сервере. Параллакс включён.';
 });
 </script>
-<script type="module" src="/assets/depth-generator.js?v=gallery-1"></script>
+<script type="module" src="/assets/depth-generator.js?v=gallery-2k-2"></script>
 <?php endif;?>
 </div></main><script src="/assets/image-drop.js" defer></script></body></html>
