@@ -66,6 +66,9 @@ object NativePanoramaShader {
         varying vec2 screenPoint;
         uniform sampler2D panorama;
         uniform sampler2D depthMap;
+        uniform sampler2D depthBands;
+        uniform int skySeparate;
+        uniform int depthFill;
         uniform sampler2D highAtlas;
         uniform sampler2D waterMask;
         uniform sampler2D foliageMask;
@@ -102,6 +105,19 @@ object NativePanoramaShader {
         vec2 sphereUv(vec3 dir) {
             return vec2(0.5 - atan(dir.z, dir.x) / (2.0 * PI),
                         0.5 - asin(clamp(dir.y, -1.0, 1.0)) / PI);
+        }
+        vec2 wrapDepth(vec2 uv) {
+            return vec2(fract(uv.x + 2.0),clamp(uv.y,0.0,1.0));
+        }
+        float rawDepth(vec2 uv) {
+            if (mirrorImage == 1) uv.x = 1.0 - uv.x;
+            return texture2D(depthMap,wrapDepth(uv)).r;
+        }
+        vec3 bandAt(float d) {
+            return texture2D(depthBands,vec2((floor(clamp(d,0.0,1.0)*255.0+0.5)+0.5)/256.0,0.5)).rgb;
+        }
+        vec2 longitudeDelta(vec2 a, vec2 b) {
+            return vec2(fract(a.x-b.x+0.5)-0.5,a.y-b.y);
         }
         vec3 sphericalDirection(vec2 angles) {
             float cy = cos(angles.x), sy = sin(angles.x);
@@ -165,41 +181,78 @@ object NativePanoramaShader {
                 vec3 radial = ray;
                 if (hasDepth == 1 && dot(parallaxOffset, parallaxOffset) > 0.000001) {
                     vec3 cameraOffset = right * parallaxOffset.x + up * parallaxOffset.y;
-                    for (int i = 0; i < 3; i++) {
-                        vec2 depthUv = sphereUv(radial);
-                        vec2 wrapped = vec2(fract(depthUv.x + 2.0), clamp(depthUv.y, 0.0, 1.0));
-                        float d = texture2D(depthMap, wrapped).r;
-                        if (i == 0) {
-                            // Edge-preserving filter: smooth map noise, never mix a tree
-                            // silhouette with the distant sky across a depth jump.
-                            vec2 texel = depthParams.yz;
-                            float leftD = texture2D(depthMap, vec2(fract(wrapped.x - texel.x + 1.0), wrapped.y)).r;
-                            float rightD = texture2D(depthMap, vec2(fract(wrapped.x + texel.x), wrapped.y)).r;
-                            float upperD = texture2D(depthMap, vec2(wrapped.x, max(0.0, wrapped.y - texel.y))).r;
-                            float lowerD = texture2D(depthMap, vec2(wrapped.x, min(1.0, wrapped.y + texel.y))).r;
-                            float sum = d * 4.0;
-                            float weights = 4.0;
-                            float diff = abs(leftD - d);
-                            if (diff < 0.115) { sum += leftD * (1.0 - diff * 6.0); weights += 1.0 - diff * 6.0; }
-                            diff = abs(rightD - d);
-                            if (diff < 0.115) { sum += rightD * (1.0 - diff * 6.0); weights += 1.0 - diff * 6.0; }
-                            diff = abs(upperD - d);
-                            if (diff < 0.115) { sum += upperD * (1.0 - diff * 6.0); weights += 1.0 - diff * 6.0; }
-                            diff = abs(lowerD - d);
-                            if (diff < 0.115) { sum += lowerD * (1.0 - diff * 6.0); weights += 1.0 - diff * 6.0; }
-                            d = sum / weights;
+                    vec2 initialUv = sphereUv(ray);
+                    float initialDepth = rawDepth(initialUv);
+                    vec3 initialBand = bandAt(initialDepth);
+                    vec2 texel = depthParams.yz;
+                    float leftD = rawDepth(initialUv - vec2(texel.x,0.0));
+                    float rightD = rawDepth(initialUv + vec2(texel.x,0.0));
+                    float upperD = rawDepth(initialUv - vec2(0.0,texel.y));
+                    float lowerD = rawDepth(initialUv + vec2(0.0,texel.y));
+                    float edge = max(max(abs(leftD-initialDepth),abs(rightD-initialDepth)),
+                                     max(abs(upperD-initialDepth),abs(lowerD-initialDepth)));
+                    // Color gradients refine protection at real photographic edges.
+                    vec2 colorUv = initialUv;
+                    if (mirrorImage == 1) colorUv.x=1.0-colorUv.x;
+                    vec3 c0=panoramaPixel(colorUv).rgb;
+                    float colorEdge=max(length(c0-panoramaPixel(colorUv+vec2(texel.x,0.0)).rgb),
+                                        length(c0-panoramaPixel(colorUv+vec2(0.0,texel.y)).rgb));
+                    float protect=smoothstep(0.025,0.18,edge)*mix(0.65,0.9,smoothstep(0.08,0.4,colorEdge));
+                    cameraOffset *= 1.0-protect*0.75;
+                    vec2 lastUv=initialUv;
+                    vec2 previousDelta=vec2(0.0);
+                    bool sky=skySeparate==1 && initialDepth<0.5/255.0;
+                    for (int i = 0; i < 6; i++) {
+                        float d=rawDepth(lastUv);
+                        vec3 band=bandAt(d);
+                        // At a discontinuity do not let an iteration jump from
+                        // foreground to an unrelated background surface.
+                        if (abs(band.b-initialBand.b)>0.5/255.0 && abs(d-initialDepth)>0.055) {
+                            d=initialDepth;
                         }
-                        float polarFade = clamp(sin(PI * wrapped.y) * 8.0, 0.0, 1.0);
-                        d = mix(0.5, d, polarFade);
-                        d = mix(d, pow(d, 2.2), depthParams.x);
-                        // MiniVR depth convention: 0 is far, 1 is near.
-                        float distance = 1.0 / (1.0 / 58.0 + (1.0 / 8.0 - 1.0 / 58.0) * d);
-                        float projectionLength = dot(cameraOffset, ray);
-                        float disc = max(0.01, projectionLength * projectionLength +
-                                                 distance * distance - dot(cameraOffset, cameraOffset));
-                        float hit = -projectionLength + sqrt(disc);
-                        radial = normalize(cameraOffset + ray * hit);
+                        d=clamp(d,initialBand.r,initialBand.g);
+                        if(sky)d=0.0;
+                        float polarFade=clamp(sin(PI*lastUv.y)*8.0,0.0,1.0);
+                        d=mix(0.5,d,polarFade);
+                        d=mix(d,pow(d,2.2),depthParams.x);
+                        float distance=1.0/(1.0/58.0+(1.0/8.0-1.0/58.0)*d);
+                        float projectionLength=dot(cameraOffset,ray);
+                        float disc=max(0.01,projectionLength*projectionLength+distance*distance-dot(cameraOffset,cameraOffset));
+                        float hit=-projectionLength+sqrt(disc);
+                        vec2 next=sphereUv(normalize(cameraOffset+ray*hit));
+                        vec2 delta=longitudeDelta(next,lastUv);
+                        float damping=i>0 && dot(delta,previousDelta)<0.0 ? 0.5 : 1.0;
+                        lastUv=wrapDepth(lastUv+delta*damping);
+                        previousDelta=delta;
+                        if(all(lessThanEqual(abs(delta),texel*0.25)))break;
                     }
+                    // Local background-only sampling if the displaced ray
+                    // falls onto a nearer object. No new texture or LDI needed.
+                    float finalDepth=rawDepth(lastUv);
+                    vec3 finalBand=bandAt(finalDepth);
+                    if(finalBand.b>initialBand.b+0.5/255.0 && finalDepth-initialDepth>0.025){
+                        vec2 travel=longitudeDelta(lastUv,initialUv);
+                        vec2 best=initialUv;
+                        if(depthFill==1){
+                            // Probe along the motion path, plus a small continuation
+                            // on the far side. Accept only the original or farther band.
+                            for(int j=1;j<=4;j++){
+                                vec2 probe=wrapDepth(lastUv-travel*float(j)*0.25);
+                                float pd=rawDepth(probe);
+                                if(bandAt(pd).b<=initialBand.b+0.5/255.0){best=probe;break;}
+                            }
+                        }
+                        lastUv=best;
+                    } else if(finalBand.b<initialBand.b-0.5/255.0 && initialDepth-finalDepth>0.055){
+                        // Protect the foreground silhouette from stretching.
+                        lastUv=wrapDepth(initialUv+longitudeDelta(lastUv,initialUv)*0.25);
+                        if(rawDepth(lastUv)<initialDepth-0.055)lastUv=initialUv;
+                    }
+                    // Convert original unmirrored sampling UV back to the ray;
+                    // the existing mirror and effect code below stays unchanged.
+                    float longitude=(0.5-lastUv.x)*2.0*PI;
+                    float latitude=(0.5-lastUv.y)*PI;
+                    radial=vec3(cos(latitude)*cos(longitude),sin(latitude),cos(latitude)*sin(longitude));
                 }
                 uv = sphereUv(radial);
             } else if (projection == 1) {
