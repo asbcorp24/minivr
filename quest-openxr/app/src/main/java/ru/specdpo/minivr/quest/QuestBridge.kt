@@ -228,6 +228,9 @@ object QuestBridge {
     @Volatile private var sceneStrength=.75f
     @Volatile private var sceneNonlinear=.5f
     @Volatile private var userStrength=1f
+    @Volatile private var renderMode=0
+    @JvmStatic fun depthRenderMode():Int=renderMode
+    private fun modeLabel()=listOf("Параллакс","3D-геометрия","Гибридный")[renderMode]
     @JvmStatic fun depthStrength():Float=sceneStrength*userStrength
     @JvmStatic fun depthNonlinear():Float=sceneNonlinear
     private val mediaLoading=java.util.concurrent.atomic.AtomicBoolean(false)
@@ -722,6 +725,8 @@ object QuestBridge {
     }
     @JvmStatic fun menuAction(context:Context,action:Int,tour:Boolean,index:Int):Int {
         when(action){
+            15,16,17 -> {renderMode=action-15}
+            18 -> {renderMode=(renderMode+1)%3}
             11 -> return if(settings)1 else 0
             12 -> {userStrength=(userStrength-.25f).coerceAtLeast(0f)}
             13 -> {userStrength=(userStrength+.25f).coerceAtMost(2f)}
@@ -821,7 +826,8 @@ object QuestBridge {
             val name=tourIds().getOrNull(activeTourIndex)?.let{tourDetails[it]?.optJSONObject("tour")?.optString("title")}?: "Экскурсия"
             text(name,175f,29f,23f,cyan,630f)
             rect(830f,6f,176f,32f,dark);text("В каталог",849f,28f,18f)
-            text("Сцена ${current+1} / ${rows.size} · "+depthStatus,18f,67f,20f,cyan)
+            text("Сцена ${current+1} / ${rows.size} · "+depthStatus,18f,67f,20f,cyan,700f)
+            rect(730f,45f,276f,40f,dark);text(modeLabel()+" ↻",740f,72f,18f,cyan,255f)
             text(rows.getOrNull(current)?.optString("title")?:"",18f,96f,22f,Color.WHITE,980f)
             for(i in 0..7){
                 val row=rows.getOrNull(tourPage*8+i)?:continue
@@ -849,7 +855,10 @@ object QuestBridge {
             text("Масштаб: ${(panelScale*100).toInt()}%",32f,248f,20f)
             rect(32f,280f,200f,50f,dark);text("− 3D",45f,311f,20f)
             rect(250f,280f,200f,50f,dark);text("+ 3D",263f,311f,20f)
-            text("Сила 3D: ${(userStrength*100).toInt()}% · "+depthStatus,32f,365f,20f,cyan)
+            text("Сила 3D: ${(userStrength*100).toInt()}% · "+depthStatus,32f,365f,20f,cyan,440f)
+            text("Режим глубины",490f,95f,25f,cyan)
+            listOf("Параллакс","3D-геометрия","Гибридный").forEachIndexed{i,label->val y=120f+i*65f;rect(490f,y,500f,52f,if(renderMode==i)active else dark);text((if(renderMode==i)"✓ " else "")+label,506f,y+34f,23f,cyan)}
+            text("Без карты глубины — обычная панорама",490f,360f,17f,Color.WHITE,500f)
             rect(540f,466f,220f,35f,dark);text("ⓘ Описание",550f,489f,18f,cyan)
             rect(770f,466f,235f,35f,dark);text("♫ Музыка",785f,489f,18f,cyan)
         }else{
