@@ -23,6 +23,7 @@ struct EyeSwapchain {
     uint32_t width{0}, height{0};
     std::vector<XrSwapchainImageOpenGLESKHR> images;
     std::vector<GLuint> framebuffers;
+    GLuint depthBuffer=0;
 };
 
 struct ParticleBatch { std::array<float,22> params{}; GLuint vbo{0}; int count{0}; };
@@ -47,6 +48,8 @@ struct App {
     std::vector<XrViewConfigurationView> viewConfig;
     std::vector<EyeSwapchain> eyes;
     GLuint panoramaProgram{0};
+    GLuint geometryProgram{0};
+    int depthRenderMode=0;
     GLuint panoramaTexture{0};
     GLuint motionTextures[4]{};
     std::array<float,12> motionParams{};
@@ -142,6 +145,7 @@ static bool initEgl(App& a) {
 
 static void destroySwapchains(App& a) {
     for (auto& eye : a.eyes) {
+        if(eye.depthBuffer)glDeleteRenderbuffers(1,&eye.depthBuffer);
         if (!eye.framebuffers.empty()) glDeleteFramebuffers((GLsizei)eye.framebuffers.size(), eye.framebuffers.data());
         if (eye.handle != XR_NULL_HANDLE) xrDestroySwapchain(eye.handle);
     }
@@ -181,6 +185,10 @@ static bool createSwapchains(App& a) {
             reinterpret_cast<XrSwapchainImageBaseHeader*>(eye.images.data()));
         eye.framebuffers.resize(n);
         glGenFramebuffers((GLsizei)n, eye.framebuffers.data());
+        glGenRenderbuffers(1,&eye.depthBuffer);
+        glBindRenderbuffer(GL_RENDERBUFFER,eye.depthBuffer);
+        glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,eye.width,eye.height);
+        glBindRenderbuffer(GL_RENDERBUFFER,0);
         a.eyes.push_back(std::move(eye));
     }
     return true;
@@ -297,12 +305,17 @@ static bool initPanoramaRenderer(App& a) {
         precision highp float;
         layout(location=0) in vec2 position;
         out vec2 screenUv;
-        void main(){screenUv=position*.5+.5;gl_Position=vec4(position,0.,1.);}
+        out vec2 meshUv;
+        out vec3 meshPoint;
+        void main(){screenUv=position*.5+.5;meshUv=vec2(0.);meshPoint=vec3(0.);gl_Position=vec4(position,0.,1.);}
     )";
     static const char* fragment = R"(#version 300 es
         precision highp float;
         in vec2 screenUv;
+        in vec2 meshUv;
+        in vec3 meshPoint;
         out vec4 color;
+        uniform int renderMode;
         uniform sampler2D panorama,depthMap;
         uniform int hasDepth;
         uniform sampler2D waterMask,foliageMask,riverMask,fallMask;
@@ -321,10 +334,13 @@ static bool initPanoramaRenderer(App& a) {
             vec4 f=tan(fovAngles);
             vec3 ray=normalize(rot(viewQuat,normalize(vec3(mix(f.x,f.y,screenUv.x),mix(f.w,f.z,screenUv.y),-1.))));
             vec2 uv=uvFor(ray);
-            if(hasDepth==1 && depthStrength>0.001){
+            if(renderMode>0){uv=meshUv;}
+            if(hasDepth==1 && depthStrength>0.001 && renderMode!=1){
                 vec3 origin=headOffset*depthStrength;
                 float len=length(origin);
                 origin*=min(1.,.45/max(len,.0001));
+                if(renderMode==2)ray=normalize(meshPoint-origin);
+                vec2 original=uv;
                 for(int i=0;i<3;i++){
                     float d=texture(depthMap,uv).r;
                     d=mix(d,pow(clamp(d,0.,1.),.55),depthNonlinear);
@@ -332,6 +348,10 @@ static bool initPanoramaRenderer(App& a) {
                     float b=dot(origin,ray);
                     float t=-b+sqrt(max(.0001,b*b+radius*radius-dot(origin,origin)));
                     uv=uvFor(origin+ray*t);
+                }
+                if(renderMode==2){
+                    vec2 delta=uv-original;delta.x=fract(delta.x+.5)-.5;
+                    uv=original+clamp(delta,vec2(-.018),vec2(.018))*.65;
                 }
             }
             vec2 base=uv;
@@ -371,6 +391,43 @@ static bool initPanoramaRenderer(App& a) {
     glDeleteShader(vs); glDeleteShader(fs);
     GLint ok = 0; glGetProgramiv(a.panoramaProgram, GL_LINK_STATUS, &ok);
     if (!ok) { char log[2048]{}; glGetProgramInfoLog(a.panoramaProgram, sizeof(log), nullptr, log); LOGE("Panorama program link failed: %s", log); return false; }
+    static const char* geometryVertex=R"(#version 300 es
+        precision highp float;
+        layout(location=0) in vec2 position;
+        out vec2 screenUv;
+        out vec2 meshUv;
+        out vec3 meshPoint;
+        uniform sampler2D depthMap;
+        uniform float depthStrength,depthNonlinear;
+        uniform vec3 headOffset;
+        uniform vec4 viewQuat,fovAngles;
+        vec3 rot(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+        void main(){
+            meshUv=position*.5+.5;screenUv=meshUv;
+            float lon=(meshUv.x-.5)*6.28318530718;
+            float lat=(.5-meshUv.y)*3.14159265359;
+            vec3 ray=vec3(sin(lon)*cos(lat),sin(lat),-cos(lon)*cos(lat));
+            float d=textureLod(depthMap,vec2(fract(meshUv.x),meshUv.y),0.).r;
+            d=mix(d,pow(clamp(d,0.,1.),.55),depthNonlinear);
+            float radius=1./mix(.045,1.25,d*d);
+            meshPoint=ray*radius;
+            vec3 origin=headOffset*depthStrength;
+            origin*=min(1.,.45/max(length(origin),.0001));
+            vec3 v=rot(vec4(-viewQuat.xyz,viewQuat.w),meshPoint-origin);
+            vec4 f=tan(fovAngles);float z=-v.z;
+            const float nearZ=.025,farZ=40.;
+            gl_Position=vec4(2.*(v.x-f.x*z)/(f.y-f.x)-z,
+                2.*(v.y-f.w*z)/(f.z-f.w)-z,
+                (farZ+nearZ)/(farZ-nearZ)*z-2.*farZ*nearZ/(farZ-nearZ),z);
+        }
+    )";
+    GLuint gv=compileShader(GL_VERTEX_SHADER,geometryVertex),gf=compileShader(GL_FRAGMENT_SHADER,fragment);
+    if(gv&&gf){
+        a.geometryProgram=glCreateProgram();glAttachShader(a.geometryProgram,gv);glAttachShader(a.geometryProgram,gf);glLinkProgram(a.geometryProgram);
+        GLint linked=0;glGetProgramiv(a.geometryProgram,GL_LINK_STATUS,&linked);
+        if(!linked){LOGE("Depth geometry program link failed; fallback to parallax");glDeleteProgram(a.geometryProgram);a.geometryProgram=0;}
+    }
+    if(gv)glDeleteShader(gv);if(gf)glDeleteShader(gf);
     glGenTextures(1, &a.panoramaTexture);
     glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -393,9 +450,9 @@ static bool initPanoramaRenderer(App& a) {
     glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-    // 128 x 72 tessellation gives 9,216 depth-displaced vertices per eye.
-    constexpr int meshColumns = 128;
-    constexpr int meshRows = 72;
+    // Equirectangular sphere: 32,768 vertices, including both seam edges.
+    constexpr int meshColumns = 256;
+    constexpr int meshRows = 128;
     std::vector<GLfloat> meshVertices;
     meshVertices.reserve(meshColumns * meshRows * 2);
     for (int y = 0; y < meshRows; ++y) {
@@ -924,11 +981,12 @@ static std::vector<MenuRect> menuCards(const App& a){
     const int count=std::max(0,std::min(a.menuCardCount,a.menuLayout==1?8:12));
     if(a.menuLayout==2){
         for(int i=0;i<5;++i)result.push_back({158.f+i*166.f,6,160,32});
-        result.insert(result.end(),{{32,160,200,50},{250,160,200,50},{32,280,200,50},{250,280,200,50}});
+        result.insert(result.end(),{{32,160,200,50},{250,160,200,50},{32,280,200,50},{250,280,200,50},{490,120,500,52},{490,185,500,52},{490,250,500,52}});
         return result;
     }
     for(int i=0;i<count;++i)result.push_back({18.f+(i%4)*249.f,(a.menuLayout==1?110.f:84.f)+(i/4)*(a.menuLayout==1?126.f:108.f),240.f,a.menuLayout==1?118.f:102.f});
     if(a.menuLayout==1){
+        result.push_back({730,45,276,40});
         for(int i=0;i<8;++i)result.push_back({18.f+(i%4)*249.f,366.f+(i/4)*42.f,240.f,38.f});
         result.push_back({830,6,176,32});result.push_back({18,460,125,38});result.push_back({151,460,125,38});
     }else{
@@ -990,31 +1048,45 @@ static void drawMenu(App& a,const XrView& view) {
 
 static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffset) {
     if (!a.hasPanorama) { glClearColor(0.008f,0.018f,0.04f,1.f); glClear(GL_COLOR_BUFFER_BIT); return; }
-    glUseProgram(a.panoramaProgram);
+    const bool mesh=a.depthRenderMode>0&&a.geometryProgram&&a.hasDepthMap&&a.depthStrength>.001f;
+    // Render the existing inverse-ray panorama first, then a true displaced
+    // mesh over it. The first pass fills any geometric disocclusion holes.
+    const int passes=mesh?2:1;
+    for(int pass=0;pass<passes;++pass){
+    const bool geometry=pass==1;
+    GLuint program=geometry?a.geometryProgram:a.panoramaProgram;
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program,"renderMode"),geometry?a.depthRenderMode:0);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
-    glUniform1i(glGetUniformLocation(a.panoramaProgram, "panorama"), 0);
+    glUniform1i(glGetUniformLocation(program, "panorama"), 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, a.depthTexture);
-    glUniform1i(glGetUniformLocation(a.panoramaProgram, "depthMap"), 1);
-    glUniform1i(glGetUniformLocation(a.panoramaProgram, "hasDepth"), a.hasDepthMap ? 1 : 0);
+    glUniform1i(glGetUniformLocation(program, "depthMap"), 1);
+    glUniform1i(glGetUniformLocation(program, "hasDepth"), a.hasDepthMap ? 1 : 0);
     const char* names[]={"waterMask","foliageMask","riverMask","fallMask"};
-    for(int i=0;i<4;++i){glActiveTexture(GL_TEXTURE2+i);glBindTexture(GL_TEXTURE_2D,a.motionTextures[i]);glUniform1i(glGetUniformLocation(a.panoramaProgram,names[i]),i+2);}
-    glUniform4iv(glGetUniformLocation(a.panoramaProgram,"motionMasks"),1,a.motionMasks);
-    glUniform4fv(glGetUniformLocation(a.panoramaProgram,"motionA"),1,a.motionParams.data());
-    glUniform4fv(glGetUniformLocation(a.panoramaProgram,"motionB"),1,a.motionParams.data()+4);
-    glUniform4fv(glGetUniformLocation(a.panoramaProgram,"motionC"),1,a.motionParams.data()+8);
-    glUniform1f(glGetUniformLocation(a.panoramaProgram,"motionTime"),a.motionTime);
-    glUniform3f(glGetUniformLocation(a.panoramaProgram, "headOffset"), headOffset.x, headOffset.y, headOffset.z);
-    glUniform1f(glGetUniformLocation(a.panoramaProgram, "depthStrength"), a.depthStrength);
-    glUniform1f(glGetUniformLocation(a.panoramaProgram, "depthNonlinear"), a.depthNonlinear);
+    for(int i=0;i<4;++i){glActiveTexture(GL_TEXTURE2+i);glBindTexture(GL_TEXTURE_2D,a.motionTextures[i]);glUniform1i(glGetUniformLocation(program,names[i]),i+2);}
+    glUniform4iv(glGetUniformLocation(program,"motionMasks"),1,a.motionMasks);
+    glUniform4fv(glGetUniformLocation(program,"motionA"),1,a.motionParams.data());
+    glUniform4fv(glGetUniformLocation(program,"motionB"),1,a.motionParams.data()+4);
+    glUniform4fv(glGetUniformLocation(program,"motionC"),1,a.motionParams.data()+8);
+    glUniform1f(glGetUniformLocation(program,"motionTime"),a.motionTime);
+    glUniform3f(glGetUniformLocation(program, "headOffset"), headOffset.x, headOffset.y, headOffset.z);
+    glUniform1f(glGetUniformLocation(program, "depthStrength"), a.depthStrength);
+    glUniform1f(glGetUniformLocation(program, "depthNonlinear"), a.depthNonlinear);
     const auto& q = view.pose.orientation;
-    glUniform4f(glGetUniformLocation(a.panoramaProgram, "viewQuat"), q.x, q.y, q.z, q.w);
-    glUniform4f(glGetUniformLocation(a.panoramaProgram, "fovAngles"),
+    glUniform4f(glGetUniformLocation(program, "viewQuat"), q.x, q.y, q.z, q.w);
+    glUniform4f(glGetUniformLocation(program, "fovAngles"),
         view.fov.angleLeft, view.fov.angleRight, view.fov.angleUp, view.fov.angleDown);
-    glBindBuffer(GL_ARRAY_BUFFER,a.panoramaVbo);
+    glBindBuffer(GL_ARRAY_BUFFER,geometry?a.sphericalMeshVbo:a.panoramaVbo);
     glEnableVertexAttribArray(0);glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,nullptr);
-    glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+    if(geometry){
+        glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDepthFunc(GL_LESS);glDisable(GL_CULL_FACE);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,a.sphericalMeshIbo);
+        glDrawElements(GL_TRIANGLE_STRIP,a.sphericalMeshIndexCount,GL_UNSIGNED_SHORT,nullptr);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);glDisable(GL_DEPTH_TEST);
+    }else{glDisable(GL_DEPTH_TEST);glDrawArrays(GL_TRIANGLE_STRIP,0,4);}
     glDisableVertexAttribArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);
     glUseProgram(0);
+    }
 }
 
 
@@ -1116,7 +1188,8 @@ static int menuCall(App& a,const char* name,int arg=0){
             if(m)result=env->CallStaticIntMethod(bridge,m,a.android->activity->clazz,(jint)arg,(jboolean)a.browsingTours,(jint)a.selectedPanoramaIndex);
             if(!env->ExceptionCheck()){auto scale=env->GetStaticMethodID(bridge,"menuScale","()F");if(scale)a.panelScale=env->CallStaticFloatMethod(bridge,scale);
                 auto strength=env->GetStaticMethodID(bridge,"depthStrength","()F");if(strength)a.depthStrength=env->CallStaticFloatMethod(bridge,strength);
-                auto nonlinear=env->GetStaticMethodID(bridge,"depthNonlinear","()F");if(nonlinear)a.depthNonlinear=env->CallStaticFloatMethod(bridge,nonlinear);}
+                auto nonlinear=env->GetStaticMethodID(bridge,"depthNonlinear","()F");if(nonlinear)a.depthNonlinear=env->CallStaticFloatMethod(bridge,nonlinear);
+                auto mode=env->GetStaticMethodID(bridge,"depthRenderMode","()I");if(mode)a.depthRenderMode=std::clamp((int)env->CallStaticIntMethod(bridge,mode),0,2);}
         }
         if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();result=-1;}
         env->DeleteLocalRef(bridge);
@@ -1187,6 +1260,7 @@ static void updateController(App& a) {
         if(select&&a.menuCursorValid){
             float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
             int code=0;
+            if(y>=45&&y<=85&&x>=730&&x<=1006){menuCall(a,"action",18);updateMenuTexture(a);return;}
             if(y>=6&&y<=38&&x>=830){a.tourMenu=false;menuCall(a,"setTourMenu");a.browsingTours=true;updateMenuTexture(a);return;}
             if(x>=18&&x<1014&&y>=110&&y<362){int col=(int)((x-18)/249),row=(int)((y-110)/126);code=100+row*4+col;}
             else if(x>=18&&x<1014&&y>=366&&y<450){int n=(int)((y-366)/42)*4+(int)((x-18)/249);if(n==6||n==7){menuCall(a,"action",n==6?12:13);updateMenuTexture(a);return;}code=n+1;}
@@ -1223,7 +1297,7 @@ static void updateController(App& a) {
     if(a.menuCursorValid){
         float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
         if(y>=6&&y<=38&&x>=158){int tab=(int)((x-158)/166);if(tab>=0&&tab<5){action(tab+1);return;}}
-        if(menuCall(a,"action",11)==1){if(y>=160&&y<=210&&x>=32&&x<=450)action(x<232?7:8);if(y>=280&&y<=330&&x>=32&&x<=450)action(x<232?12:13);return;}
+        if(menuCall(a,"action",11)==1){if(x>=490&&x<=990&&y>=120&&y<=302){int n=(int)((y-120)/65);if(n>=0&&n<3&&y-120-n*65<=52)action(15+n);return;}if(y>=160&&y<=210&&x>=32&&x<=450)action(x<232?7:8);if(y>=280&&y<=330&&x>=32&&x<=450)action(x<232?12:13);return;}
         if(y>=46&&y<=76&&x>=900){action(9);return;}
         if(y>=412&&y<460&&x>=18){int row=(int)((y-412)/24),col=(int)((x-18)/27.5f);if(x>=981&&row==1){action(10);return;}if(col>=0&&col<35){action(100+row*35+col);return;}}
         if(y>=466&&y<=501){if(x>=214&&x<=349){action(6);return;}if(x>=18&&x<=206){int count=menuCall(a,"visibleCount");if(count>0){int page=a.selectedPanoramaIndex/12+(x<108?-1:1);int pages=(count+11)/12;page=(page+pages)%pages;a.selectedPanoramaIndex=page*12;updateMenuTexture(a);}return;}}
@@ -1460,10 +1534,11 @@ static void renderFrame(App& a) {
             glBindFramebuffer(GL_FRAMEBUFFER, eye.framebuffers[index]);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                 eye.images[index].image, 0);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,eye.depthBuffer);
             GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
             if(status!=GL_FRAMEBUFFER_COMPLETE){LOGE("Framebuffer incomplete: %x",status);validFrame=false;}
             glViewport(0, 0, (GLsizei)eye.width, (GLsizei)eye.height);
-            glClear(GL_COLOR_BUFFER_BIT);
+            glDepthMask(GL_TRUE);glClearDepthf(1.f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             XrVector3f headOffset{views[i].pose.position.x - a.headOrigin.x,
                                   views[i].pose.position.y - a.headOrigin.y,
                                   views[i].pose.position.z - a.headOrigin.z};
@@ -1597,6 +1672,7 @@ void android_main(android_app* android) {
     if (a.sphericalMeshVbo) glDeleteBuffers(1, &a.sphericalMeshVbo);
     if (a.sphericalMeshIbo) glDeleteBuffers(1, &a.sphericalMeshIbo);
     if (a.panoramaProgram) glDeleteProgram(a.panoramaProgram);
+    if (a.geometryProgram) glDeleteProgram(a.geometryProgram);
     if (a.controllerAimSpace != XR_NULL_HANDLE) xrDestroySpace(a.controllerAimSpace);
     if (a.space != XR_NULL_HANDLE) xrDestroySpace(a.space);
     if (a.session != XR_NULL_HANDLE) xrDestroySession(a.session);
