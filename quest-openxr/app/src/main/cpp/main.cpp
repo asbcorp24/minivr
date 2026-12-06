@@ -68,6 +68,7 @@ struct App {
     XrVector2f startGaze{};
     std::vector<float> cameraTrack;
     float trackYaw=0.f,trackPitch=0.f;
+    float trackZoomScale=1.f;
     float trackTime=-1.f;
     bool trackWasPlaying=false;
     bool grabActive{false},rayValid{false};
@@ -691,7 +692,7 @@ static void loadMotionEffects(App& a,int index){
     LOGI("Motion FX water=%f foliage=%f masks=%d/%d/%d/%d",a.motionParams[0],a.motionParams[2],a.motionMasks[0],a.motionMasks[1],a.motionMasks[2],a.motionMasks[3]);
 }
 static void loadCameraTrack(App& a,int index){
-    a.cameraTrack.clear();a.trackYaw=0.f;a.trackPitch=0.f;a.trackTime=-1.f;a.trackWasPlaying=false;
+    a.cameraTrack.clear();a.trackYaw=0.f;a.trackPitch=0.f;a.trackZoomScale=1.f;a.trackTime=-1.f;a.trackWasPlaying=false;
     if(!a.browsingTours)return;
     JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
     if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
@@ -732,6 +733,11 @@ static void updateCameraTrack(App& a){
     u=u*u*(3.f-2.f*u);
     float yaw=f[lo+1]+std::remainder(f[hi+1]-f[lo+1],360.f)*u;
     float pitch=f[lo+2]+(f[hi+2]-f[lo+2])*u;
+    const float authoredFov=std::clamp(f[lo+3]+(f[hi+3]-f[lo+3])*u,30.f,95.f);
+    // 75 degrees is the desktop/Android reference view; retain the real XR
+    // projection and scale only the virtual panorama sampling frustum.
+    constexpr float halfDegToRad=.008726646259971648f;
+    a.trackZoomScale=std::tan(authoredFov*halfDegToRad)/std::tan(75.f*halfDegToRad);
     // Apply only the authored delta to the existing manual sphere rotation.
     // Never recenter from the current tracked head pose during playback.
     float y=std::remainder(yaw-f[1],360.f)*.0174532925199433f;
@@ -1435,6 +1441,14 @@ static void renderFrame(App& a) {
             XrVector3f shifted{headOffset.x+a.virtualOffset.x,headOffset.y+a.virtualOffset.y,headOffset.z+a.virtualOffset.z};
             XrView sceneView=views[i];
             sceneView.pose.orientation=multiplyQuat(sceneRotation,views[i].pose.orientation);
+            // Scale tangent coordinates, not angles or equirectangular UVs.
+            // Both eyes share the same authored scale, keeping the original
+            // asymmetric optical frusta and eye poses intact in submission.
+            const auto zoomAngle=[&](float angle){return std::atan(std::tan(angle)*a.trackZoomScale);};
+            sceneView.fov.angleLeft=zoomAngle(views[i].fov.angleLeft);
+            sceneView.fov.angleRight=zoomAngle(views[i].fov.angleRight);
+            sceneView.fov.angleUp=zoomAngle(views[i].fov.angleUp);
+            sceneView.fov.angleDown=zoomAngle(views[i].fov.angleDown);
             shifted={shifted.x+motion.x,shifted.y+motion.y,shifted.z+motion.z};
             shifted=rotateVector(sceneRotation,shifted);
             drawPanorama(a,sceneView,shifted);
