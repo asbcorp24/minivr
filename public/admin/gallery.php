@@ -299,7 +299,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <a href="/admin/embeds.php">⇧ Встраивание</a><a href="/admin/music.php">♫ Музыка</a><a href="/admin/models.php">✦ Нейросети</a>
 <a href="/admin/cleanup.php">♻ Очистка файлов</a><a href="/">↗ Открыть сайт</a><a href="/admin/?logout=1">⏻ Выход</a></aside>
 <main><div class="gallery-wrap">
-<div class="gallery-head"><div><small>CONTENT LIBRARY</small><h1>Галерея рисунков</h1><div class="gallery-count">Просмотр и редактирование панорам</div></div><div class="gallery-actions"><a class="btn" href="/admin/panorama.php">＋ ЗАГРУЗИТЬ</a><button type="button" onclick="document.getElementById('bulk-parallax').showModal()">Массовый параллакс</button><span class="gallery-count"><?= $count ?> изображений</span></div></div>
+<div class="gallery-head"><div><small>CONTENT LIBRARY</small><h1>Галерея рисунков</h1><div class="gallery-count">Просмотр и редактирование панорам</div></div><div class="gallery-actions"><button type="button" onclick="document.getElementById('gallery-upload-dialog').showModal()">＋ ЗАГРУЗИТЬ</button><button type="button" onclick="document.getElementById('bulk-parallax').showModal()">Массовый параллакс</button><span class="gallery-count"><?= $count ?> изображений</span></div></div>
 <?php if($message):?><div class="gallery-notice" role="status"><?=galleryH($message)?></div><?php endif;?>
 <?php if($error):?><div class="gallery-error" role="alert"><?=galleryH($error)?></div><?php endif;?>
 <dialog id="bulk-parallax" style="width:min(680px,92vw);max-height:85vh;overflow:auto;background:#071722;color:#e5f7ff;border:1px solid #43849d;border-radius:12px;padding:20px">
@@ -325,6 +325,11 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <script>
 (()=>{const d=document.getElementById('bulk-parallax'),list=d.querySelector('#bulk-list'),rows=[...list.querySelectorAll('label')];d.querySelector('#bulk-search').addEventListener('input',e=>{const q=e.target.value.toLowerCase();rows.forEach(r=>r.hidden=!r.textContent.toLowerCase().includes(q));});d.querySelector('#bulk-select').onclick=()=>rows.filter(r=>!r.hidden).forEach(r=>r.querySelector('input').checked=true);d.querySelector('#bulk-clear').onclick=()=>rows.forEach(r=>r.querySelector('input').checked=false);d.querySelector('form').addEventListener('submit',()=>{d.querySelector('#bulk-ids').value=rows.map(r=>r.querySelector('input')).filter(c=>c.checked).map(c=>c.value).join(',');});})();
 </script>
+<dialog id="gallery-upload-dialog" style="width:min(800px,94vw);max-height:85vh;overflow:auto;background:#071722;color:#e5f7ff;border:1px solid #43849d;border-radius:12px;padding:20px">
+<div class="gallery-actions"><button type="button" onclick="this.closest('dialog').close()">Закрыть</button><a class="btn" href="/admin/panorama.php">Одиночная загрузка</a><a class="btn" href="/admin/gallery.php">Обновить галерею</a></div>
+<?php require __DIR__.'/../../src/admin-panorama-bulk-panel.php'; ?>
+</dialog>
+<script src="/assets/panorama-upload.js?v=<?=filemtime(__DIR__.'/../assets/panorama-upload.js')?>" defer></script>
 <?php if(!$selected):?>
 <div class="gallery-side"><h2>Пока нет изображений</h2><p>Загрузи первую панораму — она появится здесь.</p><a href="/admin/panorama.php">Загрузить изображение →</a></div>
 <?php else:?>
@@ -335,6 +340,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <button class="nav-arrow next" type="button" aria-label="Следующее изображение" id="gallery-next">›</button>
 </div>
 <div class="carousel-meta"><span id="gallery-title"><?=galleryH((string)$selected['title'])?></span><span id="gallery-position"><?=($selectedIndex+1)?> / <?=$count?></span><span><?=((int)$selected['published']===1)?'ОПУБЛИКОВАНО':'СКРЫТО'?></span></div>
+<div class="gallery-preview-progress" style="display:flex;gap:10px;align-items:center;padding:4px 12px;font-size:11px" role="status"><span id="gallery-load-count">Превью: 0 / <?=$count?></span><progress id="gallery-load-progress" max="<?=$count?>" value="0" style="flex:1;height:7px"></progress></div>
 <div class="gallery-dots" id="gallery-dots" aria-label="Выбор изображения"></div>
 </section>
 <div class="gallery-editor">
@@ -435,6 +441,34 @@ function updateParallaxPanel(item){
   depthStatus.textContent='Карта глубины ещё не создана.';
  }
 }
+// Download thumbnails only, with a bounded asynchronous queue. The selected
+// panorama has priority, and navigation does not wait for the remaining files.
+const previewStates=new Map(),previewQueue=[],previewActive=new Set();
+let previewDone=0,previewFailed=0;
+const previewCount=document.getElementById('gallery-load-count'),previewProgress=document.getElementById('gallery-load-progress');
+function renderPreviewProgress(){
+ previewCount.textContent='Превью: '+previewDone+' / '+galleryItems.length+(previewFailed?' · ошибок: '+previewFailed:'');
+ previewProgress.value=previewDone+previewFailed;
+}
+function queuePreview(index,priority=false){
+ if(previewStates.has(index)||previewActive.has(index))return;
+ const old=previewQueue.indexOf(index);if(old>=0)previewQueue.splice(old,1);
+ if(priority)previewQueue.unshift(index);else previewQueue.push(index);
+}
+function pumpPreviews(){
+ while(previewActive.size<3&&previewQueue.length){
+  const index=previewQueue.shift();if(previewStates.has(index)||previewActive.has(index))continue;
+  previewActive.add(index);const loader=new Image();let settled=false;
+  const timer=setTimeout(()=>finish(false),30000);
+  function finish(ok){
+   if(settled)return;settled=true;clearTimeout(timer);loader.onload=loader.onerror=null;
+   previewActive.delete(index);previewStates.set(index,ok);
+   if(ok)previewDone++;else previewFailed++;
+   renderPreviewProgress();pumpPreviews();
+  }
+  loader.onload=()=>finish(true);loader.onerror=()=>finish(false);loader.src=galleryItems[index].src;
+ }
+}
 function showGalleryItem(index,updateUrl=true){
  if(!galleryItems.length)return;
  galleryIndex=(index+galleryItems.length)%galleryItems.length;
@@ -444,6 +478,7 @@ function showGalleryItem(index,updateUrl=true){
    replacement.reset();
    replacement.elements.namedItem('id').value=item.id;
  }
+ queuePreview(galleryIndex,true);pumpPreviews();
  image.src=item.src;image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;editTags.value=(item.tags||[]).join(', ');deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
  updateParallaxPanel(item);
  position.textContent=(galleryIndex+1)+' / '+galleryItems.length;
@@ -456,6 +491,8 @@ prev.addEventListener('click',()=>showGalleryItem(galleryIndex-1));next.addEvent
 document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,button'))return;if(e.key==='ArrowLeft')showGalleryItem(galleryIndex-1);if(e.key==='ArrowRight')showGalleryItem(galleryIndex+1);});
 let touchX=null;image.addEventListener('touchstart',e=>{touchX=e.changedTouches[0].clientX},{passive:true});image.addEventListener('touchend',e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;if(Math.abs(dx)>45)showGalleryItem(galleryIndex+(dx<0?1:-1));touchX=null},{passive:true});
 showGalleryItem(galleryIndex,false);
+for(let offset=1;offset<galleryItems.length;offset++)queuePreview((galleryIndex+offset)%galleryItems.length);
+pumpPreviews();
 document.addEventListener('minivr:depth-saved',event=>{
  const detail=event.detail||{},item=galleryItems[galleryIndex];
  if(!item||Number(detail.id)!==Number(item.id))return;
