@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {imageQualityPolicy,tileLevelIndex,installSharedPhoto} from '../public/assets/image-quality.js';
+const levels=[1024,2048,4096,8192,16384].map(width=>({width}));
+assert.equal(tileLevelIndex(levels,1920,1080,75,16/9,imageQualityPolicy('high')),3);
+assert.equal(tileLevelIndex(levels,3840,2160,75,16/9,imageQualityPolicy('maximum')),4);
+assert.equal(tileLevelIndex(levels,3840,2160,75,16/9,imageQualityPolicy('standard')),2);
+const material={onBeforeCompile(s){s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>','diffuseColor *= texture2D(map,windUv);')},customProgramCacheKey(){return 'wind';}};
+installSharedPhoto(material,{},{});const shader={uniforms:{},fragmentShader:'#include <map_pars_fragment>\nvoid main() {\n#include <map_fragment>\n}'};
+material.onBeforeCompile(shader);assert.ok(shader.fragmentShader.includes('minivrPhotoSample(windUv)'));assert.ok(shader.fragmentShader.includes('texture2D(map,uv)'));assert.equal(material.customProgramCacheKey(),'wind-shared-photo-v1');
+console.log('image-quality passed');

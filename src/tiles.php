@@ -15,14 +15,14 @@ function buildPanoramaTiles(string $imageFile,string $outDir): bool {
    $dir=$outDir.'/'.$level;if(!is_dir($dir))mkdir($dir,0775,true);
    for($y=0;$y<$rows;$y++)for($x=0;$x<$cols;$x++){
     $tile=clone $im;$tile->cropImage(min($size,$width-$x*$size),min($size,$height-$y*$size),$x*$size,$y*$size);
-    $tile->setImageFormat('jpeg');$tile->setImageCompressionQuality(85);
+    $tile->setImageFormat('jpeg');$tile->setSamplingFactors(['1x1','1x1','1x1']);$tile->setImageCompressionQuality(95);
     $tile->writeImage($dir.'/'.$x.'_'.$y.'.jpg');$tile->clear();
    }
    $im->clear();$levels[]=['level'=>$level,'width'=>$width,'height'=>$height,'cols'=>$cols,'rows'=>$rows];
    if($width>=$w)break;$width=min($w,$width*2);$level++;
   }
   $src->clear();
-  file_put_contents($outDir.'/manifest.json',json_encode(['version'=>1,'projection'=>'360','tileSize'=>$size,'originalWidth'=>$w,'originalHeight'=>$h,'levels'=>$levels],JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES));
+  file_put_contents($outDir.'/manifest.json',json_encode(['version'=>1,'jpegQuality'=>95,'projection'=>'360','tileSize'=>$size,'originalWidth'=>$w,'originalHeight'=>$h,'levels'=>$levels],JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES));
   return true;
  }catch(Throwable $e){error_log('MiniVR tiles: '.$e->getMessage());return false;}
 }
