@@ -51,4 +51,41 @@ struct DepthBrush {
    }
   }
  }
+
+ void paint(float u,float v,float radius,float amount,int mode,float lastU,float lastV){
+  if(mode==1||mode==-1){dab(u,v,radius,amount*mode);return;}
+  if(!valid())return;
+  begin();
+  const auto& source=undo.back();
+  const float lat=(.5f-v)*pi,cl=std::cos(lat),sl=std::sin(lat),rad=radius*pi/180.f;
+  const float center=sample(u,v)*255.f;
+  for(int y=std::max(0,int((v-radius/180.f)*h)-1);y<std::min(h,int((v+radius/180.f)*h)+2);y++){
+   float p=(.5f-(y+.5f)/h)*pi,A=sl*std::sin(p),B=cl*std::cos(p);
+   for(int x=0;x<w;x++){
+    float du=std::remainder((x+.5f)/w-u,1.f),d=std::acos(std::clamp(A+B*std::cos(du*2*pi),-1.f,1.f));
+    if(d>=rad)continue;
+    float t=1-d/rad,weight=t*t*(3-2*t)*std::min(1.f,amount/12.f);
+    int i=y*w+x;float target=values[i];
+    auto get=[&](int xx,int yy){return float(source[std::clamp(yy,0,h-1)*w+((xx%w+w)%w)]);};
+    if(mode==2)target=std::min(255.f,center+55.f*t*t);
+    else if(mode==3)target=get(x-int(std::remainder(u-lastU,1.f)*w),y-int((v-lastV)*h));
+    else if(mode==4){target=0;for(int j=-2;j<=2;j++)for(int k=-2;k<=2;k++)target+=get(x+k,y+j);target/=25;}
+    else if(mode==5)target=center;
+    else if(mode==6)target=saved[i];
+    values[i]=std::clamp(values[i]+(target-values[i])*weight,0.f,255.f);
+    uint8_t q=(uint8_t)std::lround(values[i]);if(q!=pixels[i]){pixels[i]=q;changed=true;}
+   }
+  }
+ }
+ void seam(float radius,int mode){
+  if(!valid())return;end();begin();
+  int n=std::clamp(int(radius*w/360.f),1,w/4);
+  for(int y=0;y<h;y++)for(int x=0;x<n;x++){
+   int a=y*w+x,b=y*w+w-1-x;float t=1.f-float(x)/n;t=t*t*(3-2*t);
+   float av=values[a],bv=values[b],mean=(av+bv)*.5f;
+   if(mode!=2)values[a]=av+( (mode==3?bv:mean)-av)*t;
+   if(mode!=3)values[b]=bv+((mode==2?av:mean)-bv)*t;
+   pixels[a]=(uint8_t)std::lround(values[a]);pixels[b]=(uint8_t)std::lround(values[b]);
+  }changed=true;end();
+ }
 };
