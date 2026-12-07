@@ -20,9 +20,9 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object QuestBridge {
     @JvmStatic fun editorEnabled(context:Context):Boolean {if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context);return BuildConfig.DEPTH_EDITOR}
-    @JvmStatic fun editorUI(radius:Float,strength:Int,mode:Int,dirty:Boolean,panel:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.ui(radius,strength,mode,dirty,panel)}
+    @JvmStatic fun editorUI(radius:Float,strength:Int,mode:Int,target:Int,dirty:Boolean,panel:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.ui(radius,strength,mode,target,dirty,panel)}
     @JvmStatic fun editorReady(ready:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.markReady(ready)}
-    @JvmStatic fun editorSave(w:Int,h:Int,pixels:ByteArray):Boolean=BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.save(w,h,pixels)
+    @JvmStatic fun editorSaveBoth(w:Int,h:Int,pixels:ByteArray,pw:Int,ph:Int,photo:ByteArray?):Boolean=BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.save(w,h,pixels,pw,ph,photo)
     @JvmStatic fun editorSaveState():Int=if(!BuildConfig.DEPTH_EDITOR)0 else if(QuestDepthEditor.saving)0 else QuestDepthEditor.saveResult
 
     private const val BASE = "https://vr.specdpo.ru/"
@@ -333,7 +333,7 @@ object QuestBridge {
                 }
                 }
                 var depthScheduled=false
-                val manifest=detail.optString("tiles_manifest")
+                val manifest=if(BuildConfig.DEPTH_EDITOR) "" else detail.optString("tiles_manifest")
                 if(manifest.isNotBlank()&&manifest!="null"){
                     runCatching {
                         val data=JSONObject(get(URL(URL(BASE),manifest)).toString(Charsets.UTF_8))
