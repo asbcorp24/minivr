@@ -180,7 +180,7 @@
         const updateOverall = loaded => {
           const sent = completedBytes + (totalBytes ? loaded : 1);
           overallProgress.value = Math.min(100, Math.round(sent / progressTotal * 100));
-          overallLabel.textContent = `Файл ${index + 1} из ${files.length} · передано ${formatBytes(completedBytes + loaded)} из ${formatBytes(totalBytes)}`;
+          overallLabel.textContent = `Загружено ${success} из ${files.length} · ошибок: ${failed} · файл ${index + 1} · передано ${formatBytes(Math.min(totalBytes,completedBytes + loaded))} из ${formatBytes(totalBytes)}`;
         };
         const data = new FormData();
         data.append('csrf_token', settings.get('csrf_token'));
@@ -217,7 +217,7 @@
       }
 
       overallProgress.value = 100;
-      overallLabel.textContent = `Обработано ${files.length} из ${files.length}`;
+      overallLabel.textContent = `Загружено ${success} из ${files.length} · ошибок: ${failed}`;
       finish.textContent = `Готово: ${success} · Ошибок: ${failed}. Загруженные панорамы доступны по ссылкам выше.`;
       for (const control of form.querySelectorAll('input, select, textarea, button')) control.disabled = false;
       input.value = '';
