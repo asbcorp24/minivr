@@ -15,6 +15,7 @@
 #include <random>
 #include <chrono>
 #include "depth_brush.h"
+#include "photo_brush.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MiniVRQuest", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MiniVRQuest", __VA_ARGS__)
@@ -33,6 +34,9 @@ struct App {
     int editorMode=1,editorStrength=50; float editorRadius=4.f;
     XrVector3f editorAimDirection{},editorAimPosition{}; XrVector2f editorBrushUV{},editorLastUV{};
     DepthBrush editorDepth;
+    PhotoBrush editorPhoto;
+    int editorTarget=0;
+    bool editorDirty()const{return editorDepth.dirty()||editorPhoto.dirty();}
     GLuint particleProgram{0};
     std::vector<ParticleBatch> particleBatches;
     android_app* android{nullptr};
@@ -556,6 +560,7 @@ static bool loadPanorama(App& a, int requestedIndex) {
                         (GLsizei)info.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
                     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
                     success = glGetError() == GL_NO_ERROR;
+                    if(a.editor&&success)a.editorPhoto.load(info.width,info.height,(const uint8_t*)pixels,info.stride);
                 } else LOGE("Panorama exceeds GPU texture limit: %u x %u (max %d)", info.width, info.height, maxTexture);
                 AndroidBitmap_unlockPixels(env, bitmap);
             }
@@ -920,7 +925,7 @@ static void drawDiagnosticPanel(const EyeSwapchain& eye) {
 struct MenuRect {float x,y,w,h;};
 static std::vector<MenuRect> menuCards(const App& a){
     std::vector<MenuRect> result;
-    if(a.menuLayout==6){for(int i=0;i<20;i++)result.push_back({22.f+i%5*198.f,122.f+i/5*68.f,184.f,58.f});return result;}
+    if(a.menuLayout==6){for(int i=0;i<25;i++)result.push_back({22.f+i%5*198.f,112.f+i/5*60.f,184.f,52.f});return result;}
     if(a.menuLayout==5){for(int i=0;i<a.menuCardCount&&i<12;i++)result.push_back({18.f+i%4*249.f,84.f+i/4*108.f,240.f,102.f});result.insert(result.end(),{{850,37,156,32},{18,466,90,35},{116,466,90,35}});return result;}
     if(a.menuLayout==3)return {{830,6,176,32},{18,460,125,38},{151,460,125,38}};
     if(a.menuLayout==4)return {{830,6,176,32},{30,230,310,76},{355,230,310,76},{680,230,310,76}};
@@ -1139,8 +1144,8 @@ static int menuCall(App& a,const char* name,int arg=0){
     if(attached)vm->DetachCurrentThread();return result;
 }
 static void requestMedia(App& a,int index,int scene){
-    if(a.editor&&(a.editorSaving||a.editorDepth.dirty()))return;
-    if(a.editor){a.editorDepth=DepthBrush{};a.editorArmed=false;a.editorPanel=false;a.editorBrushVisible=false;}
+    if(a.editor&&(a.editorSaving||a.editorDirty()))return;
+    if(a.editor){a.editorDepth=DepthBrush{};a.editorPhoto=PhotoBrush{};a.editorArmed=false;a.editorPanel=false;a.editorBrushVisible=false;}
     if(a.mediaPending||index<0)return;
     a.pendingScene=scene;
     a.extraPanel=0;menuCall(a,"extraMenuAction",3);
@@ -1154,6 +1159,7 @@ static void pollMedia(App& a){
     bool browsing=a.browsingTours;int scene=a.tourSceneIndex;
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
+        if(a.editor&&!a.mediaPending&&a.editorPhoto.dirty())return;
         if(loadPanorama(a,a.pendingIndex)){
             if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.autoRotationPhase=0.f;a.lookYaw=0.f;a.lookPitch=0.f;loadStartGaze(a,a.pendingIndex);loadCameraTrack(a,a.pendingIndex);a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
@@ -1169,25 +1175,33 @@ static int editorBridge(App& a,int command){
     if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return -1;attached=true;}
     int result=0;jclass cls=bridgeClass(a,env);
     if(cls){
-        if(command==0){auto m=env->GetStaticMethodID(cls,"editorUI","(FIIZZ)V");if(m)env->CallStaticVoidMethod(cls,m,(jfloat)a.editorRadius,(jint)a.editorStrength,(jint)a.editorMode,(jboolean)a.editorDepth.dirty(),(jboolean)a.editorPanel);}
+        if(command==0){auto m=env->GetStaticMethodID(cls,"editorUI","(FIIIZZ)V");if(m)env->CallStaticVoidMethod(cls,m,(jfloat)a.editorRadius,(jint)a.editorStrength,(jint)a.editorMode,(jint)a.editorTarget,(jboolean)a.editorDirty(),(jboolean)a.editorPanel);}
         if(command==1){auto m=env->GetStaticMethodID(cls,"editorReady","(Z)V");if(m)env->CallStaticVoidMethod(cls,m,(jboolean)a.editorDepth.valid());}
-        if(command==2){auto m=env->GetStaticMethodID(cls,"editorSave","(II[B)Z");if(m&&a.editorDepth.valid()){auto bytes=env->NewByteArray((jsize)a.editorDepth.pixels.size());if(bytes){env->SetByteArrayRegion(bytes,0,(jsize)a.editorDepth.pixels.size(),reinterpret_cast<const jbyte*>(a.editorDepth.pixels.data()));result=env->CallStaticBooleanMethod(cls,m,(jint)a.editorDepth.w,(jint)a.editorDepth.h,bytes)==JNI_TRUE;env->DeleteLocalRef(bytes);}}}
+        if(command==2){auto m=env->GetStaticMethodID(cls,"editorSaveBoth","(II[BII[B)Z");if(m&&a.editorDepth.valid()){
+            auto bytes=env->NewByteArray((jsize)a.editorDepth.pixels.size());
+            jbyteArray photo=nullptr;if(a.editorPhoto.dirty())photo=env->NewByteArray((jsize)a.editorPhoto.pixels.size());
+            if(bytes&&(!a.editorPhoto.dirty()||photo)){env->SetByteArrayRegion(bytes,0,(jsize)a.editorDepth.pixels.size(),reinterpret_cast<const jbyte*>(a.editorDepth.pixels.data()));
+            if(photo)env->SetByteArrayRegion(photo,0,(jsize)a.editorPhoto.pixels.size(),reinterpret_cast<const jbyte*>(a.editorPhoto.pixels.data()));
+            result=env->CallStaticBooleanMethod(cls,m,(jint)a.editorDepth.w,(jint)a.editorDepth.h,bytes,(jint)a.editorPhoto.w,(jint)a.editorPhoto.h,photo)==JNI_TRUE;}
+            if(bytes)env->DeleteLocalRef(bytes);if(photo)env->DeleteLocalRef(photo);
+        }}
         if(command==3){auto m=env->GetStaticMethodID(cls,"editorSaveState","()I");if(m)result=env->CallStaticIntMethod(cls,m);}
         if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();result=-1;}env->DeleteLocalRef(cls);
     }
     if(attached)vm->DetachCurrentThread();return result;
 }
 static void editorUpload(App& a){
+    if(a.editorPhoto.valid()&&a.editorPhoto.changed){glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,a.panoramaTexture);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,a.editorPhoto.w,a.editorPhoto.h,GL_RGBA,GL_UNSIGNED_BYTE,a.editorPhoto.pixels.data());a.editorPhoto.changed=false;}
     if(!a.editorDepth.valid()||!a.editorDepth.changed)return;
     glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,a.depthTexture);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
     glTexImage2D(GL_TEXTURE_2D,0,GL_R8,a.editorDepth.w,a.editorDepth.h,0,GL_RED,GL_UNSIGNED_BYTE,a.editorDepth.pixels.data());
     a.editorDepth.changed=false;
 }
 static void editorControls(App& a,bool toggle,bool select){
-    if(a.editorSaving){int state=editorBridge(a,3);if(state==1){a.editorDepth.saved=a.editorDepth.pixels;a.editorSaving=false;}else if(state<0)a.editorSaving=false;}
+    if(a.editorSaving){int state=editorBridge(a,3);if(state==1){a.editorDepth.saved=a.editorDepth.pixels;if(a.editorPhoto.dirty())a.editorPhoto.markSaved();a.editorSaving=false;}else if(state<0)a.editorSaving=false;}
     if(a.editorDepth.valid()&&!a.editorArmed){editorBridge(a,1);a.editorArmed=true;}
     if(toggle&&!a.mediaPending){
-        a.editorDepth.end();
+        a.editorDepth.end();a.editorPhoto.end();
         if(a.hasPanorama){if(!a.menuVisible){a.editorPanel=true;a.menuVisible=true;}else if(a.editorPanel){a.editorPanel=false;a.menuVisible=false;}else if(a.editorDepth.valid()){a.editorPanel=true;}}
         else{a.menuVisible=true;startCatalog(a);}
         a.menuAnchored=false;editorBridge(a,0);updateMenuTexture(a);
@@ -1195,8 +1209,8 @@ static void editorControls(App& a,bool toggle,bool select){
     if(a.menuVisible&&select&&a.menuCursorValid&&!a.mediaPending&&!a.editorSaving){
         float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
         if(a.editorPanel&&a.menuLayout==6){
-            int col=(int)((x-22)/198),row=(int)((y-122)/68);
-            if(x>=22&&y>=122&&col>=0&&col<5&&row>=0&&row<4&&x-22-col*198<184&&y-122-row*68<58){
+            int col=(int)((x-22)/198),row=(int)((y-112)/60);
+            if(x>=22&&y>=112&&col>=0&&col<5&&row>=0&&row<5&&x-22-col*198<184&&y-112-row*60<52){
                 int n=row*5+col;
                 switch(n){
                 case 0:a.editorMode=1;break;case 1:a.editorMode=-1;break;
@@ -1206,21 +1220,23 @@ static void editorControls(App& a,bool toggle,bool select){
                 case 8:a.editorRadius=std::min(30.f,a.editorRadius*1.333333f);break;
                 case 9:a.editorStrength=std::max(5,a.editorStrength-10);break;
                 case 10:a.editorStrength=std::min(100,a.editorStrength+10);break;
-                case 11:a.editorDepth.stepUndo();break;case 12:a.editorDepth.stepRedo();break;
-                case 13:if(a.editorDepth.dirty()){a.editorDepth.end();a.editorSaving=editorBridge(a,2)==1;}break;
-                case 14:a.editorDepth.revert();break;
-                case 15:if(!a.editorDepth.dirty()){a.editorPanel=false;a.menuVisible=true;a.menuAnchored=false;}break;
+                case 11:if(a.editorTarget!=1)a.editorDepth.stepUndo();if(a.editorTarget!=0)a.editorPhoto.stepUndo();break;case 12:if(a.editorTarget!=1)a.editorDepth.stepRedo();if(a.editorTarget!=0)a.editorPhoto.stepRedo();break;
+                case 13:if(a.editorDirty()){a.editorDepth.end();a.editorPhoto.end();a.editorSaving=editorBridge(a,2)==1;}break;
+                case 14:a.editorDepth.revert();a.editorPhoto.revert();break;
+                case 15:if(!a.editorDirty()){a.editorPanel=false;a.menuVisible=true;a.menuAnchored=false;}break;
                 case 16:a.editorPanel=false;a.menuVisible=false;a.editorArmed=false;break;
-                case 17:a.editorDepth.seam(a.editorRadius,1);break;
-                case 18:a.editorDepth.seam(a.editorRadius,2);break;
-                case 19:a.editorDepth.seam(a.editorRadius,3);break;
+                case 17:if(a.editorTarget!=1)a.editorDepth.seam(a.editorRadius,1);if(a.editorTarget!=0)a.editorPhoto.seam(a.editorRadius,1);break;
+                case 18:if(a.editorTarget!=1)a.editorDepth.seam(a.editorRadius,2);if(a.editorTarget!=0)a.editorPhoto.seam(a.editorRadius,2);break;
+                case 19:if(a.editorTarget!=1)a.editorDepth.seam(a.editorRadius,3);if(a.editorTarget!=0)a.editorPhoto.seam(a.editorRadius,3);break;
+                case 20:a.editorTarget=0;break;case 21:a.editorTarget=1;break;case 22:a.editorTarget=2;break;
+                case 23:a.editorRadius=.5f;break;case 24:a.editorRadius=12.f;break;
                 }
                 editorUpload(a);editorBridge(a,0);updateMenuTexture(a);
             }
         }else if(!a.editorPanel&&a.menuLayout==5){
             if(x>=850&&y>=37&&y<=69){startCatalog(a);updateMenuTexture(a);}
             else if(y>=466&&y<=501&&x>=18&&x<=206){int count=menuCall(a,"visibleCount");if(count>0){int pages=(count+11)/12;a.selectedPanoramaIndex=((a.selectedPanoramaIndex/12+(x<108?-1:1)+pages)%pages)*12;updateMenuTexture(a);}}
-            else if(x>=18&&x<1014&&y>=84&&y<402&&!a.editorDepth.dirty()){int col=(int)((x-18)/249),row=(int)((y-84)/108),idx=a.selectedPanoramaIndex/12*12+row*4+col;if(idx<menuCall(a,"visibleCount")){a.browsingTours=false;a.selectedPanoramaIndex=idx;requestMedia(a,menuCall(a,"visibleIndex",idx),0);}}
+            else if(x>=18&&x<1014&&y>=84&&y<402&&!a.editorDirty()){int col=(int)((x-18)/249),row=(int)((y-84)/108),idx=a.selectedPanoramaIndex/12*12+row*4+col;if(idx<menuCall(a,"visibleCount")){a.browsingTours=false;a.selectedPanoramaIndex=idx;requestMedia(a,menuCall(a,"visibleIndex",idx),0);}}
         }
     }
     if(!a.menuVisible&&!a.mediaPending&&!a.editorSaving){
@@ -1230,7 +1246,7 @@ static void editorControls(App& a,bool toggle,bool select){
         g.subactionPath=a.rightHandPath;v={XR_TYPE_ACTION_STATE_VECTOR2F};
         if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&g,&v))&&v.isActive){a.lookX=v.currentState.x;a.lookY=v.currentState.y;}
     }
-    if(!a.selectHeld){a.editorDepth.end();a.editorArmed=true;}
+    if(!a.selectHeld){a.editorDepth.end();a.editorPhoto.end();a.editorArmed=true;}
     editorBridge(a,0);
 }
 static void updateController(App& a) {
@@ -1537,10 +1553,14 @@ static void renderFrame(App& a) {
                 }
                 a.editorBrushUV=uv;a.editorBrushVisible=true;
                 if(a.selectHeld&&a.editorArmed){float amount=a.editorStrength*.01f*90.f*dt;
-                    a.editorDepth.paint(uv.x,uv.y,a.editorRadius,amount,a.editorMode,a.editorLastUV.x,a.editorLastUV.y);
+                    if(a.editorTarget==0)a.editorDepth.paint(uv.x,uv.y,a.editorRadius,amount,a.editorMode,a.editorLastUV.x,a.editorLastUV.y);
+                    else {
+                        a.editorPhoto.paint(uv.x,uv.y,a.editorRadius,amount,a.editorMode,a.editorLastUV.x,a.editorLastUV.y);
+                        if(a.editorTarget==2){a.editorDepth.begin();PhotoBrush::warp(a.editorDepth.pixels,a.editorDepth.w,a.editorDepth.h,1,uv.x,uv.y,a.editorRadius,amount,a.editorMode,a.editorLastUV.x,a.editorLastUV.y,a.editorDepth.saved);a.editorDepth.resetValues();}
+                    }
                     a.editorLastUV=uv;editorUpload(a);
-                }else{a.editorDepth.end();a.editorLastUV=uv;}
-            }else a.editorDepth.end();
+                }else{a.editorDepth.end();a.editorPhoto.end();a.editorLastUV=uv;}
+            }else a.editorDepth.end();a.editorPhoto.end();
         }
         // Bounded horizontal movement relative to viewing direction.
         XrVector3f forward=rotateVector(views[0].pose.orientation,{0.f,0.f,-1.f});
