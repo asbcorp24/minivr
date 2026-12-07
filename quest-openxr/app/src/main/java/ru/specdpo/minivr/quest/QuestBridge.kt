@@ -19,6 +19,12 @@ import java.util.concurrent.ConcurrentHashMap
  * It deliberately reads only published entries returned by the existing MiniVR mobile API.
  */
 object QuestBridge {
+    @JvmStatic fun editorEnabled(context:Context):Boolean {if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context);return BuildConfig.DEPTH_EDITOR}
+    @JvmStatic fun editorUI(radius:Float,strength:Int,mode:Int,dirty:Boolean,panel:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.ui(radius,strength,mode,dirty,panel)}
+    @JvmStatic fun editorReady(ready:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.markReady(ready)}
+    @JvmStatic fun editorSave(w:Int,h:Int,pixels:ByteArray):Boolean=BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.save(w,h,pixels)
+    @JvmStatic fun editorSaveState():Int=if(!BuildConfig.DEPTH_EDITOR)0 else if(QuestDepthEditor.saving)0 else QuestDepthEditor.saveResult
+
     private const val BASE = "https://vr.specdpo.ru/"
     @Volatile private var lastLoadError = ""
     @Volatile private var catalogSnapshot: JSONObject? = null
@@ -29,13 +35,14 @@ object QuestBridge {
         catalogStatus = "Загрузка каталога…"
         Thread {
             try {
-                val bytes = get(URL(BASE + "api/mobile.php?action=catalog"))
+                val bytes = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.catalog().toString().toByteArray(Charsets.UTF_8) else get(URL(BASE + "api/mobile.php?action=catalog"))
                 android.util.Log.i("MiniVRQuest", "Catalogue payload: ${bytes.size} bytes")
                 val data = JSONObject(bytes.toString(Charsets.UTF_8))
                 require(data.optJSONArray("panoramas") != null && data.optJSONArray("tours") != null) { "Invalid catalogue JSON" }
                 catalogSnapshot = data
                 menuRevision.incrementAndGet()
                 cachedPanoramaIds = null; cachedTourIds = null
+                if(BuildConfig.DEPTH_EDITOR)panoramaDetails.clear()
                 lastLoadError = ""
                 android.util.Log.i("MiniVRQuest", "Catalogue loaded: panoramas=${data.optJSONArray("panoramas")?.length()}, tours=${data.optJSONArray("tours")?.length()}")
                 catalogStatus = "Каталог загружен"
@@ -109,8 +116,7 @@ object QuestBridge {
     private val tourDetails = ConcurrentHashMap<Int, JSONObject>()
 
     private fun panoramaJson(id: Int): JSONObject = panoramaDetails[id] ?: run {
-        val value = JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8))
-            .getJSONObject("panorama")
+        val value = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.detail(id) else JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8)).getJSONObject("panorama")
         panoramaDetails.putIfAbsent(id, value) ?: value
     }
 
@@ -300,8 +306,10 @@ object QuestBridge {
             sceneToken.set(token)
             var shown=false
             try{
+                if(BuildConfig.DEPTH_EDITOR&&!tour){val ids=panoramaIds();ids.getOrNull(Math.floorMod(index,maxOf(1,ids.size)))?.let{panoramaDetails.remove(it)}}
                 val detail=if(tour)tourScene(index,scene)?.second else panoramaDetailForIndex(index)
                 require(detail!=null){"Панорама недоступна"}
+                if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.setScene(detail)
                 val fx=detail.optJSONObject("effects")?:JSONObject()
                 sceneStrength=(fx.optDouble("parallaxStrength",75.0)/100.0).toFloat().coerceIn(0f,1f)
                 sceneMotionGain=(fx.optDouble("parallaxMotionStrength",100.0)/100.0).toFloat().coerceIn(0f,2f)
@@ -373,7 +381,7 @@ object QuestBridge {
             val detail = panoramaJson(id)
             val image = detail.optString("image")
             if (image.isBlank() || image == "null") return null
-            return downloadBitmap(context, image, "quest-panorama-$id.img")
+            return downloadBitmap(context, image, if(BuildConfig.DEPTH_EDITOR)"editor-photo-"+java.security.MessageDigest.getInstance("SHA-256").digest(image.toByteArray()).joinToString(""){"%02x".format(it)}+".img" else "quest-panorama-$id.img")
         }
         val selected = tourScene(requestedIndex, sceneIndex) ?: return null
         val sceneId = selected.second.optInt("id")
@@ -563,12 +571,14 @@ object QuestBridge {
             }
         } ?: return null
         val effects = scene.optJSONObject("effects") ?: return null
-        if (!effects.optBoolean("parallaxEnabled", false)) return null
+        if (!BuildConfig.DEPTH_EDITOR&&!effects.optBoolean("parallaxEnabled", false)) return null
         val path = effects.optString("parallaxDepth")
         if (path.isBlank() || path == "null") return null
-        val cacheKey = if (isTour) "quest-tour-depth-${scene.optInt("id")}.png"
+        val cacheKey = if(BuildConfig.DEPTH_EDITOR) "editor-depth-"+java.security.MessageDigest.getInstance("SHA-256").digest(path.toByteArray()).joinToString(""){"%02x".format(it)}+".png"
+            else if (isTour) "quest-tour-depth-${scene.optInt("id")}.png"
             else "quest-depth-${scene.optInt("id")}.png"
         val source = downloadBitmap(context, path, cacheKey) ?: return null
+        if(BuildConfig.DEPTH_EDITOR&&(source.width!=source.height*2||source.width !in 128..2048)){source.recycle();return null}
         return prepareDepthBitmap(source)
     }
 
@@ -670,7 +680,7 @@ object QuestBridge {
     private var menuVersion=0
     @Volatile private var deliveredGeometry=0
     @JvmStatic fun menuContentStamp():String =
-        "${menuRevision.get()}|${catalogStatus}|${depthStatus}|${QuestAudio.label()}"
+        "${menuRevision.get()}|${catalogStatus}|${depthStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
     @JvmStatic fun requestMenuBitmap(context:Context,selected:Int,tour:Boolean){
         synchronized(menuLock){
             menuRequested=MenuRequest(context.applicationContext,selected,tour,++menuVersion)
@@ -790,6 +800,8 @@ object QuestBridge {
     }
     // Geometry metadata uses the same page and layout as the menu texture.
     @JvmStatic fun menuGeometry(selectedIndex:Int,isTour:Boolean):Int {
+        if(BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.panel)return 600
+        if(BuildConfig.DEPTH_EDITOR)return 500+minOf(12,(visibleRows(false).size-(selectedIndex/12)*12).coerceAtLeast(0))
         if(extraPanel!=0)return (extraPanel+2)*100
         if(tourPanel)return 100+minOf(8,(tourRows().size-tourPage*8).coerceAtLeast(0))
         if(settings)return 200
@@ -800,6 +812,7 @@ object QuestBridge {
 
     @JvmStatic
     fun menuBitmap(context: Context, selectedIndex: Int, visible: Boolean, isTour: Boolean): Bitmap {
+        if(BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.panel)return QuestDepthEditor.makePanel()
         val bitmap=Bitmap.createBitmap(2048,1024,Bitmap.Config.ARGB_8888)
         if(!visible)return bitmap
         if(!prefsLoaded){favorites.addAll(context.getSharedPreferences("minivr-menu",0).getStringSet("favorites",emptySet())?:emptySet());prefsLoaded=true}
@@ -813,6 +826,15 @@ object QuestBridge {
         val cyan=Color.rgb(83,221,239);val dark=Color.rgb(11,29,42);val active=Color.rgb(20,78,95)
         rect(0f,0f,1024f,512f,Color.argb(245,5,15,24))
         text("MINI VR",18f,28f,24f,cyan)
+        if(BuildConfig.DEPTH_EDITOR){
+            val rows=visibleRows(false);val page=selectedIndex/12;val pages=maxOf(1,(rows.size+11)/12)
+            text("РЕДАКТОР · "+catalogStatus,165f,28f,22f,cyan,835f)
+            text("Код: "+QuestDepthEditor.displayKey(),18f,57f,19f,Color.WHITE,850f)
+            rect(850f,37f,156f,32f,dark);text("Обновить",866f,60f,18f)
+            rows.drop(page*12).take(12).forEachIndexed{i,row->val x=18f+i%4*249f;val y=84f+i/4*108f;rect(x,y,240f,102f,dark);thumb(context,row,false)?.let{canvas.drawBitmap(it,null,RectF(x+4,y+4,x+236,y+70),paint)};text(row.optString("title"),x+6,y+92,16f,Color.WHITE,225f)}
+            rect(18f,466f,90f,35f,dark);text("←",40f,491f,24f);rect(116f,466f,90f,35f,dark);text("→",140f,491f,24f);text("Стр. ${page+1}/$pages · ${rows.size} панорам",230f,491f,20f,cyan)
+            return bitmap
+        }
         if(extraPanel!=0){
             rect(830f,6f,176f,32f,dark);text("Назад",849f,28f,18f)
             if(extraPanel==1){

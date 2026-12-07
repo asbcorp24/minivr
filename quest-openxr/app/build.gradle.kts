@@ -14,9 +14,14 @@ android {
             cmake { cppFlags += listOf("-std=c++17", "-Wall", "-Wextra") }
         }
     }
+    flavorDimensions += "mode"
+    productFlavors {
+        create("viewer") { dimension = "mode"; manifestPlaceholders["appLabel"] = "MiniVR Quest"; buildConfigField("boolean", "DEPTH_EDITOR", "false") }
+        create("editor") { dimension = "mode"; applicationIdSuffix = ".editor"; manifestPlaceholders["appLabel"] = "MiniVR Depth Editor"; buildConfigField("boolean", "DEPTH_EDITOR", "true") }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { prefab = true }
+    buildFeatures { prefab = true; buildConfig = true }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 }
 
