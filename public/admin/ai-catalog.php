@@ -22,7 +22,7 @@ if(isset($_GET['api'])){
   $tags=array_slice(array_values(array_unique(array_filter($data['tags']??[],static fn($t)=>is_string($t)&&strlen($t)<=80&&trim($t)!==''))),0,12);
   $category=(string)($data['category']??'');if(strlen($category)>100)throw new RuntimeException('Категория');
   $db->beginTransaction();
-  $db->prepare("INSERT INTO panorama_ai_index(panorama_id,image,model,vectors,tags,category) VALUES(?,?,?,?,?,?) ON CONFLICT(panorama_id) DO UPDATE SET image=excluded.image,model=excluded.model,vectors=excluded.vectors,tags=excluded.tags,category=excluded.category,updated_at=CURRENT_TIMESTAMP")->execute([$id,$image,'mobileclip-s0-v1',json_encode($vectors),json_encode($tags,JSON_UNESCAPED_UNICODE),$category]);
+  $db->prepare("INSERT OR REPLACE INTO panorama_ai_index(panorama_id,image,model,vectors,tags,category,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)")->execute([$id,$image,'mobileclip-s0-v1',json_encode($vectors),json_encode($tags,JSON_UNESCAPED_UNICODE),$category]);
   if(!empty($data['applyTags'])){
    $insert=$db->prepare('INSERT OR IGNORE INTO panorama_tags(name) VALUES(?)');
    $map=$db->prepare('INSERT OR IGNORE INTO panorama_tag_map(panorama_id,tag_id) SELECT ?,id FROM panorama_tags WHERE name=?');
