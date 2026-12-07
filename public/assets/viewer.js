@@ -1,3 +1,4 @@
+import {imageQualityOptions,imageQualityPolicy,configurePhotoTexture,installSharedPhoto} from '/assets/image-quality.js?v=1';
 import {layerOwners,fillLayer,cleanBackdrop} from '/assets/depth-occlusion-fill.js?v=1';
 import {adaptiveTopology,bandMeshData,refineDepthWithPhoto} from '/assets/adaptive-depth-mesh.js?v=1';
 import {bandBounds,bandWeight,buildThresholds,validThresholds} from '/assets/depth-layer-logic.js?v=adaptive1';
@@ -7,7 +8,7 @@ import {createEnvironment} from '/assets/panorama-environment.js';
 import {createMoonlight} from '/assets/panorama-moonlight.js';
 import {createAtmosphere} from '/assets/panorama-atmosphere.js';
 import {createPanoramaEffects} from '/assets/panorama-effects.js?v=4';
-import {createTiledPanorama} from '/assets/tiled-panorama.js?v=adaptive-mesh1';
+import {createTiledPanorama} from '/assets/tiled-panorama.js?v=image-quality1';
 import {seamBlurAmount,installPanoramaSeamShader} from '/assets/panorama-seam-blur.js';
 import {seamViewportPenetration} from '/assets/seam-visibility.js';
 import {makeDepthRadiusField,canUseTiledDepth,depthDimensions,sampleDepthPixels} from '/assets/depth-tile-geometry.js?v=2k';
@@ -26,6 +27,12 @@ import DeviceOrientationControls from '/assets/vendor/three/DeviceOrientationCon
 import VREffect from '/assets/vendor/three/effects/VREffect.js';
 import VRControls from '/assets/vendor/three/controls/VRControls.js';
 
+const imageQualityKey='minivr-image-quality';
+let imageQuality='auto';
+try{const saved=localStorage.getItem(imageQualityKey);if(imageQualityOptions.includes(saved))imageQuality=saved;}catch{}
+const photoPolicy=imageQualityPolicy(imageQuality,/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&innerWidth<1100));
+let sharedHybridPhoto=null;
+let hybridPhotoControls=[];
 const root=document.querySelector('#viewer');
 const immersiveLaunch=new URLSearchParams(location.search).get('immersive')==='1';
 if(immersiveLaunch){
@@ -343,9 +350,9 @@ effectSystem=createPanoramaEffects(scene,effectSettings);atmosphereSystem=create
 createPanorama3DObjects(scene,camera,panoramaObjectData).then(system=>{panoramaObjectSystem=system;}).catch(error=>console.warn('MiniVR 3D objects unavailable',error));
 let renderer;
 try{
- renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'default',preserveDrawingBuffer:false});
+ renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance',preserveDrawingBuffer:false});
  bloomPipeline=createBloomPipeline(renderer);
- renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
+ renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,photoPolicy.dpr));
  renderer.xr.enabled=true;
  root.appendChild(renderer.domElement);
  renderer.domElement.addEventListener('webglcontextlost',event=>{
@@ -632,6 +639,8 @@ let depthBackgroundMesh=null;
 // Original 2:1 panorama and longitude seam are preserved.
 let hybridMeshes=[];
 function clearHybridMeshes(){
+ sharedHybridPhoto?.dispose();sharedHybridPhoto=null;
+ for(const control of hybridPhotoControls)control.dispose();hybridPhotoControls=[];
  microMotionMaterials.length=0;
  if(foliageWindMask){foliageWindMask.dispose();foliageWindMask=null;}
  if(waterMotionMask){waterMotionMask.dispose();waterMotionMask=null;}
@@ -853,6 +862,29 @@ function installParallaxQualityControl(){
  document.body.appendChild(select);
 }
 installParallaxQualityControl();
+function installImageQualityControl(){
+ const select=document.createElement('select');
+ select.id='minivr-image-quality';select.setAttribute('aria-label','Качество фотографии');
+ select.title='Качество фотографии, независимо от параллакса';
+ select.style.cssText='position:fixed;right:12px;bottom:48px;z-index:10002;background:#071824;color:#fff;border:1px solid #43849d;border-radius:8px;padding:7px;font:13px sans-serif;max-width:185px';
+ for(const [value,label] of [['auto','Фото: авто'],['standard','Фото: стандарт'],['high','Фото: высокое'],['maximum','Фото: максимум']]){const option=document.createElement('option');option.value=value;option.textContent=label;select.appendChild(option);}
+ select.value=imageQuality;
+ select.onchange=()=>{try{localStorage.setItem(imageQualityKey,select.value)}catch{};location.reload();};
+ document.body.appendChild(select);
+}
+installImageQualityControl();
+function sharedPhotoControl(bytes,w,h){
+ const texture=new THREE.DataTexture(bytes,w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
+ texture.flipY=true;texture.wrapS=THREE.RepeatWrapping;texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;
+ hybridPhotoControls.push(texture);return texture;
+}
+function prepareHighResPhoto(source){
+ const image=source.image,w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
+ const max=Math.min(photoPolicy.maxWidth,renderer.capabilities.maxTextureSize||4096);
+ const scale=Math.min(1,max/w,max/h);
+ if(scale<1){const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));const ctx=canvas.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,canvas.width,canvas.height);source.image=canvas;}
+ return configurePhotoTexture(source,renderer,THREE,photoPolicy);
+}
 // Experimental depth-surface reconstruction is opt-in until it has been
 // checked against thin foliage, railings and other difficult silhouettes.
 const experimentalDepthSurfaces=false; // Disabled after visual artifacts.
@@ -905,6 +937,7 @@ function makeHybridDepthGroups(source){
  const base=document.createElement('canvas');base.width=w;base.height=h;
  const baseCtx=base.getContext('2d',{willReadFrequently:true});baseCtx.drawImage(image,0,0,w,h);
  const original=baseCtx.getImageData(0,0,w,h).data;
+ sharedHybridPhoto=prepareHighResPhoto(source);
  const size=depthDimensions(parallaxDepthPixels),guide=document.createElement('canvas');guide.width=size.width;guide.height=size.height;
  const gc=guide.getContext('2d',{willReadFrequently:true});gc.drawImage(image,0,0,size.width,size.height);
  const refined=refineDepthWithPhoto(parallaxDepthPixels,gc.getImageData(0,0,size.width,size.height).data);
@@ -945,6 +978,7 @@ function makeHybridDepthGroups(source){
  for(let band=0;band<count;band++){
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d'),frame=ctx.createImageData(w,h),pixels=frame.data;
+  const controls=new Uint8Array(w*h*4);
   const boundsForBand=bounds[band],center=(boundsForBand.lo+boundsForBand.hi)/2;
   const fill=fillEnabled&&band<count-1?fillLayer(original,owners,w,h,band,Math.max(4,Math.round(w/128))):null;
   const occlusion=effectSettings.parallaxDynamicOcclusion===true
@@ -969,6 +1003,7 @@ function makeHybridDepthGroups(source){
    pixels[j+1]=Math.round(rgb[j+1]*light);
    pixels[j+2]=Math.round(rgb[j+2]*light);
    pixels[j+3]=Math.round(255*coverage);
+   controls[j]=hidden&&fill?.alpha[i]?255:0;controls[j+1]=Math.round(light*255);controls[j+3]=255;
   }
   const texture=new THREE.DataTexture(new Uint8Array(pixels),w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
   texture.colorSpace=THREE.SRGBColorSpace;texture.flipY=true;texture.wrapS=THREE.RepeatWrapping;
@@ -982,19 +1017,22 @@ function makeHybridDepthGroups(source){
   installMicroMotion(material,band,count);
   installWaterMotion(material);
   installSeamBlur(material);
+  installSharedPhoto(material,sharedHybridPhoto,sharedPhotoControl(controls,w,h));
   const mesh=new THREE.Mesh(geo,material);mesh.layers.set(0);mesh.renderOrder=band;
   scene.add(mesh);hybridMeshes.push(mesh);
  }
  if(fillEnabled){
-  const texture=new THREE.DataTexture(cleanBackdrop(original,owners,w,h),w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
+  const clean=cleanBackdrop(original,owners,w,h),control=new Uint8Array(w*h*4);
+  for(let i=0;i<clean.length;i+=4){control[i]=clean[i]!==original[i]||clean[i+1]!==original[i+1]||clean[i+2]!==original[i+2]?255:0;control[i+1]=255;control[i+3]=255;}
+  const texture=new THREE.DataTexture(clean,w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
   texture.colorSpace=THREE.SRGBColorSpace;texture.flipY=true;texture.wrapS=THREE.RepeatWrapping;
   texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;
-  return {backdrop:texture};
+  return {backdrop:texture,control:sharedPhotoControl(control,w,h)};
  }
  return {backdrop:null};
 }
 function installPanorama(source){
- source.colorSpace=THREE.SRGBColorSpace;
+ configurePhotoTexture(source,renderer,THREE,photoPolicy);
  const previous=[...new Set([leftMesh,rightMesh].filter(Boolean))];
  clearHybridMeshes();
  if(depthBackgroundMesh){scene.remove(depthBackgroundMesh);depthBackgroundMesh.geometry.dispose();depthBackgroundMesh.material.map?.dispose();depthBackgroundMesh.material.dispose();depthBackgroundMesh=null;}
@@ -1005,8 +1043,8 @@ function installPanorama(source){
    const geo=new THREE.SphereGeometry(80,96,48);
    if(effectSettings.mirrorHorizontal){const uv=geo.getAttribute('uv');for(let i=0;i<uv.count;i++)uv.setX(i,1-uv.getX(i));uv.needsUpdate=true;}
    const backdropMaterial=new THREE.MeshBasicMaterial({map:hybrid.backdrop||source,side:THREE.BackSide,depthWrite:false});
-   if(hybrid.backdrop)source.dispose();
    installSeamBlur(backdropMaterial);
+   if(hybrid.backdrop)installSharedPhoto(backdropMaterial,sharedHybridPhoto,hybrid.control);
    const backdrop=new THREE.Mesh(geo,backdropMaterial);
    backdrop.layers.set(0);backdrop.renderOrder=-20;scene.add(backdrop);leftMesh=rightMesh=backdrop;
   }else{
@@ -1063,7 +1101,7 @@ async function loadInitialPanorama(){
  requestAnimationFrame(syncMobileMotionButton);
  if(projection==='360'&&stereoMode==='mono'&&root.dataset.tiles&&(!parallaxDepthPixels||canUseTiledDepth(effectSettings))){
   try{
-   const tiles=await createTiledPanorama({url:root.dataset.tiles,scene,camera,renderer,mirror:!!effectSettings.mirrorHorizontal,
+   const tiles=await createTiledPanorama({photoPolicy,url:root.dataset.tiles,scene,camera,renderer,mirror:!!effectSettings.mirrorHorizontal,
     depth:tiledDepthConfig(effectSettings,parallaxDepthPixels),foliage:tiledFoliageConfig(effectSettings,manualFoliageMaskImage),
     seamBlur:seamBlurAmount(effectSettings.seamBlurStrength)});
    if(epoch!==panoramaLoadEpoch){tiles.dispose();return;}
