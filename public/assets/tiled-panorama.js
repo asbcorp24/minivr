@@ -1,10 +1,11 @@
+import {imageQualityPolicy,tileLevelIndex,configurePhotoTexture} from '/assets/image-quality.js?v=1';
 import {adaptiveTopology,bandMeshData} from '/assets/adaptive-depth-mesh.js?v=1';
 import * as THREE from '/assets/vendor/three/three.module.js';
 import {sampleDepthRadius} from '/assets/depth-tile-geometry.js?v=2k';
 import {makeTileFoliageMask} from '/assets/tile-foliage-mask.js';
 import {seamBlurAmount,blendSeamTilePixels} from '/assets/panorama-seam-blur.js';
 /* Independent tiled panorama layer. Never modifies Cardboard renderer or eye cameras. */
-export async function createTiledPanorama({url,scene,camera,renderer,mirror=false,manifest:cachedManifest=null,baseTiles=null,depth=null,foliage=null,seamBlur=0}){
+export async function createTiledPanorama({url,scene,camera,renderer,photoPolicy=imageQualityPolicy(),mirror=false,manifest:cachedManifest=null,baseTiles=null,depth=null,foliage=null,seamBlur=0}){
  const response=cachedManifest?null:await fetch(url,{credentials:'same-origin'});
  if(response&&!response.ok)throw Error('Tiles manifest HTTP '+response.status);
  const manifest=cachedManifest||await response.json();if(manifest.projection!=='360'||!Array.isArray(manifest.levels)||!manifest.levels.length)throw Error('Invalid tile manifest');
@@ -170,7 +171,7 @@ uniform vec4 foliageTileUv;\n`+shader.fragmentShader;
   const finish=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);};
   loader.load(objectUrl||base+path,texture=>{
    finish();
-   pending.delete(key);if(disposed){texture.dispose();return;}texture.colorSpace=THREE.SRGBColorSpace;
+   pending.delete(key);if(disposed){texture.dispose();return;}configurePhotoTexture(texture,renderer,THREE,photoPolicy);
    let windMask=manualWindMask;
    if(wind&&!windMask){
     try{windMask=makeAutomaticWindMask(texture)}catch(error){
@@ -220,7 +221,8 @@ uniform vec4 foliageTileUv;\n`+shader.fragmentShader;
   if(time-last<160)return;last=time;
   for(const [bx,by] of baseQueue)load(low,bx,by);
  const fov=camera.fov||75;
-  const idx=Math.max(0,Math.min(manifest.levels.length-1,Math.ceil(Math.log2(100/Math.max(10,fov)))+1));
+  const size=renderer.getDrawingBufferSize(new THREE.Vector2());
+  const idx=tileLevelIndex(manifest.levels,size.x,size.y,fov,camera.aspect,photoPolicy);
   const level=manifest.levels[idx];camera.updateMatrixWorld(true);
   const direction=new THREE.Vector3();camera.getWorldDirection(direction);
   const angle=Math.atan2(direction.z,-direction.x),u0=((angle/(Math.PI*2))%1+1)%1,u=mirror?1-u0:u0;
@@ -230,19 +232,19 @@ uniform vec4 foliageTileUv;\n`+shader.fragmentShader;
   const horizontalFov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(fov)*.5)*camera.aspect);
   const horizontalTiles=Math.min(level.cols,Math.ceil(horizontalFov/(Math.PI*2)*level.cols*.6)+2);
   const verticalTiles=Math.min(level.rows,Math.ceil(THREE.MathUtils.degToRad(fov)/Math.PI*level.rows*.6)+2);
-  const candidates=[];
+  const candidates=[],wanted=new Set();
   for(let dy=-verticalTiles;dy<=verticalTiles;dy++)for(let dx=-horizontalTiles;dx<=horizontalTiles;dx++){
    const xx=((x+dx)%level.cols+level.cols)%level.cols,yy=y+dy;
-   if(yy>=0&&yy<level.rows)candidates.push([xx,yy,dx*dx+dy*dy]);
+   if(yy>=0&&yy<level.rows){const key=level.level+':'+xx+':'+yy;if(!wanted.has(key)){wanted.add(key);candidates.push([xx,yy,dx*dx+dy*dy]);}}
   }
   candidates.sort((a,b)=>a[2]-b[2]);
   for(const [xx,yy] of candidates)load(level,xx,yy);
   // Keep base layer permanently; remove distant high-resolution tiles to cap GPU memory.
   const now=performance.now();for(const [key,item] of tiles){
    if(item.level===0)continue;
-   if(item.level!==level.level||now-item.last>20000){
+   if(item.level!==level.level||(!wanted.has(key)&&now-item.last>2500)){
     removeTile(item);tiles.delete(key);
-   }else item.last=now;
+   }else if(wanted.has(key))item.last=now;
   }
  }
  function dispose(){disposed=true;scene.remove(group);for(const item of tiles.values())removeTile(item);tiles.clear();pending.clear();depthAtlas?.dispose();manualWindMask?.dispose();group.clear()}
