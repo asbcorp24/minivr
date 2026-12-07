@@ -1,4 +1,4 @@
-import {imageQualityOptions,imageQualityPolicy,configurePhotoTexture,installSharedPhoto} from '/assets/image-quality.js?v=1';
+import {imageQualityPolicy,configurePhotoTexture,installSharedPhoto} from '/assets/image-quality.js?v=1';
 import {layerOwners,fillLayer,cleanBackdrop} from '/assets/depth-occlusion-fill.js?v=1';
 import {adaptiveTopology,bandMeshData,refineDepthWithPhoto} from '/assets/adaptive-depth-mesh.js?v=1';
 import {bandBounds,bandWeight,buildThresholds,validThresholds} from '/assets/depth-layer-logic.js?v=adaptive1';
@@ -27,10 +27,21 @@ import DeviceOrientationControls from '/assets/vendor/three/DeviceOrientationCon
 import VREffect from '/assets/vendor/three/effects/VREffect.js';
 import VRControls from '/assets/vendor/three/controls/VRControls.js';
 
-const imageQualityKey='minivr-image-quality';
-let imageQuality='auto';
-try{const saved=localStorage.getItem(imageQualityKey);if(imageQualityOptions.includes(saved))imageQuality=saved;}catch{}
-const photoPolicy=imageQualityPolicy(imageQuality,/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&innerWidth<1100));
+const viewerQualityKey='minivr-viewer-quality';
+const viewerQualityOptions=['auto','standard','high','maximum'];
+let viewerQuality='auto';
+try{
+ const saved=localStorage.getItem(viewerQualityKey);
+ if(viewerQualityOptions.includes(saved))viewerQuality=saved;
+ else {
+  const photo=localStorage.getItem('minivr-image-quality');
+  const depth=localStorage.getItem('minivr-parallax-quality');
+  if(photo==='maximum')viewerQuality='maximum';
+  else if(photo==='high'||depth==='high')viewerQuality='high';
+  else if(photo==='standard'||depth==='medium'||depth==='low')viewerQuality='standard';
+ }
+}catch{}
+const photoPolicy=imageQualityPolicy(viewerQuality,/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&innerWidth<1100));
 let sharedHybridPhoto=null;
 let hybridPhotoControls=[];
 const root=document.querySelector('#viewer');
@@ -827,52 +838,30 @@ function installWaterMotion(material){
 }
 // Parallax quality is independent of the original 360° texture resolution.
 // Auto uses a conservative mobile budget; Cardboard is more demanding (two eyes).
-const parallaxQualityKey='minivr-parallax-quality';
-const parallaxQualityOptions=['auto','high','medium','low'];
-let parallaxQuality='auto';
-try {
- const saved=localStorage.getItem(parallaxQualityKey);
- if(parallaxQualityOptions.includes(saved))parallaxQuality=saved;
-} catch {}
 function parallaxQualityBudget(){
  const mobile=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && window.innerWidth<1100);
  const memory=Number(navigator.deviceMemory)||0;
  const mode=typeof getViewerMode==='function'?getViewerMode():'desktop';
  const isCardboard=mode==='cardboard';
  const auto=isCardboard||mobile&&memory>0&&memory<=4?'low':mobile?'medium':'high';
- const quality=parallaxQuality==='auto'?auto:parallaxQuality;
+ const quality=viewerQuality==='auto'?auto:viewerQuality==='standard'?'medium':'high';
  const budgets={high:{width:2048,layers:12},medium:{width:2048,layers:6},low:{width:1024,layers:3}};
  return budgets[quality];
 }
-function installParallaxQualityControl(){
+function installViewerQualityControl(){
  const select=document.createElement('select');
- select.id='minivr-parallax-quality';
- select.setAttribute('aria-label','Качество параллакса');
- select.title='Качество слоёв параллакса (после смены страница перезагрузится)';
- select.style.cssText='position:fixed;right:12px;bottom:12px;z-index:10002;background:#071824;color:#fff;border:1px solid #43849d;border-radius:8px;padding:7px;font:13px sans-serif;max-width:170px';
- for(const [value,label] of [['auto','Параллакс: авто'],['high','Параллакс: высокое'],['medium','Параллакс: среднее'],['low','Параллакс: низкое']]){
+ select.id='minivr-viewer-quality';
+ select.setAttribute('aria-label','Качество просмотра');
+ select.title='Качество изображения и параллакса';
+ select.style.cssText='position:fixed;right:12px;bottom:12px;z-index:10002;background:#071824;color:#fff;border:1px solid #43849d;border-radius:8px;padding:7px;font:13px sans-serif;max-width:185px';
+ for(const [value,label] of [['auto','Качество: авто'],['standard','Качество: стандарт'],['high','Качество: высокое'],['maximum','Качество: максимум']]){
   const option=document.createElement('option');option.value=value;option.textContent=label;select.appendChild(option);
  }
- select.value=parallaxQuality;
- select.addEventListener('change',()=>{
-  parallaxQuality=select.value;
-  try{localStorage.setItem(parallaxQualityKey,parallaxQuality)}catch{}
-  window.location.reload();
- });
+ select.value=viewerQuality;
+ select.onchange=()=>{try{localStorage.setItem(viewerQualityKey,select.value)}catch{};location.reload();};
  document.body.appendChild(select);
 }
-installParallaxQualityControl();
-function installImageQualityControl(){
- const select=document.createElement('select');
- select.id='minivr-image-quality';select.setAttribute('aria-label','Качество фотографии');
- select.title='Качество фотографии, независимо от параллакса';
- select.style.cssText='position:fixed;right:12px;bottom:48px;z-index:10002;background:#071824;color:#fff;border:1px solid #43849d;border-radius:8px;padding:7px;font:13px sans-serif;max-width:185px';
- for(const [value,label] of [['auto','Фото: авто'],['standard','Фото: стандарт'],['high','Фото: высокое'],['maximum','Фото: максимум']]){const option=document.createElement('option');option.value=value;option.textContent=label;select.appendChild(option);}
- select.value=imageQuality;
- select.onchange=()=>{try{localStorage.setItem(imageQualityKey,select.value)}catch{};location.reload();};
- document.body.appendChild(select);
-}
-installImageQualityControl();
+installViewerQualityControl();
 function sharedPhotoControl(bytes,w,h){
  const texture=new THREE.DataTexture(bytes,w,h,THREE.RGBAFormat,THREE.UnsignedByteType);
  texture.flipY=true;texture.wrapS=THREE.RepeatWrapping;texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;
