@@ -14,6 +14,7 @@
 #include <cmath>
 #include <random>
 #include <chrono>
+#include "depth_brush.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MiniVRQuest", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MiniVRQuest", __VA_ARGS__)
@@ -28,6 +29,10 @@ struct EyeSwapchain {
 
 struct ParticleBatch { std::array<float,22> params{}; GLuint vbo{0}; int count{0}; };
 struct App {
+    bool editor=false,editorPanel=false,editorSaving=false,editorAimValid=false,editorBrushVisible=false,editorArmed=false;
+    int editorMode=1,editorStrength=50; float editorRadius=4.f;
+    XrVector3f editorAimDirection{},editorAimPosition{}; XrVector2f editorBrushUV{},editorLastUV{};
+    DepthBrush editorDepth;
     GLuint particleProgram{0};
     std::vector<ParticleBatch> particleBatches;
     android_app* android{nullptr};
@@ -311,6 +316,9 @@ static bool initPanoramaRenderer(App& a) {
         out vec4 color;
         uniform int parallaxIterations;
         uniform sampler2D panorama,depthMap;
+        uniform int editorBrush;
+        uniform vec2 editorCenter;
+        uniform float editorRadius;
         uniform int hasDepth;
         uniform sampler2D waterMask,foliageMask,riverMask,fallMask;
         uniform ivec4 motionMasks;
@@ -378,6 +386,13 @@ static bool initPanoramaRenderer(App& a) {
                 uv.y+=fall*motionC.z*.003*sin(base.y*180.-t*motionC.w*8.+base.x*30.);
             }
             color=texture(panorama,vec2(fract(uv.x),clamp(uv.y,0.,1.)));
+            if(editorBrush!=0){
+                vec2 ll=vec2((base.x-.5)*6.28318530718,(.5-base.y)*3.14159265359);
+                vec2 cc=vec2((editorCenter.x-.5)*6.28318530718,(.5-editorCenter.y)*3.14159265359);
+                float d=acos(clamp(sin(ll.y)*sin(cc.y)+cos(ll.y)*cos(cc.y)*cos(ll.x-cc.x),-1.,1.));
+                float edge=1.-smoothstep(.0015,.004,abs(d-editorRadius*.01745329252));
+                color.rgb=mix(color.rgb,editorBrush>0?vec3(.1,1.,.65):vec3(1.,.35,.15),max(edge*.95,1.-smoothstep(.001,.004,d)));
+            }
             color.rgb+=vec3(.65,.82,1.)*water*motionB.w*.055*pow(.5+.5*sin(base.x*180.+base.y*120.+t*motionA.y*3.),6.);
             color.rgb+=vec3(.8,.9,1.)*fall*motionC.z*.035*pow(.5+.5*sin(base.y*220.-t*motionC.w*9.),4.);
         }
@@ -800,6 +815,7 @@ static bool updateDepthTexture(App& a, int index) {
                 glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)info.width, (GLsizei)info.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
                 success = glGetError() == GL_NO_ERROR;
+                if(a.editor&&success)a.editorDepth.load((int)info.width,(int)info.height,(const uint8_t*)pixels,(int)info.stride);
                 AndroidBitmap_unlockPixels(env, bitmap);
             }
             env->DeleteLocalRef(bitmap);
@@ -808,6 +824,7 @@ static bool updateDepthTexture(App& a, int index) {
     }
     if (attached) vm->DetachCurrentThread();
     a.hasDepthMap = success;
+    if(a.editor&&!success)a.editorDepth=DepthBrush{};
     LOGI("Depth map for panorama %d: %s", index, success ? "loaded" : "not available");
     return success;
 }
@@ -816,7 +833,7 @@ static void startCatalog(App& a) {
     JavaVM* vm=a.android->activity->vm; JNIEnv* env=nullptr; bool attached=false;
     if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
     jclass bridge=bridgeClass(a,env);
-    if(bridge){auto m=env->GetStaticMethodID(bridge,"startCatalog","()V");if(m)env->CallStaticVoidMethod(bridge,m);if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();}env->DeleteLocalRef(bridge);}
+    if(bridge){auto em=env->GetStaticMethodID(bridge,"editorEnabled","(Landroid/content/Context;)Z");if(em)a.editor=env->CallStaticBooleanMethod(bridge,em,a.android->activity->clazz)==JNI_TRUE;else if(env->ExceptionCheck())env->ExceptionClear();auto m=env->GetStaticMethodID(bridge,"startCatalog","()V");if(m)env->CallStaticVoidMethod(bridge,m);if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();}env->DeleteLocalRef(bridge);}
     if(attached)vm->DetachCurrentThread();
 }
 static bool updateMenuTexture(App& a) {
@@ -903,6 +920,8 @@ static void drawDiagnosticPanel(const EyeSwapchain& eye) {
 struct MenuRect {float x,y,w,h;};
 static std::vector<MenuRect> menuCards(const App& a){
     std::vector<MenuRect> result;
+    if(a.menuLayout==6){for(int i=0;i<20;i++)result.push_back({22.f+i%5*198.f,122.f+i/5*68.f,184.f,58.f});return result;}
+    if(a.menuLayout==5){for(int i=0;i<a.menuCardCount&&i<12;i++)result.push_back({18.f+i%4*249.f,84.f+i/4*108.f,240.f,102.f});result.insert(result.end(),{{850,37,156,32},{18,466,90,35},{116,466,90,35}});return result;}
     if(a.menuLayout==3)return {{830,6,176,32},{18,460,125,38},{151,460,125,38}};
     if(a.menuLayout==4)return {{830,6,176,32},{30,230,310,76},{355,230,310,76},{680,230,310,76}};
     if(a.menuLayout==1){result.push_back({400,460,250,38});result.push_back({660,460,250,38});}
@@ -980,6 +999,9 @@ static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffse
     const GLuint program=a.panoramaProgram;
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program,"parallaxIterations"),a.parallaxIterations);
+    glUniform1i(glGetUniformLocation(program,"editorBrush"),a.editor&&a.editorBrushVisible?a.editorMode:0);
+    glUniform2f(glGetUniformLocation(program,"editorCenter"),a.editorBrushUV.x,a.editorBrushUV.y);
+    glUniform1f(glGetUniformLocation(program,"editorRadius"),a.editorRadius);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, a.panoramaTexture);
     glUniform1i(glGetUniformLocation(program, "panorama"), 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, a.depthTexture);
@@ -1117,6 +1139,8 @@ static int menuCall(App& a,const char* name,int arg=0){
     if(attached)vm->DetachCurrentThread();return result;
 }
 static void requestMedia(App& a,int index,int scene){
+    if(a.editor&&(a.editorSaving||a.editorDepth.dirty()))return;
+    if(a.editor){a.editorDepth=DepthBrush{};a.editorArmed=false;a.editorPanel=false;a.editorBrushVisible=false;}
     if(a.mediaPending||index<0)return;
     a.pendingScene=scene;
     a.extraPanel=0;menuCall(a,"extraMenuAction",3);
@@ -1140,6 +1164,75 @@ static void pollMedia(App& a){
     a.browsingTours=browsing;
     if(!a.mediaPending&&a.progressiveActive)a.tourSceneIndex=a.pendingScene;else a.tourSceneIndex=scene;
 }
+static int editorBridge(App& a,int command){
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return -1;attached=true;}
+    int result=0;jclass cls=bridgeClass(a,env);
+    if(cls){
+        if(command==0){auto m=env->GetStaticMethodID(cls,"editorUI","(FIIZZ)V");if(m)env->CallStaticVoidMethod(cls,m,(jfloat)a.editorRadius,(jint)a.editorStrength,(jint)a.editorMode,(jboolean)a.editorDepth.dirty(),(jboolean)a.editorPanel);}
+        if(command==1){auto m=env->GetStaticMethodID(cls,"editorReady","(Z)V");if(m)env->CallStaticVoidMethod(cls,m,(jboolean)a.editorDepth.valid());}
+        if(command==2){auto m=env->GetStaticMethodID(cls,"editorSave","(II[B)Z");if(m&&a.editorDepth.valid()){auto bytes=env->NewByteArray((jsize)a.editorDepth.pixels.size());if(bytes){env->SetByteArrayRegion(bytes,0,(jsize)a.editorDepth.pixels.size(),reinterpret_cast<const jbyte*>(a.editorDepth.pixels.data()));result=env->CallStaticBooleanMethod(cls,m,(jint)a.editorDepth.w,(jint)a.editorDepth.h,bytes)==JNI_TRUE;env->DeleteLocalRef(bytes);}}}
+        if(command==3){auto m=env->GetStaticMethodID(cls,"editorSaveState","()I");if(m)result=env->CallStaticIntMethod(cls,m);}
+        if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();result=-1;}env->DeleteLocalRef(cls);
+    }
+    if(attached)vm->DetachCurrentThread();return result;
+}
+static void editorUpload(App& a){
+    if(!a.editorDepth.valid()||!a.editorDepth.changed)return;
+    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,a.depthTexture);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_R8,a.editorDepth.w,a.editorDepth.h,0,GL_RED,GL_UNSIGNED_BYTE,a.editorDepth.pixels.data());
+    a.editorDepth.changed=false;
+}
+static void editorControls(App& a,bool toggle,bool select){
+    if(a.editorSaving){int state=editorBridge(a,3);if(state==1){a.editorDepth.saved=a.editorDepth.pixels;a.editorSaving=false;}else if(state<0)a.editorSaving=false;}
+    if(a.editorDepth.valid()&&!a.editorArmed){editorBridge(a,1);a.editorArmed=true;}
+    if(toggle&&!a.mediaPending){
+        a.editorDepth.end();
+        if(a.hasPanorama){if(!a.menuVisible){a.editorPanel=true;a.menuVisible=true;}else if(a.editorPanel){a.editorPanel=false;a.menuVisible=false;}else if(a.editorDepth.valid()){a.editorPanel=true;}}
+        else{a.menuVisible=true;startCatalog(a);}
+        a.menuAnchored=false;editorBridge(a,0);updateMenuTexture(a);
+    }
+    if(a.menuVisible&&select&&a.menuCursorValid&&!a.mediaPending&&!a.editorSaving){
+        float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
+        if(a.editorPanel&&a.menuLayout==6){
+            int col=(int)((x-22)/198),row=(int)((y-122)/68);
+            if(x>=22&&y>=122&&col>=0&&col<5&&row>=0&&row<4&&x-22-col*198<184&&y-122-row*68<58){
+                int n=row*5+col;
+                switch(n){
+                case 0:a.editorMode=1;break;case 1:a.editorMode=-1;break;
+                case 2:a.editorMode=2;break;case 3:a.editorMode=3;break;case 4:a.editorMode=4;break;
+                case 5:a.editorMode=5;break;case 6:a.editorMode=6;break;
+                case 7:a.editorRadius=std::max(.25f,a.editorRadius*.75f);break;
+                case 8:a.editorRadius=std::min(30.f,a.editorRadius*1.333333f);break;
+                case 9:a.editorStrength=std::max(5,a.editorStrength-10);break;
+                case 10:a.editorStrength=std::min(100,a.editorStrength+10);break;
+                case 11:a.editorDepth.stepUndo();break;case 12:a.editorDepth.stepRedo();break;
+                case 13:if(a.editorDepth.dirty()){a.editorDepth.end();a.editorSaving=editorBridge(a,2)==1;}break;
+                case 14:a.editorDepth.revert();break;
+                case 15:if(!a.editorDepth.dirty()){a.editorPanel=false;a.menuVisible=true;a.menuAnchored=false;}break;
+                case 16:a.editorPanel=false;a.menuVisible=false;a.editorArmed=false;break;
+                case 17:a.editorDepth.seam(a.editorRadius,1);break;
+                case 18:a.editorDepth.seam(a.editorRadius,2);break;
+                case 19:a.editorDepth.seam(a.editorRadius,3);break;
+                }
+                editorUpload(a);editorBridge(a,0);updateMenuTexture(a);
+            }
+        }else if(!a.editorPanel&&a.menuLayout==5){
+            if(x>=850&&y>=37&&y<=69){startCatalog(a);updateMenuTexture(a);}
+            else if(y>=466&&y<=501&&x>=18&&x<=206){int count=menuCall(a,"visibleCount");if(count>0){int pages=(count+11)/12;a.selectedPanoramaIndex=((a.selectedPanoramaIndex/12+(x<108?-1:1)+pages)%pages)*12;updateMenuTexture(a);}}
+            else if(x>=18&&x<1014&&y>=84&&y<402&&!a.editorDepth.dirty()){int col=(int)((x-18)/249),row=(int)((y-84)/108),idx=a.selectedPanoramaIndex/12*12+row*4+col;if(idx<menuCall(a,"visibleCount")){a.browsingTours=false;a.selectedPanoramaIndex=idx;requestMedia(a,menuCall(a,"visibleIndex",idx),0);}}
+        }
+    }
+    if(!a.menuVisible&&!a.mediaPending&&!a.editorSaving){
+        XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};g.action=a.thumbstickAction;
+        XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};g.subactionPath=a.leftHandPath;
+        if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&g,&v))&&v.isActive){a.stickX=v.currentState.x;a.stickY=v.currentState.y;}
+        g.subactionPath=a.rightHandPath;v={XR_TYPE_ACTION_STATE_VECTOR2F};
+        if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&g,&v))&&v.isActive){a.lookX=v.currentState.x;a.lookY=v.currentState.y;}
+    }
+    if(!a.selectHeld){a.editorDepth.end();a.editorArmed=true;}
+    editorBridge(a,0);
+}
 static void updateController(App& a) {
     pollMedia(a);
     a.stickX=a.stickY=a.lookX=a.lookY=0.f;
@@ -1149,6 +1242,7 @@ static void updateController(App& a) {
     if(XR_FAILED(xrSyncActions(a.session,&sync)))return;
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
+    if(a.editor){editorControls(a,toggle,select);return;}
     if(a.mediaPending){a.grabActive=false;return;}
     if(toggle){a.extraPanel=0;menuCall(a,"extraMenuAction",3);a.menuVisible=!a.menuVisible;a.menuAnchored=false;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}a.tourMenu=a.menuVisible&&a.inTour;menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
     a.stickX=0.f;a.stickY=0.f;
@@ -1247,6 +1341,7 @@ static XrVector3f inverseRotateVector(const XrQuaternionf& q, const XrVector3f& 
 static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose,
                              const XrVector3f& headCenter, const XrFovf& fov) {
     a.menuCursorValid = false;
+    a.editorAimValid=false;
     a.rayValid=false;
     a.grabDeltaX=a.grabDeltaY=0.f;
     if (a.controllerAimSpace == XR_NULL_HANDLE) {a.grabActive=false;return;}
@@ -1258,6 +1353,7 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
     (void)headPose;(void)headCenter;(void)fov;
     
     const XrVector3f rayWorld = rotateVector(location.pose.orientation, {0.f,0.f,-1.f});
+    if(a.editor&&!a.menuVisible){a.editorAimDirection=rayWorld;a.editorAimPosition=location.pose.position;a.editorAimValid=true;a.grabActive=false;return;}
     if(!a.menuVisible){
         if(a.selectHeld && !a.mediaPending){
             if(a.grabActive){
@@ -1415,13 +1511,37 @@ static void renderFrame(App& a) {
             a.startGazePending=false;
         }
         updateCameraTrack(a);
-        const bool autoRotating=a.hasPanorama&&!a.menuVisible&&!a.grabActive&&!a.trackWasPlaying&&a.sceneRotationSpeed>0.f&&std::abs(lx)<.1f&&std::abs(ly)<.1f&&std::abs(sx)<.1f&&std::abs(sy)<.1f;
+        const bool autoRotating=!a.editor&&a.hasPanorama&&!a.menuVisible&&!a.grabActive&&!a.trackWasPlaying&&a.sceneRotationSpeed>0.f&&std::abs(lx)<.1f&&std::abs(ly)<.1f&&std::abs(sx)<.1f&&std::abs(sy)<.1f;
         if(autoRotating){a.lookYaw+=a.sceneRotationSpeed*dt*.01745329252f;a.autoRotationPhase=std::remainder(a.autoRotationPhase+dt*.6f,6.2831853f);}
         a.lookYaw=std::remainder(a.lookYaw,6.2831853f);
         a.lookPitch=std::clamp(a.lookPitch,-1.2f,1.2f);
         XrQuaternionf yaw{0.f,std::sin(a.lookYaw*.5f),0.f,std::cos(a.lookYaw*.5f)};
         XrQuaternionf pitch{std::sin(a.lookPitch*.5f),0.f,0.f,std::cos(a.lookPitch*.5f)};
         auto sceneRotation=multiplyQuat(yaw,pitch);
+        if(a.editor){
+            a.sceneRotationSpeed=0;a.motionParams.fill(0.f);a.editorBrushVisible=false;
+            if(!a.menuVisible&&!a.mediaPending&&!a.editorSaving&&a.editorAimValid&&a.editorDepth.valid()){
+                auto ray=rotateVector(sceneRotation,a.editorAimDirection);
+                // Match the viewer's inverse sphere intersection using controller origin.
+                auto origin=rotateVector(sceneRotation,{a.editorAimPosition.x-a.headOrigin.x+a.virtualOffset.x,a.editorAimPosition.y-a.headOrigin.y+a.virtualOffset.y,a.editorAimPosition.z-a.headOrigin.z+a.virtualOffset.z});
+                origin={origin.x*a.depthStrength*a.depthMotionGain,origin.y*a.depthStrength*a.depthMotionGain,origin.z*a.depthStrength*a.depthMotionGain};
+                float len=std::sqrt(origin.x*origin.x+origin.y*origin.y+origin.z*origin.z);
+                if(len>.45f){origin.x*=.45f/len;origin.y*=.45f/len;origin.z*=.45f/len;}
+                auto uvFor=[](XrVector3f v){float n=std::sqrt(v.x*v.x+v.y*v.y+v.z*v.z);return XrVector2f{.5f+std::atan2(v.x,-v.z)/(2*DepthBrush::pi),.5f-std::asin(std::clamp(v.y/std::max(.0001f,n),-1.f,1.f))/DepthBrush::pi};};
+                auto uv=uvFor(ray);
+                for(int i=0;i<8;i++){
+                    float d=a.editorDepth.sample(uv.x,uv.y);d=d+(std::pow(d,.55f)-d)*a.depthNonlinear;
+                    float radius=1.f/(.045f+(1.25f-.045f)*d*d),b=origin.x*ray.x+origin.y*ray.y+origin.z*ray.z,oo=origin.x*origin.x+origin.y*origin.y+origin.z*origin.z;
+                    float t=-b+std::sqrt(std::max(.0001f,b*b+radius*radius-oo));
+                    uv=uvFor({origin.x+ray.x*t,origin.y+ray.y*t,origin.z+ray.z*t});
+                }
+                a.editorBrushUV=uv;a.editorBrushVisible=true;
+                if(a.selectHeld&&a.editorArmed){float amount=a.editorStrength*.01f*90.f*dt;
+                    a.editorDepth.paint(uv.x,uv.y,a.editorRadius,amount,a.editorMode,a.editorLastUV.x,a.editorLastUV.y);
+                    a.editorLastUV=uv;editorUpload(a);
+                }else{a.editorDepth.end();a.editorLastUV=uv;}
+            }else a.editorDepth.end();
+        }
         // Bounded horizontal movement relative to viewing direction.
         XrVector3f forward=rotateVector(views[0].pose.orientation,{0.f,0.f,-1.f});
         float horizontal=std::sqrt(forward.x*forward.x+forward.z*forward.z);
