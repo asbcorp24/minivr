@@ -297,6 +297,8 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 }
 @media(max-width:850px){.gallery-editor{grid-template-columns:1fr}.stage{height:48vh;min-height:240px}}
 @media(max-width:560px){main{padding:22px 4vw}.nav-arrow{width:40px;height:54px}.gallery-form{padding:16px}.gallery-actions>*{flex:1}.gallery-actions button{min-height:46px}}
+
+.gallery-dot[data-state="ready"]{background:#2d987c}.gallery-dot[data-state="failed"]{background:#ce5353}.gallery-dot[data-state="loading"],.gallery-dot[data-state="retrying"]{background:#c49b49}.gallery-dot.active{outline:2px solid #9cecff;outline-offset:2px}.stage #gallery-image[hidden]{visibility:hidden}
 </style>
 </head>
 <body>
@@ -342,12 +344,13 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <?php else:?>
 <section class="carousel" aria-label="Карусель изображений">
 <div class="stage">
-<img id="gallery-image" src="<?=galleryH(panoramaThumbnailUrl((string)($selected['image'] ?? ''),'card') ?: (string)$selected['image'])?>" alt="<?=galleryH((string)$selected['title'])?>">
+<img id="gallery-image" alt="<?=galleryH((string)$selected['title'])?>" hidden>
+<div id="gallery-current-load" role="status" style="position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none;color:#baf8ff;gap:10px"><span id="gallery-current-status">Загрузка изображения…</span><progress id="gallery-current-progress" style="width:min(260px,60vw)"></progress></div>
 <button class="nav-arrow prev" type="button" aria-label="Предыдущее изображение" id="gallery-prev">‹</button>
 <button class="nav-arrow next" type="button" aria-label="Следующее изображение" id="gallery-next">›</button>
 </div>
 <div class="carousel-meta"><span id="gallery-title"><?=galleryH((string)$selected['title'])?></span><span id="gallery-position"><?=($selectedIndex+1)?> / <?=$count?></span><span><?=((int)$selected['published']===1)?'ОПУБЛИКОВАНО':'СКРЫТО'?></span></div>
-<div class="gallery-preview-progress" style="display:flex;gap:10px;align-items:center;padding:4px 12px;font-size:11px" role="status"><span id="gallery-load-count">Превью: 0 / <?=$count?></span><progress id="gallery-load-progress" max="<?=$count?>" value="0" style="flex:1;height:7px"></progress></div>
+<div class="gallery-preview-progress" style="display:flex;gap:10px;align-items:center;padding:4px 12px;font-size:11px" role="status"><span id="gallery-load-count">Загружено: 0 / <?=$count?></span><button id="gallery-retry" type="button" hidden>Повторить ошибки</button><progress id="gallery-load-progress" max="<?=$count?>" value="0" style="flex:1;height:7px"></progress></div>
 <div class="gallery-dots" id="gallery-dots" aria-label="Выбор изображения"></div>
 </section>
 <div class="gallery-editor">
@@ -412,7 +415,8 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <button class="gallery-delete" type="submit">УДАЛИТЬ ИЗОБРАЖЕНИЕ</button>
 </form>
 </div></div>
-<script>
+<script type="module">
+import {GalleryImageQueue,fetchGalleryImage} from "/assets/gallery-image-queue.js?v=1";
 const galleryItems=<?=json_encode(array_map(static fn($p)=>[
  'id'=>(int)$p['id'],
  'title'=>(string)$p['title'],
@@ -450,34 +454,28 @@ function updateParallaxPanel(item){
   depthStatus.textContent='Карта глубины ещё не создана.';
  }
 }
-// Download thumbnails only, with a bounded asynchronous queue. The selected
-// panorama has priority, and navigation does not wait for the remaining files.
-const previewStates=new Map(),previewQueue=[],previewActive=new Set();
-let previewDone=0,previewFailed=0;
-const previewCount=document.getElementById('gallery-load-count'),previewProgress=document.getElementById('gallery-load-progress');
-function renderPreviewProgress(){
- previewCount.textContent='Превью: '+previewDone+' / '+galleryItems.length+(previewFailed?' · ошибок: '+previewFailed:'');
- previewProgress.value=previewDone+previewFailed;
-}
-function queuePreview(index,priority=false){
- if(previewStates.has(index)||previewActive.has(index))return;
- const old=previewQueue.indexOf(index);if(old>=0)previewQueue.splice(old,1);
- if(priority)previewQueue.unshift(index);else previewQueue.push(index);
-}
-function pumpPreviews(){
- while(previewActive.size<3&&previewQueue.length){
-  const index=previewQueue.shift();if(previewStates.has(index)||previewActive.has(index))continue;
-  previewActive.add(index);const loader=new Image();let settled=false;
-  const timer=setTimeout(()=>finish(false),30000);
-  function finish(ok){
-   if(settled)return;settled=true;clearTimeout(timer);loader.onload=loader.onerror=null;
-   previewActive.delete(index);previewStates.set(index,ok);
-   if(ok)previewDone++;else previewFailed++;
-   renderPreviewProgress();pumpPreviews();
-  }
-  loader.onload=()=>finish(true);loader.onerror=()=>finish(false);loader.src=galleryItems[index].src;
+const previewCount=document.getElementById('gallery-load-count'),previewProgress=document.getElementById('gallery-load-progress'),retryButton=document.getElementById('gallery-retry');
+const currentLoad=document.getElementById('gallery-current-load'),currentStatus=document.getElementById('gallery-current-status'),currentProgress=document.getElementById('gallery-current-progress');
+let displayedUrl=null;
+function renderCurrent(){
+ const state=queue.states[galleryIndex];if(!state)return;
+ if(state.status==='ready'){
+  if(displayedUrl!==state.url){image.src=state.url;displayedUrl=state.url;}
+  image.hidden=false;image.style.visibility='visible';currentLoad.style.display='none';return;
  }
+ image.hidden=true;image.style.visibility='hidden';displayedUrl=null;image.removeAttribute('src');currentLoad.style.display='grid';
+ currentStatus.textContent=state.status==='failed'?'Не удалось загрузить. Нажмите «Повторить ошибки».':state.status==='queued'?'В очереди на загрузку…':state.status==='retrying'?'Повторная попытка…':'Загрузка'+(state.total?' '+Math.min(100,Math.floor(state.loaded/state.total*100))+'%':state.loaded?' · '+(state.loaded/1024/1024).toFixed(1)+' МБ':'…');
+ currentProgress.hidden=state.status==='failed';if(state.total&&state.status==='loading'){currentProgress.max=state.total;currentProgress.value=state.loaded;}else currentProgress.removeAttribute('value');
 }
+function onQueueChange(i,state){
+ const stats=queue.summary();
+ previewCount.textContent='Загружено: '+stats.ready+' / '+stats.total+' · в очереди: '+stats.queued+' · загрузка: '+(stats.loading+stats.retrying)+(stats.failed?' · ошибок: '+stats.failed:'');
+ previewProgress.value=stats.ready;retryButton.hidden=stats.failed===0;
+ const dot=dots.children[i];if(dot){dot.dataset.state=state.status;dot.title=galleryItems[i].title+' — '+({ready:'загружено',failed:'ошибка',queued:'в очереди',loading:'загрузка',retrying:'повтор'}[state.status]);}
+ if(i===galleryIndex)renderCurrent();
+}
+const queue=new GalleryImageQueue(galleryItems,{load:fetchGalleryImage,onChange:onQueueChange,concurrency:3,attempts:3});
+retryButton.onclick=()=>queue.retryFailed();
 function showGalleryItem(index,updateUrl=true){
  if(!galleryItems.length)return;
  galleryIndex=(index+galleryItems.length)%galleryItems.length;
@@ -487,8 +485,8 @@ function showGalleryItem(index,updateUrl=true){
    replacement.reset();
    replacement.elements.namedItem('id').value=item.id;
  }
- queuePreview(galleryIndex,true);pumpPreviews();
- image.src=item.src;image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;editTags.value=(item.tags||[]).join(', ');deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
+ queue.select(galleryIndex);renderCurrent();
+ image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;editTags.value=(item.tags||[]).join(', ');deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
  const aiText=document.getElementById('gallery-ai-result'),aiApply=document.getElementById('gallery-ai-apply');
  aiText.textContent=item.ai?'ИИ: '+(item.ai.category||'Категория не определена')+' · '+(item.ai.tags.join(', ')||'Нет подходящих тегов'):'ИИ: не обработано';
  aiApply.hidden=!item.ai?.tags?.length;
@@ -502,10 +500,9 @@ function showGalleryItem(index,updateUrl=true){
 galleryItems.forEach((item,i)=>{const dot=document.createElement('button');dot.type='button';dot.className='gallery-dot'+(i===galleryIndex?' active':'');dot.setAttribute('aria-label','Изображение '+(i+1));dot.title=item.title;dot.addEventListener('click',()=>showGalleryItem(i));dots.append(dot);});
 prev.addEventListener('click',()=>showGalleryItem(galleryIndex-1));next.addEventListener('click',()=>showGalleryItem(galleryIndex+1));
 document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,button'))return;if(e.key==='ArrowLeft')showGalleryItem(galleryIndex-1);if(e.key==='ArrowRight')showGalleryItem(galleryIndex+1);});
-let touchX=null;image.addEventListener('touchstart',e=>{touchX=e.changedTouches[0].clientX},{passive:true});image.addEventListener('touchend',e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;if(Math.abs(dx)>45)showGalleryItem(galleryIndex+(dx<0?1:-1));touchX=null},{passive:true});
+let touchX=null;image.parentElement.addEventListener('touchstart',e=>{touchX=e.changedTouches[0].clientX},{passive:true});image.parentElement.addEventListener('touchend',e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;if(Math.abs(dx)>45)showGalleryItem(galleryIndex+(dx<0?1:-1));touchX=null},{passive:true});
 showGalleryItem(galleryIndex,false);
-for(let offset=1;offset<galleryItems.length;offset++)queuePreview((galleryIndex+offset)%galleryItems.length);
-pumpPreviews();
+
 document.addEventListener('minivr:depth-saved',event=>{
  const detail=event.detail||{},item=galleryItems[galleryIndex];
  if(!item||Number(detail.id)!==Number(item.id))return;
