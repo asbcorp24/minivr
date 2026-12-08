@@ -54,6 +54,7 @@ struct App {
     std::vector<EyeSwapchain> eyes;
     GLuint panoramaProgram{0};
     int parallaxIterations=12;
+    int depthRenderMode=0;
     GLuint panoramaTexture{0};
     GLuint motionTextures[4]{};
     std::array<float,12> motionParams{};
@@ -315,6 +316,7 @@ static bool initPanoramaRenderer(App& a) {
         in vec2 screenUv;
         out vec4 color;
         uniform int parallaxIterations;
+        uniform int depthRenderMode;
         uniform sampler2D panorama,depthMap;
         uniform int editorBrush;
         uniform vec2 editorCenter;
@@ -344,7 +346,35 @@ static bool initPanoramaRenderer(App& a) {
                     float b=dot(origin,ray),oo=dot(origin,origin);
                     vec2 previousDelta=vec2(0.);
                     vec2 texel=1./vec2(textureSize(depthMap,0));
-                    for(int i=0;i<24;i++){
+                    if(depthRenderMode==1){
+                        // Intersect the depth-defined radial surface from near to far.
+                        // Uniform inverse-radius sampling concentrates work near the camera.
+                        float nearT=0.;
+                        float farT=0.;
+                        bool hit=false;
+                        int steps=max(12,parallaxIterations*2);
+                        for(int i=0;i<=48;i++){
+                            if(i>steps)break;
+                            float radius=1./mix(1.25,.045,float(i)/float(steps));
+                            float t=-b+sqrt(max(.0001,b*b+radius*radius-oo));
+                            vec2 q=uvFor(origin+ray*t);
+                            float d=textureLod(depthMap,q,0.).r;
+                            d=mix(d,pow(clamp(d,0.,1.),.55),depthNonlinear);
+                            float surface=1./mix(.045,1.25,d*d);
+                            if(radius>=surface){farT=t;hit=true;break;}
+                            nearT=t;
+                        }
+                        if(hit){
+                            for(int j=0;j<5;j++){
+                                float t=(nearT+farT)*.5;
+                                vec3 point=origin+ray*t;
+                                float d=textureLod(depthMap,uvFor(point),0.).r;
+                                d=mix(d,pow(clamp(d,0.,1.),.55),depthNonlinear);
+                                if(length(point)>=1./mix(.045,1.25,d*d))farT=t;else nearT=t;
+                            }
+                            uv=uvFor(origin+ray*farT);
+                        }
+                    }else for(int i=0;i<24;i++){
                         if(i>=parallaxIterations)break;
                         float d=textureLod(depthMap,uv,0.).r;
                         d=mix(d,pow(clamp(d,0.,1.),.55),depthNonlinear);
@@ -929,7 +959,7 @@ static std::vector<MenuRect> menuCards(const App& a){
     const int count=std::max(0,std::min(a.menuCardCount,a.menuLayout==1?8:12));
     if(a.menuLayout==2){
         for(int i=0;i<5;++i)result.push_back({158.f+i*166.f,6,160,32});
-        result.insert(result.end(),{{32,160,200,50},{250,160,200,50},{32,280,200,50},{250,280,200,50},{490,120,500,50},{490,177,500,50},{490,234,500,50},{490,291,500,50}});
+        result.insert(result.end(),{{32,160,200,50},{250,160,200,50},{32,280,200,50},{250,280,200,50},{490,120,500,50},{490,177,500,50},{490,234,500,50},{490,291,500,50},{32,400,450,50},{490,400,500,50}});
         return result;
     }
     for(int i=0;i<count;++i)result.push_back({18.f+(i%4)*249.f,(a.menuLayout==1?110.f:84.f)+(i/4)*(a.menuLayout==1?126.f:108.f),240.f,a.menuLayout==1?118.f:102.f});
@@ -999,6 +1029,7 @@ static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffse
     const GLuint program=a.panoramaProgram;
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program,"parallaxIterations"),a.parallaxIterations);
+    glUniform1i(glGetUniformLocation(program,"depthRenderMode"),a.editor?0:a.depthRenderMode);
     glUniform1i(glGetUniformLocation(program,"editorBrush"),a.editor&&a.editorBrushVisible?a.editorMode:0);
     glUniform2f(glGetUniformLocation(program,"editorCenter"),a.editorBrushUV.x,a.editorBrushUV.y);
     glUniform1f(glGetUniformLocation(program,"editorRadius"),a.editorRadius);
@@ -1131,7 +1162,8 @@ static int menuCall(App& a,const char* name,int arg=0){
                 auto motionGain=env->GetStaticMethodID(bridge,"depthMotionGain","()F");if(motionGain)a.depthMotionGain=env->CallStaticFloatMethod(bridge,motionGain);
                 auto rotationGain=env->GetStaticMethodID(bridge,"depthRotationGain","()F");if(rotationGain)a.depthRotationGain=env->CallStaticFloatMethod(bridge,rotationGain);
                 auto rotationSpeed=env->GetStaticMethodID(bridge,"sceneRotationSpeed","()F");if(rotationSpeed)a.sceneRotationSpeed=env->CallStaticFloatMethod(bridge,rotationSpeed);
-                auto quality=env->GetStaticMethodID(bridge,"parallaxIterations","()I");if(quality)a.parallaxIterations=std::clamp((int)env->CallStaticIntMethod(bridge,quality),3,24);}
+                auto mode=env->GetStaticMethodID(bridge,"depthRenderMode","()I");if(mode)a.depthRenderMode=std::clamp((int)env->CallStaticIntMethod(bridge,mode),0,1);
+                 auto quality=env->GetStaticMethodID(bridge,"parallaxIterations","()I");if(quality)a.parallaxIterations=std::clamp((int)env->CallStaticIntMethod(bridge,quality),3,24);}
         }
         if(env->ExceptionCheck()){env->ExceptionDescribe();env->ExceptionClear();result=-1;}
         env->DeleteLocalRef(bridge);
@@ -1311,7 +1343,7 @@ static void updateController(App& a) {
     if(a.menuCursorValid){
         float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
         if(y>=6&&y<=38&&x>=158){int tab=(int)((x-158)/166);if(tab>=0&&tab<5){action(tab+1);return;}}
-        if(menuCall(a,"action",11)==1){if(x>=490&&x<=990&&y>=120&&y<=341){int n=(int)((y-120)/57);if(n>=0&&n<4&&y-120-n*57<=50)action(n==3?19:15+n);return;}if(y>=160&&y<=210&&x>=32&&x<=450)action(x<232?7:8);if(y>=280&&y<=330&&x>=32&&x<=450)action(x<232?12:13);return;}
+        if(menuCall(a,"action",11)==1){if(y>=400&&y<=450&&x>=32&&x<=990){if(x<=482)action(21);else if(x>=490)action(22);return;}if(x>=490&&x<=990&&y>=120&&y<=341){int n=(int)((y-120)/57);if(n>=0&&n<4&&y-120-n*57<=50)action(n==3?19:15+n);return;}if(y>=160&&y<=210&&x>=32&&x<=450)action(x<232?7:8);if(y>=280&&y<=330&&x>=32&&x<=450)action(x<232?12:13);return;}
         if(y>=46&&y<=76&&x>=900){action(9);return;}
         if(y>=412&&y<460&&x>=18){int row=(int)((y-412)/24),col=(int)((x-18)/27.5f);if(x>=981&&row==1){action(10);return;}if(col>=0&&col<35){action(100+row*35+col);return;}}
         if(y>=466&&y<=501){if(x>=214&&x<=349){action(6);return;}if(x>=18&&x<=206){int count=menuCall(a,"visibleCount");if(count>0){int page=a.selectedPanoramaIndex/12+(x<108?-1:1);int pages=(count+11)/12;page=(page+pages)%pages;a.selectedPanoramaIndex=page*12;updateMenuTexture(a);}return;}}
