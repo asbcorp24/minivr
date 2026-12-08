@@ -120,14 +120,16 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         }
     } elseif ($action==='replace_image') {
         $pending=null;
+        $async=($_POST['async']??'')==='1';
+        if($async){session_write_close();header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');ignore_user_abort(true);}
         try {
             $file=$_FILES['image']??[];
             if(($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK)throw new RuntimeException('Выберите изображение. Проверьте ограничение размера загрузки.');
             $name=storeUploadedImage($file,UPLOAD_DIR);
             $pending='/uploads/'.$name;
             if(!@getimagesize(UPLOAD_DIR.'/'.$name))throw new RuntimeException('Не удалось прочитать изображение.');
-            panoramaCreateThumbnails($pending);
-            if($current['projection']==='360'&&$current['stereo']==='mono')buildPanoramaTiles(UPLOAD_DIR.'/'.$name,__DIR__.'/../tiles/'.pathinfo($name,PATHINFO_FILENAME));
+            if(!panoramaCreateThumbnails($pending))throw new RuntimeException('Не удалось создать превью');
+            if($current['projection']==='360'&&$current['stereo']==='mono'&&!buildPanoramaTiles(UPLOAD_DIR.'/'.$name,__DIR__.'/../tiles/'.pathinfo($name,PATHINFO_FILENAME)))throw new RuntimeException('Не удалось подготовить тайлы панорамы');
             $effects=json_decode((string)$current['effects'],true);
             if(!is_array($effects))$effects=[];
             foreach(['parallaxDepth','parallaxDepthOriginal','parallaxFoliageMask','parallaxWaterMask'] as $key)$effects[$key]=null;
@@ -142,12 +144,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $db->commit();
             $pending=null;
             try{panoramaRemoveUnreferenced($db,(string)$current['image']);}catch(Throwable $cleanup){error_log('MiniVR gallery image cleanup: '.$cleanup->getMessage());}
+            if($async){echo json_encode(['ok'=>true,'id'=>$id,'image'=>'/uploads/'.$name,'src'=>panoramaThumbnailUrl('/uploads/'.$name,'card') ?: '/uploads/'.$name,'effects'=>$effects],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
             header('Location:/admin/gallery.php?id='.$id.'&replaced=1');exit;
         }catch(Throwable $e){
             if($db->inTransaction())$db->rollBack();
             if($pending!==null){try{panoramaRemoveUnreferenced($db,$pending);}catch(Throwable $cleanup){error_log('MiniVR gallery upload cleanup: '.$cleanup->getMessage());}}
             error_log('MiniVR gallery replacement: '.$e->getMessage());
             $error='Не удалось заменить изображение: '.$e->getMessage();
+            if($async){http_response_code(400);echo json_encode(['ok'=>false,'error'=>$error],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
             $_GET['id']=$id;
         }
     } elseif ($action==='delete') {
@@ -347,9 +351,10 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <button class="nav-arrow next" type="button" aria-label="Следующее изображение" id="gallery-next">›</button>
 </div>
 <div class="carousel-meta"><span id="gallery-title"><?=galleryH((string)$selected['title'])?></span><span id="gallery-position"><?=($selectedIndex+1)?> / <?=$count?></span><span><?=((int)$selected['published']===1)?'ОПУБЛИКОВАНО':'СКРЫТО'?></span></div>
-<div class="gallery-preview-progress" style="display:flex;gap:10px;align-items:center;padding:4px 12px;font-size:11px" role="status"><span id="gallery-load-count">Превью: 0 / <?=$count?></span><progress id="gallery-load-progress" max="<?=$count?>" value="0" style="flex:1;height:7px"></progress></div>
+
 <div class="gallery-dots" id="gallery-dots" aria-label="Выбор изображения"></div>
 </section>
+<section id="replacement-queue" class="gallery-side" hidden style="margin-top:10px"><strong id="replacement-summary"></strong><progress id="replacement-progress" style="width:100%"></progress><div id="replacement-jobs" style="max-height:180px;overflow:auto"></div></section>
 <div class="gallery-editor">
 <form class="gallery-form" method="post" action="/admin/gallery.php">
 <input type="hidden" name="csrf" value="<?=galleryH($_SESSION['panorama_gallery_csrf'])?>">
@@ -397,12 +402,12 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 </form>
 <div class="gallery-side"><small>ДЕЙСТВИЯ С ИЗОБРАЖЕНИЕМ</small><h3 id="gallery-delete-title"><?=galleryH((string)$selected['title'])?></h3>
 <p id="gallery-format">Формат: <?=galleryH((string)$selected['projection'])?> · <?=galleryH((string)$selected['stereo'])?></p>
-<form id="gallery-replace-form" method="post" enctype="multipart/form-data" action="/admin/gallery.php" onsubmit="return confirm('Заменить изображение выбранной панорамы? Несохранённые изменения формы будут потеряны. Карта глубины и маски будут сброшены.')">
+<form id="gallery-replace-form" method="post" enctype="multipart/form-data" action="/admin/gallery.php">
 <input type="hidden" name="csrf" value="<?=galleryH($_SESSION['panorama_gallery_csrf'])?>">
 <input type="hidden" name="id" value="<?=(int)$selected['id']?>">
 <input type="hidden" name="action" value="replace_image">
 <label class="image-drop" data-image-drop>Новое изображение<input name="image" type="file" accept="image/jpeg,image/png,image/webp" required><span data-drop-status role="status">Перетащите JPG, PNG или WEBP сюда</span></label>
-<button type="submit" style="width:100%;margin-top:6px">ЗАМЕНИТЬ РИСУНОК</button>
+<button type="submit" style="width:100%;margin-top:6px">ДОБАВИТЬ ЗАМЕНУ В ОЧЕРЕДЬ</button>
 </form>
 <p>Удаление убирает панораму из каталога и экскурсий. Если исходный файл больше нигде не используется, он также удаляется с сервера.</p>
 <form id="gallery-delete-form" method="post" action="/admin/gallery.php" onsubmit="return confirm('Удалить эту панораму? Она также будет удалена из связанных экскурсий. Это действие нельзя отменить.')">
@@ -450,34 +455,6 @@ function updateParallaxPanel(item){
   depthStatus.textContent='Карта глубины ещё не создана.';
  }
 }
-// Download thumbnails only, with a bounded asynchronous queue. The selected
-// panorama has priority, and navigation does not wait for the remaining files.
-const previewStates=new Map(),previewQueue=[],previewActive=new Set();
-let previewDone=0,previewFailed=0;
-const previewCount=document.getElementById('gallery-load-count'),previewProgress=document.getElementById('gallery-load-progress');
-function renderPreviewProgress(){
- previewCount.textContent='Превью: '+previewDone+' / '+galleryItems.length+(previewFailed?' · ошибок: '+previewFailed:'');
- previewProgress.value=previewDone+previewFailed;
-}
-function queuePreview(index,priority=false){
- if(previewStates.has(index)||previewActive.has(index))return;
- const old=previewQueue.indexOf(index);if(old>=0)previewQueue.splice(old,1);
- if(priority)previewQueue.unshift(index);else previewQueue.push(index);
-}
-function pumpPreviews(){
- while(previewActive.size<3&&previewQueue.length){
-  const index=previewQueue.shift();if(previewStates.has(index)||previewActive.has(index))continue;
-  previewActive.add(index);const loader=new Image();let settled=false;
-  const timer=setTimeout(()=>finish(false),30000);
-  function finish(ok){
-   if(settled)return;settled=true;clearTimeout(timer);loader.onload=loader.onerror=null;
-   previewActive.delete(index);previewStates.set(index,ok);
-   if(ok)previewDone++;else previewFailed++;
-   renderPreviewProgress();pumpPreviews();
-  }
-  loader.onload=()=>finish(true);loader.onerror=()=>finish(false);loader.src=galleryItems[index].src;
- }
-}
 function showGalleryItem(index,updateUrl=true){
  if(!galleryItems.length)return;
  galleryIndex=(index+galleryItems.length)%galleryItems.length;
@@ -487,7 +464,6 @@ function showGalleryItem(index,updateUrl=true){
    replacement.reset();
    replacement.elements.namedItem('id').value=item.id;
  }
- queuePreview(galleryIndex,true);pumpPreviews();
  image.src=item.src;image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;editTags.value=(item.tags||[]).join(', ');deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
  const aiText=document.getElementById('gallery-ai-result'),aiApply=document.getElementById('gallery-ai-apply');
  aiText.textContent=item.ai?'ИИ: '+(item.ai.category||'Категория не определена')+' · '+(item.ai.tags.join(', ')||'Нет подходящих тегов'):'ИИ: не обработано';
@@ -504,8 +480,49 @@ prev.addEventListener('click',()=>showGalleryItem(galleryIndex-1));next.addEvent
 document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,button'))return;if(e.key==='ArrowLeft')showGalleryItem(galleryIndex-1);if(e.key==='ArrowRight')showGalleryItem(galleryIndex+1);});
 let touchX=null;image.addEventListener('touchstart',e=>{touchX=e.changedTouches[0].clientX},{passive:true});image.addEventListener('touchend',e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;if(Math.abs(dx)>45)showGalleryItem(galleryIndex+(dx<0?1:-1));touchX=null},{passive:true});
 showGalleryItem(galleryIndex,false);
-for(let offset=1;offset<galleryItems.length;offset++)queuePreview((galleryIndex+offset)%galleryItems.length);
-pumpPreviews();
+const replacementForm=document.getElementById('gallery-replace-form');
+const replacementJobs=[];let replacing=false;
+const replacementPanel=document.getElementById('replacement-queue');
+function renderReplacementJobs(){
+ replacementPanel.hidden=!replacementJobs.length;
+ const done=replacementJobs.filter(j=>j.state==='done').length,failed=replacementJobs.filter(j=>j.state==='failed').length;
+ document.getElementById('replacement-summary').textContent='Заменено: '+done+' / '+replacementJobs.length+' · ошибок: '+failed+' · ожидает: '+replacementJobs.filter(j=>j.state==='queued').length;
+ const bar=document.getElementById('replacement-progress');bar.max=Math.max(1,replacementJobs.length);bar.value=done;
+ const list=document.getElementById('replacement-jobs');list.replaceChildren();
+ for(const j of replacementJobs){
+  const row=document.createElement('div');row.style.padding='5px 0';
+  row.textContent=j.title+' · '+j.filename+' — '+({queued:'В очереди',upload:'Передача '+j.percent+'%',processing:'Обработка на сервере (превью и тайлы)…',done:'Готово',failed:'Ошибка: '+j.error}[j.state]);
+  if(j.state==='failed'){const b=document.createElement('button');b.type='button';b.textContent='Повторить';b.onclick=()=>{if(replacementJobs.some(x=>x!==j&&x.id===j.id&&['queued','upload','processing'].includes(x.state)))return;j.state='queued';j.error='';renderReplacementJobs();pumpReplacement();};row.append(' ',b);}
+  list.append(row);
+ }
+}
+function sendReplacement(j){return new Promise((resolve,reject)=>{
+ const xhr=new XMLHttpRequest();xhr.open('POST','/admin/gallery.php');xhr.responseType='json';
+ xhr.upload.onprogress=e=>{if(e.lengthComputable){j.percent=Math.round(e.loaded/e.total*100);renderReplacementJobs();}};
+ xhr.upload.onload=()=>{j.state='processing';renderReplacementJobs();};
+ xhr.onload=()=>{const data=xhr.response;if(xhr.status>=200&&xhr.status<300&&data?.ok&&Number(data.id)===j.id)resolve(data);else reject(Error(data?.error||'HTTP '+xhr.status));};
+ xhr.onerror=()=>reject(Error('Ошибка соединения; перед повтором проверьте результат'));xhr.onabort=()=>reject(Error('Передача прервана'));
+ const body=new FormData();body.append('csrf',j.csrf);body.append('id',String(j.id));body.append('action','replace_image');body.append('async','1');body.append('image',j.file,j.filename);xhr.send(body);
+});}
+async function pumpReplacement(){
+ if(replacing)return;replacing=true;
+ try{for(;;){const j=replacementJobs.find(x=>x.state==='queued');if(!j)break;j.state='upload';j.percent=0;renderReplacementJobs();
+ try{const data=await sendReplacement(j);const item=galleryItems.find(x=>x.id===j.id);if(item){Object.assign(item,{image:data.image,src:data.src,effects:data.effects,depthUrl:'',depthExists:false,ai:null});
+ if(galleryItems[galleryIndex]?.id===j.id){image.src=item.src;updateParallaxPanel(item);document.getElementById('gallery-ai-result').textContent='ИИ: не обработано';document.getElementById('gallery-ai-apply').hidden=true;}}
+ j.state='done';j.file=null;
+ }catch(e){j.state='failed';j.error=e.message;}renderReplacementJobs();
+ }}finally{replacing=false;}
+}
+replacementForm.addEventListener('submit',e=>{
+ e.preventDefault();const id=Number(replacementForm.elements.namedItem('id').value),file=replacementForm.elements.namedItem('image').files[0],item=galleryItems.find(x=>x.id===id);
+ if(!file||!item)return;
+ if(replacementJobs.some(j=>j.id===id&&['queued','upload','processing'].includes(j.state))){alert('Эта панорама уже в очереди');return;}
+ if(!confirm('Заменить рисунок «'+item.title+'»? Карта глубины и маски будут сброшены.'))return;
+ replacementJobs.push({id,title:item.title,filename:file.name,file,csrf:replacementForm.elements.namedItem('csrf').value,state:'queued',percent:0,error:''});
+ replacementForm.reset();replacementForm.elements.namedItem('id').value=id;renderReplacementJobs();pumpReplacement();
+});
+window.addEventListener('beforeunload',e=>{if(replacing||replacementJobs.some(j=>j.state==='queued')){e.preventDefault();e.returnValue='';}});
+
 document.addEventListener('minivr:depth-saved',event=>{
  const detail=event.detail||{},item=galleryItems[galleryIndex];
  if(!item||Number(detail.id)!==Number(item.id))return;
