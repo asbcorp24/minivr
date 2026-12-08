@@ -243,7 +243,9 @@ object QuestBridge {
     private val parallaxLimits=intArrayOf(3,6,12,24)
     @Volatile private var parallaxQuality=2
     @JvmStatic fun parallaxIterations():Int=parallaxLimits[parallaxQuality]
-    private fun qualityLabel()="Параллакс: "+parallaxIterations()
+    @Volatile private var renderMode=0
+    @JvmStatic fun depthRenderMode():Int=renderMode
+    private fun qualityLabel()=(if(renderMode==0)"Параллакс: " else "Карта глубины: ")+parallaxIterations()
     @JvmStatic fun depthStrength():Float=sceneStrength*userStrength
     @JvmStatic fun depthNonlinear():Float=sceneNonlinear
     private val mediaLoading=java.util.concurrent.atomic.AtomicBoolean(false)
@@ -753,7 +755,11 @@ object QuestBridge {
                 parallaxQuality=(parallaxQuality+1)%4
                 context.getSharedPreferences("minivr-menu",0).edit().putInt("parallaxQuality",parallaxQuality).apply()
             }
+            21,22 -> {
+                if(!BuildConfig.DEPTH_EDITOR){renderMode=action-21;context.getSharedPreferences("minivr-menu",0).edit().putInt("depthRenderMode",renderMode).apply();menuRevision.incrementAndGet()}
+            }
             20 -> {
+                renderMode=if(BuildConfig.DEPTH_EDITOR)0 else context.getSharedPreferences("minivr-menu",0).getInt("depthRenderMode",0).coerceIn(0,1)
                 parallaxQuality=context.getSharedPreferences("minivr-menu",0).getInt("parallaxQuality",2).coerceIn(0,3)
             }
             11 -> return if(settings)1 else 0
@@ -897,9 +903,12 @@ object QuestBridge {
             rect(32f,280f,200f,50f,dark);text("− 3D",45f,311f,20f)
             rect(250f,280f,200f,50f,dark);text("+ 3D",263f,311f,20f)
             text("Сила 3D: ${(userStrength*100).toInt()}% · "+depthStatus,32f,365f,20f,cyan,440f)
-            text("Качество параллакса",490f,95f,25f,cyan)
+            text("Качество 3D",490f,95f,25f,cyan)
             listOf("3 — базовое","6 — среднее","12 — высокое","24 — экспериментальное").forEachIndexed{i,label->val y=120f+i*57f;rect(490f,y,500f,50f,if(parallaxQuality==i)active else dark);text((if(parallaxQuality==i)"✓ " else "")+label,506f,y+33f,23f,cyan)}
-            text("Без карты глубины — обычная панорама",490f,365f,17f,Color.WHITE,500f)
+            text("Режим отображения 3D",32f,391f,19f,cyan)
+            rect(32f,400f,450f,50f,if(renderMode==0)active else dark);text((if(renderMode==0)"✓ " else "")+"Параллакс",50f,432f,23f)
+            rect(490f,400f,500f,50f,if(renderMode==1)active else dark);text((if(renderMode==1)"✓ " else "")+"По карте глубины",506f,432f,23f)
+            text("Без карты — обычная панорама",490f,365f,17f,Color.WHITE,500f)
             rect(540f,466f,220f,35f,dark);text("ⓘ Описание",550f,489f,18f,cyan)
             rect(770f,466f,235f,35f,dark);text("♫ Музыка",785f,489f,18f,cyan)
         }else{
