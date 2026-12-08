@@ -187,9 +187,16 @@ if (isset($_GET['saved'])) $message='Изменения сохранены.';
 if (isset($_GET['deleted'])) $message='Панорама удалена.';
 $panos=$db->query('SELECT id,title,description,image,preview,published,projection,stereo,effects FROM panoramas ORDER BY id DESC')->fetchAll();
 $tagRows=$db->query('SELECT m.panorama_id,t.name FROM panorama_tag_map m JOIN panorama_tags t ON t.id=m.tag_id ORDER BY t.name COLLATE NOCASE')->fetchAll();
+$aiByPanorama=[];
+if($db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='panorama_ai_index'")->fetchColumn()){
+ foreach($db->query('SELECT a.panorama_id,a.category,a.tags FROM panorama_ai_index a JOIN panoramas p ON p.id=a.panorama_id AND p.image=a.image')->fetchAll() as $ai){
+  $aiByPanorama[(int)$ai['panorama_id']]=['category'=>(string)$ai['category'],'tags'=>json_decode($ai['tags'],true)?:[]];
+ }
+}
 $tagsByPanorama=[];
 foreach($tagRows as $tagRow)$tagsByPanorama[(int)$tagRow['panorama_id']][]=(string)$tagRow['name'];
 foreach($panos as &$panorama){
+    $panorama['ai']=$aiByPanorama[(int)$panorama['id']]??null;
     $panorama['tags']=$tagsByPanorama[(int)$panorama['id']]??[];
     $panorama['effectSettings']=json_decode((string)($panorama['effects']??'{}'),true)?:[];
     $depthUrl=(string)($panorama['effectSettings']['parallaxDepth']??'');
@@ -351,6 +358,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <div><small>РЕДАКТИРОВАНИЕ</small><h2 style="margin:5px 0 0">Название и описание</h2></div>
 <label>Название<input id="gallery-edit-title" name="title" maxlength="300" required value="<?=galleryH((string)$selected['title'])?>"></label>
 <label>Описание<textarea id="gallery-edit-description" name="description" maxlength="4000" placeholder="Описание изображения..."><?=galleryH((string)$selected['description'])?></textarea></label>
+<div style="font-size:13px;color:#a6d2df;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span id="gallery-ai-result"></span><button type="button" id="gallery-ai-apply" hidden>Добавить ИИ-теги</button><a href="/admin/ai-catalog.php">ИИ-каталогизация</a></div>
 <label>Теги <input id="gallery-edit-tags" name="tags" maxlength="1000" value="<?=galleryH(implode(', ',$selected['tags']??[]))?>" placeholder="зима, лес, ночь"></label>
 <small class="gallery-count">Разделяй теги запятыми или точкой с запятой. До 20 тегов, каждый до 40 символов.</small>
 <?php $selectedEffects=$selected['effectSettings']??[]; $selectedDepth=(string)($selected['depthUrl']??''); ?>
@@ -410,6 +418,7 @@ const galleryItems=<?=json_encode(array_map(static fn($p)=>[
  'title'=>(string)$p['title'],
  'description'=>(string)$p['description'],
  'tags'=>$p['tags']??[],
+ 'ai'=>$p['ai']??null,
  'projection'=>(string)$p['projection'],
  'stereo'=>(string)$p['stereo'],
  'image'=>(string)$p['image'],
@@ -480,6 +489,10 @@ function showGalleryItem(index,updateUrl=true){
  }
  queuePreview(galleryIndex,true);pumpPreviews();
  image.src=item.src;image.alt=item.title;title.textContent=item.title;editTitle.value=item.title;editDescription.value=item.description;editTags.value=(item.tags||[]).join(', ');deleteTitle.textContent=item.title;format.textContent='Формат: '+item.projection+' · '+item.stereo;viewLink.href='/viewer.php?id='+item.id;document.querySelector('.gallery-form input[name=id]').value=item.id;deleteForm.querySelector('input[name=id]').value=item.id;
+ const aiText=document.getElementById('gallery-ai-result'),aiApply=document.getElementById('gallery-ai-apply');
+ aiText.textContent=item.ai?'ИИ: '+(item.ai.category||'Категория не определена')+' · '+(item.ai.tags.join(', ')||'Нет подходящих тегов'):'ИИ: не обработано';
+ aiApply.hidden=!item.ai?.tags?.length;
+ aiApply.onclick=()=>{const merged=[...new Set([...editTags.value.split(',').map(x=>x.trim()).filter(Boolean),...item.ai.tags])];editTags.value=merged.join(', ');aiText.textContent='ИИ-теги добавлены в поле. Нажмите «Сохранить изменения». '};
  updateParallaxPanel(item);
  position.textContent=(galleryIndex+1)+' / '+galleryItems.length;
  prev.disabled=galleryItems.length<2;next.disabled=galleryItems.length<2;
