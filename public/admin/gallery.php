@@ -128,8 +128,9 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $name=storeUploadedImage($file,UPLOAD_DIR);
             $pending='/uploads/'.$name;
             if(!@getimagesize(UPLOAD_DIR.'/'.$name))throw new RuntimeException('Не удалось прочитать изображение.');
-            if(!panoramaCreateThumbnails($pending))throw new RuntimeException('Не удалось создать превью');
-            if($current['projection']==='360'&&$current['stereo']==='mono'&&!buildPanoramaTiles(UPLOAD_DIR.'/'.$name,__DIR__.'/../tiles/'.pathinfo($name,PATHINFO_FILENAME)))throw new RuntimeException('Не удалось подготовить тайлы панорамы');
+            $warnings=[];
+            if(!panoramaCreateThumbnails($pending))$warnings[]='Превью недоступно: используется оригинал';
+            if($current['projection']==='360'&&$current['stereo']==='mono'&&!buildPanoramaTiles(UPLOAD_DIR.'/'.$name,__DIR__.'/../tiles/'.pathinfo($name,PATHINFO_FILENAME)))$warnings[]='Тайлы недоступны: используется оригинал';
             $effects=json_decode((string)$current['effects'],true);
             if(!is_array($effects))$effects=[];
             foreach(['parallaxDepth','parallaxDepthOriginal','parallaxFoliageMask','parallaxWaterMask'] as $key)$effects[$key]=null;
@@ -144,7 +145,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $db->commit();
             $pending=null;
             try{panoramaRemoveUnreferenced($db,(string)$current['image']);}catch(Throwable $cleanup){error_log('MiniVR gallery image cleanup: '.$cleanup->getMessage());}
-            if($async){echo json_encode(['ok'=>true,'id'=>$id,'image'=>'/uploads/'.$name,'src'=>panoramaThumbnailUrl('/uploads/'.$name,'card') ?: '/uploads/'.$name,'effects'=>$effects],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
+            if($async){echo json_encode(['ok'=>true,'id'=>$id,'image'=>'/uploads/'.$name,'src'=>panoramaThumbnailUrl('/uploads/'.$name,'card') ?: '/uploads/'.$name,'effects'=>$effects,'warnings'=>$warnings],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
             header('Location:/admin/gallery.php?id='.$id.'&replaced=1');exit;
         }catch(Throwable $e){
             if($db->inTransaction())$db->rollBack();
@@ -491,7 +492,7 @@ function renderReplacementJobs(){
  const list=document.getElementById('replacement-jobs');list.replaceChildren();
  for(const j of replacementJobs){
   const row=document.createElement('div');row.style.padding='5px 0';
-  row.textContent=j.title+' · '+j.filename+' — '+({queued:'В очереди',upload:'Передача '+j.percent+'%',processing:'Обработка на сервере (превью и тайлы)…',done:'Готово',failed:'Ошибка: '+j.error}[j.state]);
+  row.textContent=j.title+' · '+j.filename+' — '+({queued:'В очереди',upload:'Передача '+j.percent+'%',processing:'Обработка на сервере (превью и тайлы)…',done:'Готово'+(j.warning?' · '+j.warning:''),failed:'Ошибка: '+j.error}[j.state]);
   if(j.state==='failed'){const b=document.createElement('button');b.type='button';b.textContent='Повторить';b.onclick=()=>{if(replacementJobs.some(x=>x!==j&&x.id===j.id&&['queued','upload','processing'].includes(x.state)))return;j.state='queued';j.error='';renderReplacementJobs();pumpReplacement();};row.append(' ',b);}
   list.append(row);
  }
@@ -509,7 +510,7 @@ async function pumpReplacement(){
  try{for(;;){const j=replacementJobs.find(x=>x.state==='queued');if(!j)break;j.state='upload';j.percent=0;renderReplacementJobs();
  try{const data=await sendReplacement(j);const item=galleryItems.find(x=>x.id===j.id);if(item){Object.assign(item,{image:data.image,src:data.src,effects:data.effects,depthUrl:'',depthExists:false,ai:null});
  if(galleryItems[galleryIndex]?.id===j.id){image.src=item.src;updateParallaxPanel(item);document.getElementById('gallery-ai-result').textContent='ИИ: не обработано';document.getElementById('gallery-ai-apply').hidden=true;}}
- j.state='done';j.file=null;
+ j.warning=(data.warnings||[]).join('; ');j.state='done';j.file=null;
  }catch(e){j.state='failed';j.error=e.message;}renderReplacementJobs();
  }}finally{replacing=false;}
 }
