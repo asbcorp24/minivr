@@ -64,7 +64,7 @@ if($tour&&$sceneId){
 <div id="viewer-help"><b>ОСМОТРИТЕСЬ ВОКРУГ</b><span>Перетаскивайте изображение или выберите режим VR</span></div>
 <div id="controls">
 <?php if(!$embedded):?><button id="offline-save" type="button" title="Сохранить панораму для просмотра без интернета">↓ OFFLINE</button><?php endif;?>
-<button id="scene-description" type="button">ⓘ Описание</button><button id="gyro">GYRO</button><button id="cardboard" type="button" title="Ручной Cardboard без QR-кода">CARDBOARD</button><button id="vr">VR</button><button id="full">⛶</button></div>
+<button id="scene-description" type="button">ⓘ Описание</button><button id="gyro">GYRO</button><button id="vr">VR</button><button id="full">⛶</button></div>
 <dialog id="scene-description-dialog" style="width:min(90vw,720px);max-height:80vh;background:#071824;color:white;border:1px solid #36738d;border-radius:14px;padding:20px"><button type="button" id="scene-description-close" style="float:right">×</button><h2></h2><div style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6"></div></dialog><div id="hotspot-modal"><button id="hotspot-close">×</button><small id="hotspot-modal-type"></small><h2 id="hotspot-modal-title"></h2><div id="hotspot-modal-content"></div></div><div id="reticle"><i></i></div>
 <script src="/assets/vendor/webvr/webvr-polyfill.min.js"></script>
 <script>window.__miniVRPolyfill=window.WebVRPolyfill?new window.WebVRPolyfill({ROTATE_INSTRUCTIONS_DISABLED:true,PROVIDE_MOBILE_VRDISPLAY:true}):null;</script>
