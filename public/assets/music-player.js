@@ -6,19 +6,17 @@ if(!tracks.length)return;
 const KEY='minivr:music:v2',title=root.querySelector('.music-title'),artist=root.querySelector('.music-artist'),toggle=root.querySelector('.music-toggle');
 // Voice-over belongs to a tour scene. Keep music playing, just duck its level.
 let normalVolume=audio.volume;
-const list=root.querySelector(".music-list"),volume=root.querySelector(".music-volume");
-if(list)tracks.forEach((t,i)=>list.add(new Option(t.title,i)));
+const volume=root.querySelector(".music-volume");
 let voiceActive=!!window.__minivrVoiceActive;
 function applyNarrationDucking(active){voiceActive=active;audio.volume=active?normalVolume*.18:normalVolume}
 volume?.addEventListener("input",()=>{normalVolume=Number(volume.value)/100;applyNarrationDucking(voiceActive)});
-list?.addEventListener("change",()=>load(Number(list.value),true));
 applyNarrationDucking(!!window.__minivrVoiceActive);
 window.addEventListener('minivr:narration-active',event=>applyNarrationDucking(!!event.detail?.active));
 let index=0,wantsPlay=false,restoring=false;
 let state={};try{state=JSON.parse(sessionStorage.getItem(KEY)||'{}')}catch(e){}
 index=Math.max(0,tracks.findIndex(t=>t.file_path===state.file_path));if(index<0)index=0;
 function save(){try{sessionStorage.setItem(KEY,JSON.stringify({file_path:tracks[index].file_path,time:audio.currentTime||0,playing:!audio.paused||wantsPlay,updated:Date.now()}))}catch(e){}}
-function load(i,play=false,time=0){index=(i+tracks.length)%tracks.length;audio.src=tracks[index].file_path;if(list)list.value=String(index);title.textContent=tracks[index].title;artist.textContent=tracks[index].artist||'MiniVR';wantsPlay=play;if(time>0){audio.addEventListener('loadedmetadata',function seek(){audio.removeEventListener('loadedmetadata',seek);if(Number.isFinite(audio.duration))audio.currentTime=Math.min(time,Math.max(0,audio.duration-.25))},{once:true})}if(play)audio.play().catch(()=>{toggle.textContent='▶'});save()}
+function load(i,play=false,time=0){index=(i+tracks.length)%tracks.length;audio.src=tracks[index].file_path;title.textContent=tracks[index].title;title.title=tracks[index].title;artist.textContent=tracks[index].artist||'MiniVR';wantsPlay=play;if(time>0){audio.addEventListener('loadedmetadata',function seek(){audio.removeEventListener('loadedmetadata',seek);if(Number.isFinite(audio.duration))audio.currentTime=Math.min(time,Math.max(0,audio.duration-.25))},{once:true})}if(play)audio.play().catch(()=>{toggle.textContent='▶'});save()}
 toggle.addEventListener('click',()=>{if(audio.paused){wantsPlay=true;audio.play().catch(()=>{})}else{wantsPlay=false;audio.pause()}save()});
 root.querySelector('.music-prev').addEventListener('click',()=>load(index-1,true));
 root.querySelector('.music-next').addEventListener('click',()=>load(index+1,true));
