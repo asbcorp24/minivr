@@ -13,7 +13,7 @@ function adminPanoramaPage(PDO $db,array $input):array {
     if(!in_array($stereo,['mono','sbs','tb'],true))$stereo='';
     $tag=max(0,(int)$str('tag'));
     $limit=(int)$str('limit','25');if(!in_array($limit,[10,25,50,100],true))$limit=25;
-    $sorts=['new'=>'p.id DESC','old'=>'p.id ASC','name'=>'p.title COLLATE NOCASE ASC,p.id ASC','name_desc'=>'p.title COLLATE NOCASE DESC,p.id DESC','published'=>'p.published DESC,p.id DESC','projection'=>'p.projection ASC,p.id DESC'];
+    $sorts=['new'=>'p.id DESC','old'=>'p.id ASC','name'=>'p.title COLLATE NOCASE ASC,p.id ASC','name_desc'=>'p.title COLLATE NOCASE DESC,p.id DESC','published'=>'p.published DESC,p.id DESC','projection'=>'p.projection ASC,p.id DESC','resolution_asc'=>'minivr_pixels(p.image) IS NULL,minivr_pixels(p.image) ASC,p.id ASC','resolution_desc'=>'minivr_pixels(p.image) IS NULL,minivr_pixels(p.image) DESC,p.id DESC','width_asc'=>'minivr_width(p.image) IS NULL,minivr_width(p.image) ASC,p.id ASC','width_desc'=>'minivr_width(p.image) IS NULL,minivr_width(p.image) DESC,p.id DESC','bytes_asc'=>'minivr_bytes(p.image) IS NULL,minivr_bytes(p.image) ASC,p.id ASC','bytes_desc'=>'minivr_bytes(p.image) IS NULL,minivr_bytes(p.image) DESC,p.id DESC'];
     $sort=$str('sort','new');if(!isset($sorts[$sort]))$sort='new';
     // SQLite NOCASE is ASCII-only. Register a UTF-8 fold when the host supports it,
     // with a Cyrillic fallback that does not require mbstring.
@@ -23,6 +23,22 @@ function adminPanoramaPage(PDO $db,array $input):array {
         return strtolower(strtr($s,array_combine(preg_split('//u','АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ',-1,PREG_SPLIT_NO_EMPTY),preg_split('//u','абвгдеёжзийклмнопрстуфхцчшщъыьэюя',-1,PREG_SPLIT_NO_EMPTY))));
     };
     $db->sqliteCreateFunction('minivr_fold',$fold,1);
+    $cache=[];
+    $info=static function($url)use(&$cache):array{
+        $url=(string)$url;
+        if(array_key_exists($url,$cache))return $cache[$url];
+        $out=['width'=>null,'pixels'=>null,'bytes'=>null];
+        if(defined('UPLOAD_DIR')&&preg_match('~^/uploads/([a-zA-Z0-9_-]+\\.(?:jpg|jpeg|png|webp))$~iD',$url,$m)){
+            $file=UPLOAD_DIR.'/'.$m[1];
+            if(is_file($file)&&!is_link($file)){
+                $size=@getimagesize($file);$bytes=@filesize($file);
+                if($size&&$size[0]>0&&$size[1]>0){$out['width']=(int)$size[0];$out['pixels']=(int)$size[0]*(int)$size[1];}
+                if($bytes!==false)$out['bytes']=$bytes;
+            }
+        }
+        return $cache[$url]=$out;
+    };
+    foreach(['pixels','width','bytes'] as $field)$db->sqliteCreateFunction('minivr_'.$field,static fn($url)=>$info($url)[$field],1);
     $sorts['name']='minivr_fold(p.title) ASC,p.id ASC';$sorts['name_desc']='minivr_fold(p.title) DESC,p.id DESC';
     $where=[];$args=[];
     if($q!==''){
