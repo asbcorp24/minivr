@@ -19,7 +19,7 @@ body{margin:0;background:#091923;color:#e7f5fa;font:16px system-ui;overflow:auto
 <?php if($error):?><p role="alert"><?=$e($error)?></p><?php endif;?>
 <form method="post"><?php groupFields('create');?><label>Название новой группы<input name="name" required maxlength="100"></label><button>Создать группу</button></form>
 <?php foreach($groups as $g):$id=(int)$g['id'];$members=groupQuery($db,"SELECT u.id,u.username,u.display_name FROM teaching_members m JOIN users u ON u.id=m.student_id WHERE m.group_id=? AND u.role='student' ORDER BY u.display_name",[$id])->fetchAll();?>
-<section><h2><?=$e($g['name'])?> · <?=count($members)?> учащихся</h2>
+<section><h2><?=$e($g['name'])?> · <?=count($members)?> учащихся</h2><a href="/classroom.php?group=<?=$id?>">Управлять экскурсией группы →</a>
 <form method="post"><?php groupFields('rename',$id);?><input aria-label="Название группы" name="name" required value="<?=$e($g['name'])?>"><button>Переименовать</button></form>
 <form method="post" onsubmit="return confirm('Удалить группу? Аккаунты учащихся сохранятся.')"><?php groupFields('delete',$id);?><button>Удалить группу</button></form>
 <details><summary>Зарегистрировать учащегося</summary><form method="post"><?php groupFields('register',$id);?>
