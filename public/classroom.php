@@ -1,7 +1,7 @@
 <?php
-require_once __DIR__.'/../src/group-lessons.php';
+require_once __DIR__.'/../src/classroom-voice.php';
 $u=authRequire(['teacher','admin','student']);header('Cache-Control: private, no-store');
-$db=db();lessonSchema($db);$id=(int)($_GET['group']??0);$teacher=$u['role']!=='student';
+$db=db();lessonSchema($db);voiceSchema($db);$id=(int)($_GET['group']??0);$teacher=$u['role']!=='student';
 if(!$id){
     $groups=$teacher?groupQuery($db,'SELECT * FROM teaching_groups WHERE owner_id=? OR ?=1 ORDER BY name',[$u['id'],(int)($u['role']==='admin')])->fetchAll():groupQuery($db,'SELECT g.* FROM teaching_groups g JOIN teaching_members m ON m.group_id=g.id WHERE m.student_id=? ORDER BY g.name',[$u['id']])->fetchAll();
 }else{
@@ -43,7 +43,7 @@ $csrf=authCsrf();session_write_close();
 #panel #scene-list label{grid-template-columns:minmax(0,1fr) 58px;gap:4px}
 #panel #scene-list button{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #panel #scene-list input{width:100%;min-width:0}
-#preview[hidden]{display:none}
+#preview[hidden]{display:none}#voice-record[aria-pressed=true],#voice-hold[aria-pressed=true]{background:#8c303b!important;border-color:#ff9b9b!important}#voice-status{font-size:11px;color:#a9dce7;max-width:180px;overflow-wrap:anywhere}#voice-hold{touch-action:none}
 @media(max-width:760px){#teacher-toolbar{gap:3px;padding:3px}#teacher-toolbar .toolset{gap:2px;padding-right:3px}#teacher-toolbar button,#teacher-toolbar .tool-check{padding:4px;min-height:32px}#teacher-toolbar #scene-position{max-width:100px}#teacher-toolbar input[type=range]{width:48px}}
 /* Standalone group picker uses the same compact visual language as groups.php. */
 body.picker-page{background:#091923;color:#e7f5fa;color-scheme:dark;min-height:100dvh}
@@ -96,9 +96,9 @@ body.picker-page{background:#091923;color:#e7f5fa;color-scheme:dark;min-height:1
 </div><div class="toolset scene-nav"><button id="prev" title="Предыдущая панорама">‹</button><span id="scene-position" title="Текущая панорама">—</span><button id="next" title="Следующая панорама">›</button><span id="clock"></span></div>
 <div class="toolset"><label class="tool-check" title="Включить аудиогид"><input type="checkbox" id="audio">♫ Аудио</label><button id="send-view" title="Направить взгляд группы">◎ Взгляд</button><label class="tool-check" title="Непрерывно синхронизировать взгляд"><input type="checkbox" id="follow">Связь</label><button id="release" title="Свободный взгляд">Свободно</button></div>
 <div class="toolset"><button id="ink-mode" aria-pressed="false" title="Рисование на сфере">✎ Кисть</button><input id="ink-color" type="color" value="#ff4040" aria-label="Цвет кисти" title="Цвет кисти"><input id="ink-width" type="range" min="0.1" max="3" step="0.1" value="0.5" aria-label="Толщина кисти" title="Толщина кисти"><button id="ink-undo" title="Отменить последний штрих">↶</button><button id="ink-clear" title="Очистить рисунок">⌫</button></div>
-<div class="toolset options"><label class="tool-check" title="Скрыть интерфейс учащихся"><input type="checkbox" id="hide">Без меню</label><label class="tool-check" title="Запросить Cardboard учащимся"><input type="checkbox" id="cardboard">Cardboard</label><button id="local-vr" title="VR преподавателя">VR</button></div>
+<div class="toolset"><button id="voice-record" title="Нажмите для записи, затем для отправки">🎙 Голос</button><button id="voice-hold" title="Удерживайте для записи, отпустите для отправки">Говорить</button><span id="voice-status" aria-live="polite"></span></div><div class="toolset options"><label class="tool-check" title="Скрыть интерфейс учащихся"><input type="checkbox" id="hide">Без меню</label><label class="tool-check" title="Запросить Cardboard учащимся"><input type="checkbox" id="cardboard">Cardboard</label><button id="local-vr" title="VR преподавателя">VR</button></div>
 </div>
 <aside id="panel" hidden><div class="panel-heading"><strong>Маршрут экскурсии</strong><button id="panel-close" aria-label="Закрыть маршрут">×</button></div><label class="tour-picker">Экскурсия<select id="tour"><option value="">Выберите</option><?php foreach($tours as $t):?><option value="<?=(int)$t['id']?>"><?=authEscape($t['title'])?></option><?php endforeach;?></select></label><button id="assign">Назначить группе</button><div class="panel-heading"><strong>Панорамы</strong><small>сек. · 0 = вручную</small></div><div id="scene-list"></div><button id="durations">Сохранить длительности</button></aside>
 <?php endif;?>
-<section id="screen"><div id="notice">Ожидание экскурсии…</div><iframe id="preview" title="Панорама экскурсии" allow="fullscreen; xr-spatial-tracking; gyroscope; accelerometer; autoplay" hidden></iframe></section></div>
+<section id="screen"><?php if(!$teacher):?><button id="voice-unlock" hidden style="position:absolute;z-index:4;bottom:12px;left:12px">Включить голос преподавателя</button><?php endif;?><div id="notice">Ожидание экскурсии…</div><iframe id="preview" title="Панорама экскурсии" allow="fullscreen; xr-spatial-tracking; gyroscope; accelerometer; autoplay" hidden></iframe></section></div>
 <script type="application/json" id="classroom-config"><?=json_encode(['group'=>$id,'teacher'=>$teacher,'csrf'=>$csrf],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?></script><script type="module" src="/assets/classroom.js?v=<?=filemtime(__DIR__.'/assets/classroom.js')?>"></script><?php endif;?></body></html>
