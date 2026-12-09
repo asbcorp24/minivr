@@ -26,6 +26,61 @@ object QuestBridge {
     @JvmStatic fun editorSaveState():Int=if(!BuildConfig.DEPTH_EDITOR)0 else if(QuestDepthEditor.saving)0 else QuestDepthEditor.saveResult
 
     private const val BASE = "https://vr.specdpo.ru/"
+    @Volatile private var disk:NativeMediaCache?=null
+    @Volatile private var appContext:Context?=null
+    private val preloadWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val preloadEpoch=java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var preloadKey=""
+    @Volatile private var preloadStatus=""
+    @Synchronized private fun cache(context:Context):NativeMediaCache{
+        disk?.let{return it}
+        val app=context.applicationContext;appContext=app
+        val prefs=app.getSharedPreferences("media_cache",Context.MODE_PRIVATE)
+        return NativeMediaCache(File(app.filesDir,"minivr-media")){prefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT)}.also{disk=it}
+    }
+    private fun cachedFile(context:Context,path:String):File {
+        val url=URL(URL(BASE),path).toString()
+        return cache(context).get(url){it.writeBytes(get(URL(url)))}
+    }
+    private fun prefetchTour(context:Context,index:Int,scene:Int){
+        if(BuildConfig.DEPTH_EDITOR)return
+        val id=tourIds().getOrNull(index)?:return
+        val key="$id"
+        if(preloadKey==key)return
+        preloadKey=key;val epoch=preloadEpoch.incrementAndGet()
+        preloadWorker.execute{
+            val cancelled={epoch!=preloadEpoch.get()||Thread.currentThread().isInterrupted}
+            try{
+                if(cancelled())return@execute
+                val data=tourJson(id)
+                val rows=data.optJSONArray("scenes")?:return@execute
+                val order=(0 until rows.length()).mapNotNull{tourScene(index,scene+it)?.second}
+                val resources=order.map{row->
+                    val paths=mutableListOf<String>()
+                    val manifest=row.optString("tiles_manifest")
+                    val low=if(manifest.isNotBlank()&&manifest!="null")runCatching{
+                        val m=JSONObject(get(URL(URL(BASE),manifest)).toString(Charsets.UTF_8))
+                        val levels=m.getJSONArray("levels")
+                        (0 until levels.length()).map{levels.getJSONObject(it)}.filter{it.optInt("width")<=8192}.minByOrNull{it.optInt("width")}
+                    }.getOrNull() else null
+                    if(low!=null){
+                        val prefix=manifest.substringBeforeLast('/')
+                        for(y in 0 until low.optInt("rows").coerceIn(0,128))for(x in 0 until low.optInt("cols").coerceIn(0,256))paths.add("$prefix/${low.optInt("level")}/${x}_${y}.jpg")
+                    }else paths.add(row.optString("image"))
+                    paths.add(row.optString("scene_audio"));paths.add(row.optJSONObject("effects")?.optString("parallaxDepth").orEmpty())
+                    paths.filter{it.isNotBlank()&&it!="null"}.map{URL(URL(BASE),it).toString()}.distinct()
+                }
+                if(cancelled())return@execute
+                val c=cache(context);c.pin(resources.flatten())
+                for((i,paths) in resources.withIndex()){
+                    for(path in paths){if(cancelled())return@execute;c.download(path,cancelled)}
+                    preloadStatus="Кэш: ${i+1}/${resources.size}";menuRevision.incrementAndGet()
+                }
+            }catch(e:Exception){if(!cancelled()){preloadKey="";preloadStatus="Кэш: неполный";menuRevision.incrementAndGet()}}
+        }
+    }
+    private fun cancelPrefetch(){preloadEpoch.incrementAndGet();preloadKey="";preloadStatus="";disk?.pin(emptyList())}
+
     @Volatile private var lastLoadError = ""
     @Volatile private var catalogSnapshot: JSONObject? = null
     @Volatile private var catalogStatus = "Загрузка каталога…"
@@ -42,7 +97,7 @@ object QuestBridge {
                 catalogSnapshot = data
                 menuRevision.incrementAndGet()
                 cachedPanoramaIds = null; cachedTourIds = null
-                if(BuildConfig.DEPTH_EDITOR)panoramaDetails.clear()
+                panoramaDetails.clear();tourDetails.clear();cancelPrefetch()
                 lastLoadError = ""
                 android.util.Log.i("MiniVRQuest", "Catalogue loaded: panoramas=${data.optJSONArray("panoramas")?.length()}, tours=${data.optJSONArray("tours")?.length()}")
                 catalogStatus = "Каталог загружен"
@@ -204,18 +259,7 @@ object QuestBridge {
     }
 
     private fun downloadBitmap(context: Context, path: String, cacheName: String): Bitmap? {
-        val cached = File(context.cacheDir, cacheName)
-        if (!cached.exists() || cached.length() == 0L) {
-            val bytes = get(URL(URL(BASE), path))
-            val temp = File.createTempFile("quest-media-", ".part", context.cacheDir)
-            try {
-                temp.writeBytes(bytes)
-                if (!temp.renameTo(cached)) {
-                    cached.delete()
-                    check(temp.renameTo(cached)) { "Cannot cache media" }
-                }
-            } finally { temp.delete() }
-        }
+        val cached = cachedFile(context,path)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(cached.absolutePath, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -304,6 +348,8 @@ object QuestBridge {
         synchronized(mediaLock){prepared?.image?.recycle();prepared?.depth?.recycle();prepared=null;depthReady=false}
         lastLoadError="Загрузка панорамы…";depthStatus="3D: загрузка";sceneStrength=.75f;sceneNonlinear=.5f
         val app=context.applicationContext
+        cache(app)
+        if(tour)prefetchTour(app,index,scene) else cancelPrefetch()
         mediaWorkers.execute {
             sceneToken.set(token)
             var shown=false
@@ -615,18 +661,7 @@ object QuestBridge {
         if (!effects.optBoolean("parallaxEnabled", false)) return null
         val path = effects.optString("parallaxDepth")
         if (path.isBlank() || path == "null") return null
-        val cached = File(context.cacheDir, "quest-depth-$id.png")
-        if (!cached.exists() || cached.length() == 0L) {
-            val bytes = get(URL(URL(BASE), path))
-            val temp = File.createTempFile("quest-depth-", ".part", context.cacheDir)
-            try {
-                temp.writeBytes(bytes)
-                if (!temp.renameTo(cached)) {
-                    cached.delete()
-                    check(temp.renameTo(cached)) { "Cannot cache depth map" }
-                }
-            } finally { temp.delete() }
-        }
+        val cached=cachedFile(context,path)
         val source = BitmapFactory.decodeFile(cached.absolutePath) ?: return null
         return prepareDepthBitmap(source)
     }
@@ -682,7 +717,7 @@ object QuestBridge {
     private var menuVersion=0
     @Volatile private var deliveredGeometry=0
     @JvmStatic fun menuContentStamp():String =
-        "${menuRevision.get()}|${catalogStatus}|${depthStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
+        "${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
     @JvmStatic fun requestMenuBitmap(context:Context,selected:Int,tour:Boolean){
         synchronized(menuLock){
             menuRequested=MenuRequest(context.applicationContext,selected,tour,++menuVersion)
@@ -944,24 +979,7 @@ object QuestBridge {
         if (ids.isEmpty()) return null
         val index = ((requestedIndex % ids.size) + ids.size) % ids.size
         val id = ids[index]
-        val cached = File(context.cacheDir, "quest-panorama-$id.jpg")
-        if (!cached.exists() || cached.length() == 0L) {
-            val detailBytes = get(URL(BASE + "api/mobile.php?action=panorama&id=$id"))
-            val detail = JSONObject(detailBytes.toString(Charsets.UTF_8)).getJSONObject("panorama")
-            val image = detail.getString("image")
-            val imageUrl = URL(URL(BASE), image)
-            val bytes = get(imageUrl)
-            val temp = File.createTempFile("quest-panorama-", ".part", context.cacheDir)
-            try {
-                temp.writeBytes(bytes)
-                if (!temp.renameTo(cached)) {
-                    cached.delete()
-                    check(temp.renameTo(cached)) { "Cannot cache panorama" }
-                }
-            } finally {
-                temp.delete()
-            }
-        }
+        val cached=cachedFile(context,panoramaJson(id).getString("image"))
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(cached.absolutePath, bounds)
         var sample = 1
