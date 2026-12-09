@@ -49,7 +49,58 @@ class MainActivity : Activity(), SensorEventListener {
     private val ui = Handler(Looper.getMainLooper())
     private val api by lazy { MiniVrApi(BuildConfig.API_BASE, File(filesDir, "minivr-media")) }
     private val music by lazy { NativeMusicPlayer { api.url(it) } }
-    private val audio by lazy { NativeAudioGuide({ api.url(it) }) { music.duck(it) } }
+    private val audio by lazy { NativeAudioGuide({ api.url(it) }) { guideSpeaking=it;music.duck(it||teacherSpeaking) } }
+    private val student by lazy { StudentSession(BuildConfig.API_BASE, applicationContext) }
+    private var signedIn=false
+    private var groupId=0
+    private var groupEpoch=0
+    private var foreground=false
+    private var pollBusy=false
+    private var lessonState:JSONObject?=null
+    private var lessonKey=""
+    private var requestedScene=0
+    private var loadedLessonTour=0
+    private var classroomLoading=false
+    private var inkSignature=""
+    private var viewStamp=""
+    private var viewMotion:FloatArray?=null
+    private var viewStart=0L
+    private var viewDuration=800f
+    private var teacherSpeaking=false
+    private var guideSpeaking=false
+    private var voiceBusy=false
+    private var voiceEpoch=0
+    private var voicePlayer:android.media.MediaPlayer?=null
+    private var voiceFile:File?=null
+    private val voiceSeen=mutableSetOf<Long>()
+    private val voiceQueue=java.util.ArrayDeque<Long>()
+    private lateinit var classroomCover:LinearLayout
+    private lateinit var classroomLabel:TextView
+    private lateinit var groupButton:Button
+    private val classroomPoll=object:Runnable{
+        override fun run(){
+            if(!foreground||groupId==0)return
+            if(!pollBusy){
+                pollBusy=true
+                val epoch=groupEpoch;val id=groupId
+                thread(name="MiniVR-classroom"){
+                    val result=runCatching{student.poll(id)}
+                    runOnUiThread{
+                        if(epoch!=groupEpoch)return@runOnUiThread
+                        pollBusy=false
+                        if(!foreground)return@runOnUiThread
+                        result.onSuccess{applyLesson(it)}.onFailure{
+                            stopVoice(false);audio.pause();classroomCover.visibility=View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
+                            if(it is StudentSession.Failure&&(it.code==401||it.code==403)){
+                                leaveClassroom();signedIn=false;student.forget();showStudentLogin()
+                            }
+                        }
+                    }
+                }
+            }
+            ui.postDelayed(this,750)
+        }
+    }
     private val generation = AtomicInteger()
     private var catalog: List<CatalogEntry> = emptyList()
     private var tour: TourEntry? = null
@@ -104,7 +155,8 @@ class MainActivity : Activity(), SensorEventListener {
             val dt = ((now - rotationClock).coerceIn(0L, 100L)) / 1000f
             rotationClock = now
             val scene = current
-            val time=audio.sceneTime()
+            tickClassroomView(now)
+            val time=if(groupId==0)audio.sceneTime() else null
             val pose=if(scene!=null&&time!=null&&!gyro) sampleCameraTrack(scene,time) else null
             if(pose!=null&&rotationReady){
                 val prev=lastCameraPose?:floatArrayOf(scene?.startYaw?:0f,scene?.startPitch?:0f,scene?.startFov?:75f)
@@ -113,7 +165,7 @@ class MainActivity : Activity(), SensorEventListener {
                 renderer.fieldOfView=(renderer.fieldOfView+pose[2]-prev[2]).coerceIn(30f,95f)
                 lastCameraPose=pose
             }
-            if (rotationReady && scene != null && scene.projection == "360" &&
+            if (groupId==0 && rotationReady && scene != null && scene.projection == "360" &&
                 scene.stereo == "mono" && !gyro && !touchingPanorama) {
                 val fx = scene.effects
                 val speed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
@@ -235,7 +287,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         topRow.addView(musicButton, LinearLayout.LayoutParams(-2, dp(46)))
         topRow.addView(button("ⓘ") { showDescription() }, LinearLayout.LayoutParams(dp(42), dp(46)))
-        topRow.addView(button("☰ МАТЕРИАЛЫ") { openCatalog() }.apply {
+        groupButton=button("Группы") { showStudentGroups() }
+        topRow.addView(groupButton, LinearLayout.LayoutParams(-2, dp(46)))
+        topRow.addView(button("☰ МАТЕРИАЛЫ") { if(groupId==0)openCatalog() }.apply {
             textSize = 10.5f
             setPadding(dp(7), 0, dp(7), 0)
         }, LinearLayout.LayoutParams(-2, dp(46)))
@@ -292,8 +346,195 @@ class MainActivity : Activity(), SensorEventListener {
             topMargin = dp(10)
             rightMargin = dp(10)
         })
+        classroomCover=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setBackgroundColor(0xff091923.toInt());setPadding(dp(24),dp(24),dp(24),dp(24))}
+        classroomLabel=TextView(this).apply{setTextColor(Color.WHITE);textSize=18f;gravity=Gravity.CENTER;text="Вход учащегося"}
+        classroomCover.addView(classroomLabel)
+        classroomCover.addView(button("Выбрать группу") { if(signedIn)showStudentGroups() else showStudentLogin() })
+        classroomCover.addView(button("Выйти из аккаунта") { logoutStudent() })
+        root.addView(classroomCover,FrameLayout.LayoutParams(-1,-1))
         setContentView(root)
-        openCatalog()
+        restoreStudentLogin()
+    }
+
+    private fun restoreStudentLogin(){
+        if(!student.hasLogin()){showStudentLogin();return}
+        signedIn=true;classroomLabel.text="Восстановление входа…";showStudentGroups()
+    }
+
+    private fun showStudentLogin(){
+        if(isFinishing||isDestroyed)return
+        classroomCover.visibility=View.VISIBLE;classroomLabel.text="Вход учащегося"
+        val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),0,dp(20),0)}
+        val user=android.widget.EditText(this).apply{hint="Логин";isSingleLine=true}
+        val pass=android.widget.EditText(this).apply{hint="Пароль";inputType=129;isSingleLine=true}
+        form.addView(user);form.addView(pass)
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("MiniVR — учащийся").setView(form).setCancelable(false)
+            .setNegativeButton("Закрыть"){_,_->finish()}.setPositiveButton("Войти",null).create()
+        dialog.setOnShowListener{
+            val login=dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            login.setOnClickListener{
+                val name=user.text.toString().trim();val password=pass.text.toString()
+                if(name.isBlank()||password.isBlank()){pass.error="Введите логин и пароль";return@setOnClickListener}
+                login.isEnabled=false
+                thread(name="MiniVR-login"){
+                    val result=runCatching{student.login(name,password)}
+                    runOnUiThread{
+                        if(isDestroyed||isFinishing)return@runOnUiThread
+                        login.isEnabled=true
+                        result.onSuccess{signedIn=true;pass.text.clear();dialog.dismiss();presentGroups(it)}
+                            .onFailure{pass.error=it.message?:"Ошибка входа"}
+                    }
+                }
+            }
+        };dialog.show()
+    }
+    private fun showStudentGroups(){
+        if(!signedIn){showStudentLogin();return}
+        val epoch=groupEpoch
+        thread(name="MiniVR-groups"){
+            val result=runCatching{student.groups()}
+            runOnUiThread{
+                if(isDestroyed||isFinishing||epoch!=groupEpoch)return@runOnUiThread
+                result.onSuccess{presentGroups(it)}.onFailure{notifyUser(it.message?:"Ошибка групп");if(it is StudentSession.Failure&&it.code==401){leaveClassroom();signedIn=false;showStudentLogin()}}
+            }
+        }
+    }
+    private fun presentGroups(data:JSONObject){
+        val groups=data.optJSONArray("groups")?:org.json.JSONArray()
+        val labels=(0 until groups.length()).map{groups.getJSONObject(it).optString("name")}
+        android.app.AlertDialog.Builder(this).setTitle(data.optString("name")+" — учебные группы")
+            .setItems(labels.toTypedArray()){_,i->joinClassroom(groups.getJSONObject(i).getInt("id"),labels[i])}
+            .setPositiveButton("Самостоятельный просмотр"){_,_->leaveClassroom();classroomCover.visibility=View.GONE;openCatalog()}
+            .setNegativeButton("Выйти"){_,_->logoutStudent()}.show()
+        if(labels.isEmpty())classroomLabel.text="Вы пока не добавлены в учебную группу"
+    }
+    private fun logoutStudent(){
+        leaveClassroom();signedIn=false
+        thread(name="MiniVR-logout"){runCatching{student.logout()};runOnUiThread{showStudentLogin()}}
+    }
+    private fun joinClassroom(id:Int,name:String){
+        leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false
+        classroomCover.visibility=View.VISIBLE;classroomLabel.text="Группа: $name\nОжидание экскурсии…"
+        updateNavigationButtons();ui.post(classroomPoll)
+        thread(name="MiniVR-classroom-music"){
+            val tracks=runCatching{api.music()}.getOrDefault(emptyList())
+            runOnUiThread{if(groupId==id){music.setTracks(tracks);current?.effects?.optInt("musicTrackId",0)?.let{music.selectTrack(it)};updateMusicButton()}}
+        }
+    }
+    private fun leaveClassroom(){
+        groupEpoch++;groupId=0;pollBusy=false;ui.removeCallbacks(classroomPoll);generation.incrementAndGet()
+        cardboardRequested=false;lessonKey="";lessonState=null;requestedScene=0;loadedLessonTour=0;classroomLoading=false;viewMotion=null;viewStamp="";inkSignature=""
+        renderer.classroomInk.setStrokes(null);stopVoice(true);audio.stop();music.stop()
+        tour=null;current=null;index=-1;rotationReady=false;tileStreamer?.stop();tileStreamer=null;overlay.hotspots=emptyList()
+        if(renderer.cardboard)setCardboard(false)
+        topBar.visibility=View.VISIBLE;bottomBar.visibility=View.VISIBLE;classroomCover.visibility=View.VISIBLE
+        updateNavigationButtons()
+    }
+    private fun applyLesson(data:JSONObject){
+        val s=data.optJSONObject("state")
+        if(s==null||s.optString("status") !in listOf("running","paused")){
+            if(requestedScene!=0||classroomLoading){generation.incrementAndGet();classroomLoading=false;requestedScene=0;rotationReady=false;audio.stop();music.stop();tileStreamer?.stop();tileStreamer=null;renderer.classroomInk.setStrokes(null)}
+            lessonState=s;stopVoice(true);cardboardRequested=false;lessonKey="";loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature=""
+            if(renderer.cardboard)setCardboard(false)
+            classroomCover.visibility=View.VISIBLE;classroomLabel.text=if(s?.optString("status")=="finished")"Экскурсия завершена" else "Ожидание начала экскурсии…"
+            return
+        }
+        lessonState=s
+        val key=s.optString("lesson")
+        if(key!=lessonKey){lessonKey=key;requestedScene=0;loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature="";stopVoice(true);generation.incrementAndGet();classroomLoading=false}
+        val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?:return
+        val sceneId=scene.optInt("id");val tourId=s.optInt("tour")
+        if(sceneId!=requestedScene&&!classroomLoading){
+            requestedScene=sceneId;rotationReady=false;audio.stop();viewStamp="";viewMotion=null;inkSignature="";renderer.classroomInk.setStrokes(null);classroomLoading=true
+            val epoch=groupEpoch;val token=generation.incrementAndGet()
+            val cached=tour?.takeIf{loadedLessonTour==tourId}
+            classroomCover.visibility=View.VISIBLE;classroomLabel.text="Загрузка панорамы…"
+            thread(name="MiniVR-classroom-scene"){
+                val result=runCatching{cached?:api.tour(tourId)}
+                runOnUiThread{
+                    if(epoch!=groupEpoch||token!=generation.get())return@runOnUiThread
+                    classroomLoading=false
+                    result.onSuccess{loaded->
+                        val i=loaded.scenes.indexOfFirst{it.id==sceneId}
+                        if(i<0){requestedScene=0;classroomLabel.text="Панорама недоступна";return@onSuccess}
+                        tour=loaded;loadedLessonTour=tourId;index=i;displayScene(loaded.scenes[i],token)
+                    }.onFailure{requestedScene=0;classroomLabel.text="Ошибка загрузки: "+it.message}
+                }
+            }
+        }
+        if(rotationReady&&current?.id==sceneId&&!classroomLoading)applyClassroomSettings()
+        val now=data.optLong("now")
+        val list=data.optJSONArray("voice")
+        if(list!=null)for(i in 0 until list.length()){
+            val v=list.optJSONObject(i)?:continue;val id=v.optLong("id")
+            if(id>0&&voiceSeen.add(id)&&now-v.optLong("created")<=120000)voiceQueue.add(id)
+        }
+        pumpVoice()
+    }
+    private var cardboardRequested=false
+    private fun applyClassroomSettings(){
+        val s=lessonState?:return
+        if(s.optString("status") !in listOf("running","paused"))return
+        val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?:return
+        if(current?.id!=scene.optInt("id")||!rotationReady)return
+        classroomCover.visibility=View.GONE
+        val hide=s.optBoolean("hide")
+        topBar.visibility=if(hide||renderer.cardboard)View.GONE else View.VISIBLE
+        bottomBar.visibility=if(hide||renderer.cardboard)View.GONE else View.VISIBLE
+        audio.setPaused(!s.optBoolean("audio")||s.optString("status")!="running"||teacherSpeaking)
+        val vr=s.optBoolean("cardboard")
+        if(vr!=cardboardRequested){cardboardRequested=vr;if(vr&&!renderer.cardboard)setCardboard(true);if(!vr&&renderer.cardboard)setCardboard(false)}
+        val ink=s.optJSONObject("ink")?.optJSONArray(current!!.id.toString())
+        val sig=ink?.toString().orEmpty()
+        if(sig!=inkSignature){inkSignature=sig;renderer.classroomInk.setStrokes(ink)}
+        val v=s.optJSONObject("view")
+        if(v==null){viewStamp="";viewMotion=null}
+        else if(v.optString("stamp")!=viewStamp){
+            viewStamp=v.optString("stamp")
+            val dy=(((v.optDouble("yaw").toFloat()-renderer.yaw+180f)%360f+360f)%360f)-180f
+            val dp=v.optDouble("pitch").toFloat()-renderer.pitch
+            viewMotion=floatArrayOf(renderer.yaw,renderer.pitch,renderer.fieldOfView,dy,dp,v.optDouble("fov",75.0).toFloat())
+            viewStart=android.os.SystemClock.uptimeMillis()
+            viewDuration=(450f+6f*kotlin.math.sqrt(dy*dy+dp*dp)).coerceIn(450f,1600f)
+        }
+    }
+    private fun tickClassroomView(now:Long){
+        val m=viewMotion?:return
+        val t=((now-viewStart).toFloat()/viewDuration).coerceIn(0f,1f);val e=t*t*(3-2*t)
+        renderer.yaw=m[0]+m[3]*e;renderer.pitch=m[1]+m[4]*e;renderer.fieldOfView=m[2]+(m[5]-m[2])*e
+        if(gyro){baseline=filteredGyro;baselineView=Pair(renderer.yaw,renderer.pitch)}
+        if(t>=1f)viewMotion=null
+    }
+    private fun stopVoice(clear:Boolean){
+        voiceEpoch++;voiceBusy=false
+        voicePlayer?.release();voicePlayer=null;voiceFile?.delete();voiceFile=null
+        voiceQueue.clear();if(clear)voiceSeen.clear()
+        teacherSpeaking=false;music.duck(guideSpeaking)
+    }
+    private fun pumpVoice(){
+        if(!foreground||groupId==0||voiceBusy||voiceQueue.isEmpty())return
+        val id=voiceQueue.removeFirst();val epoch=voiceEpoch;val group=groupId
+        voiceBusy=true
+        thread(name="MiniVR-teacher-voice"){
+            val result=runCatching{student.downloadVoice(group,id,cacheDir)}
+            runOnUiThread{
+                if(epoch!=voiceEpoch||!foreground||group!=groupId){result.getOrNull()?.delete();return@runOnUiThread}
+                result.onSuccess{file->
+                    voiceFile=file
+                    val player=android.media.MediaPlayer();voicePlayer=player
+                    fun done(){
+                        if(voicePlayer!==player)return
+                        player.release();voicePlayer=null;voiceFile?.delete();voiceFile=null;voiceBusy=false;teacherSpeaking=false
+                        music.duck(guideSpeaking);applyClassroomSettings();pumpVoice()
+                    }
+                    try{
+                        player.setDataSource(file.absolutePath)
+                        player.setOnPreparedListener{if(voicePlayer===player){teacherSpeaking=true;audio.pause();music.duck(true);runCatching{player.start()}.onFailure{done()}}}
+                        player.setOnCompletionListener{done()};player.setOnErrorListener{_,_,_->done();true};player.prepareAsync()
+                    }catch(_:Exception){done()}
+                }.onFailure{voiceBusy=false;pumpVoice()}
+            }
+        }
     }
 
     private fun updateMusicButton() {
@@ -330,6 +571,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun openCatalog() {
+        if(!signedIn||groupId!=0)return
         if (catalog.isEmpty()) loadCatalog() else showCatalogDialog()
     }
 
@@ -377,6 +619,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun openPanorama(id: Int, offline: Boolean = false) {
+        if(!signedIn||groupId!=0)return
         val token = generation.incrementAndGet()
         ui.removeCallbacks(nextScene)
         notifyUser("Загрузка панорамы…")
@@ -396,6 +639,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun openTour(id: Int) {
+        if(!signedIn||groupId!=0)return
         val token = generation.incrementAndGet()
         ui.removeCallbacks(nextScene)
         notifyUser("Загрузка экскурсии…")
@@ -481,6 +725,7 @@ class MainActivity : Activity(), SensorEventListener {
                     overlay.hotspots = stops
                     audio.enterScene(scene.audio)
                     narrationPaused = false
+                    if(groupId!=0){overlay.hotspots=emptyList();applyClassroomSettings()}
                     val trackId = scene.effects.optInt("musicTrackId", 0)
                     if (trackId > 0) music.selectTrack(trackId)
                     updateMusicButton()
@@ -537,6 +782,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun showLoadError(token: Int, error: Exception) {
+        if(groupId!=0&&token==generation.get())runOnUiThread{if(token==generation.get()){requestedScene=0;rotationReady=false;classroomLabel.text="Ошибка загрузки панорамы: "+error.message;classroomCover.visibility=View.VISIBLE}}
         runOnUiThread {
             if (token == generation.get()) notifyUser("Ошибка: ${error.message}")
         }
@@ -549,7 +795,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun updateNavigationButtons() {
         if (!::previousButton.isInitialized) return
-        val size = tour?.scenes?.size ?: 0
+        val size = if(groupId!=0)0 else tour?.scenes?.size ?: 0
         previousButton.isEnabled = size > 0 && index > 0
         nextButton.isEnabled = size > 0 && index < size - 1
         scenesButton.isEnabled = size > 0
@@ -604,7 +850,7 @@ class MainActivity : Activity(), SensorEventListener {
                 resetView()
             },
             option("Аудиогид", "Приостановить или продолжить речь", "🎙", "Звук",
-                enabled = { current != null }, active = { !narrationPaused }, toggle = true) {
+                enabled = { groupId==0 && current != null }, active = { !narrationPaused }, toggle = true) {
                 narrationPaused = audio.togglePause()
             },
             option("Музыка", "Воспроизведение / пауза", "♫", "Звук",
@@ -635,7 +881,7 @@ class MainActivity : Activity(), SensorEventListener {
                 showDescription()
             },
             option("Автомаршрут", "Автоматическая смена сцен", "↻", "Экскурсия",
-                enabled = { tour != null }, active = { autoplay }, toggle = true) {
+                enabled = { groupId==0 && tour != null }, active = { autoplay }, toggle = true) {
                 autoplay = !autoplay
                 ui.removeCallbacks(nextScene)
                 if (autoplay) current?.let { scheduleNext(it) }
@@ -644,12 +890,14 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun scheduleNext(scene: SceneEntry) {
+        if(groupId!=0)return
         val seconds = (scene.durationSeconds ?: scene.effects.optInt("tourDuration", 30))
         if (seconds > 0 && tour != null && index < (tour?.scenes?.lastIndex ?: 0))
             ui.postDelayed(nextScene, seconds.coerceIn(1, 3600) * 1000L)
     }
 
     private fun moveScene(direction: Int) {
+        if(groupId!=0)return
         val scenes = tour?.scenes ?: return
         val next = index + direction
         if (next in scenes.indices) {
@@ -659,6 +907,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun openScenes() {
+        if(groupId!=0)return
         val t = tour ?: return
         val items = t.scenes.mapIndexed { i, scene ->
             NativeMenuDialogs.Item(i, scene.title,
@@ -680,6 +929,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun onHotspot(h: HotspotEntry) {
+        if(groupId!=0)return
         when (h.type) {
             "scene" -> {
                 val t = tour ?: return
@@ -710,6 +960,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun openGuidedPoints() {
+        if(groupId!=0)return
         val scene = current ?: return
         val points = scene.guidedPoints
         if (points.length() == 0) {
@@ -855,8 +1106,8 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.cardboard = active
         requestedOrientation = if (active) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        topBar.visibility = if (active) View.GONE else View.VISIBLE
-        bottomBar.visibility = if (active) View.GONE else View.VISIBLE
+        topBar.visibility = if (active || (groupId!=0&&lessonState?.optBoolean("hide")==true)) View.GONE else View.VISIBLE
+        bottomBar.visibility = if (active || (groupId!=0&&lessonState?.optBoolean("hide")==true)) View.GONE else View.VISIBLE
         exitVr.visibility = if (active) View.VISIBLE else View.GONE
         if (active && !gyro) setGyro(true)
         overlay.visibility=if(active) View.GONE else View.VISIBLE
@@ -949,6 +1200,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     override fun onPause() {
+        foreground=false;ui.removeCallbacks(classroomPoll);stopVoice(false)
         ui.removeCallbacks(nextScene)
         ui.removeCallbacks(rotationTick)
         touchingPanorama = false
@@ -962,6 +1214,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onResume() {
         super.onResume()
+        foreground=true;if(groupId!=0){ui.removeCallbacks(classroomPoll);ui.post(classroomPoll)}
         music.resume()
         updateMusicButton()
         surface.onResume()
@@ -973,6 +1226,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (gyro) setGyro(true)
     }
     override fun onDestroy() {
+        foreground=false;groupEpoch++;ui.removeCallbacks(classroomPoll);stopVoice(true)
         generation.incrementAndGet()
         ui.removeCallbacks(rotationTick)
         tileStreamer?.stop()
@@ -986,6 +1240,7 @@ class MainActivity : Activity(), SensorEventListener {
     @Deprecated("Use system Back navigation")
     override fun onBackPressed() {
         if (renderer.cardboard) setCardboard(false)
+        else if (groupId!=0) { leaveClassroom();showStudentGroups() }
         else if (tour != null) { tour = null; index = -1; updateNavigationButtons(); openCatalog() }
         else super.onBackPressed()
     }
