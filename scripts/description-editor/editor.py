@@ -15,7 +15,7 @@ from PIL import Image, ImageTk
 
 MODEL = "oxw/saiga_yandexgpt_8b:q4_k_m"
 SYSTEM = """Ты автор увлекательных образовательных VR-экскурсий для школьников 12–17 лет.
-Пиши по-русски, связным живым научно-популярным языком. Цель — 2000 символов с пробелами (1800–2200).
+Пиши по-русски, связным живым научно-популярным языком. Ориентир — около 2000 символов с пробелами, но можно подробнее, если это необходимо для раскрытия темы.
 Объясни, что представляет собой предмет или явление, как оно устроено и работает,
 почему важно, приведи понятные аналогии, ключевые научные факты и интересные примеры.
 Адаптируй содержание к теме: история, биология, техника, искусство, космос и другие области.
@@ -24,47 +24,39 @@ SYSTEM = """Ты автор увлекательных образователь�
 Только готовый текст для чтения или озвучивания, разделенный на абзацы."""
 
 def generate(url, model, title, topic, emit):
-    prompt = f"Название: {title}\nТема и пожелания автора: {topic}\nНапиши около 2000 символов."
-    best = ""
-    for attempt in range(3):
-        emit("status", f"Генерация: попытка {attempt+1}/3")
-        payload = {"model": model, "stream": True, "keep_alive": "15m",
-                   "messages": [{"role":"system","content":SYSTEM},{"role":"user","content":prompt}],
-                   "options":{"temperature":0.55,"num_ctx":4096,"num_predict":1800}}
-        req = urllib.request.Request(url.rstrip("/")+"/api/chat",
-                 data=json.dumps(payload,ensure_ascii=False).encode(),
-                 headers={"Content-Type":"application/json"})
-        pieces = []
-        done = False
-        emit("clear", None)
-        with urllib.request.urlopen(req,timeout=600) as response:
-            for line in response:
-                if not line.strip():
-                    continue
-                item = json.loads(line)
-                if item.get("error"):
-                    raise RuntimeError(item["error"])
-                piece = item.get("message",{}).get("content","")
-                if piece:
-                    pieces.append(piece)
-                    emit("chunk",piece)
-                if item.get("done"):
-                    done = True
-                    break
-        if not done:
-            raise RuntimeError("Поток Ollama прерван")
-        result = re.sub(r"<think>.*?</think>", "", "".join(pieces), flags=re.S|re.I).strip()
-        result = re.sub(r"^\s*```(?:text|markdown)?\s*|\s*```\s*$","",result).strip()
-        if not result or re.search(r"<think>|[\u3400-\u9fff]",result,re.I):
-            continue
-        if not best or abs(len(result)-2000)<abs(len(best)-2000):
-            best = result
-        if 1800 <= len(result) <= 2200:
-            return result
-        prompt = f"Тема: {topic}\nНазвание: {title}\nПерепиши этот вариант ({len(result)} символов) до 2000 символов, сохрани факты:\n{result}"
-    if best:
-        return best
-    raise RuntimeError("Ollama не вернула подходящий текст")
+    prompt = f"Название: {title}\nТема и пожелания автора: {topic}\nНапиши около 2000 символов или подробнее, если это необходимо."
+    emit("status", "Генерация описания…")
+    payload = {"model": model, "stream": True, "keep_alive": "15m",
+               "messages": [{"role":"system","content":SYSTEM},{"role":"user","content":prompt}],
+               "options":{"temperature":0.55,"num_ctx":4096,"num_predict":1800}}
+    req = urllib.request.Request(url.rstrip("/")+"/api/chat",
+             data=json.dumps(payload,ensure_ascii=False).encode(),
+             headers={"Content-Type":"application/json"})
+    pieces = []
+    done = False
+    emit("clear", None)
+    with urllib.request.urlopen(req,timeout=600) as response:
+        for line in response:
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            if item.get("error"):
+                raise RuntimeError(item["error"])
+            piece = item.get("message",{}).get("content","")
+            if piece:
+                pieces.append(piece)
+                emit("chunk",piece)
+            if item.get("done"):
+                done = True
+                break
+    if not done:
+        raise RuntimeError("Поток Ollama прерван")
+    result = re.sub(r"<think>.*?</think>", "", "".join(pieces), flags=re.S|re.I).strip()
+    result = re.sub(r"^\s*```(?:text|markdown)?\s*|\s*```\s*$","",result).strip()
+    if not result or re.search(r"<think>|[\u3400-\u9fff]",result,re.I):
+        raise RuntimeError("Ollama не вернула подходящий текст")
+    return result
+
 
 class App(tk.Tk):
     def __init__(self):
