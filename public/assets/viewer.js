@@ -1,4 +1,4 @@
-import {createClassroomInk} from '/assets/classroom-ink.js';
+import {createClassroomInk} from '/assets/classroom-ink.js?v=2';
 import {imageQualityPolicy,configurePhotoTexture,installSharedPhoto} from '/assets/image-quality.js?v=1';
 import {layerOwners,fillLayer,cleanBackdrop} from '/assets/depth-occlusion-fill.js?v=1';
 import {adaptiveTopology,bandMeshData,refineDepthWithPhoto} from '/assets/adaptive-depth-mesh.js?v=1';
@@ -47,6 +47,7 @@ let sharedHybridPhoto=null;
 let hybridPhotoControls=[];
 const root=document.querySelector('#viewer');
 const classroom=Number(root.dataset.classroom||0);
+let classroomInkActive=false;
 let classroomAudio=false, classroomHidden=false, classroomTarget=null, classroomStamp=null, classroomGyroOffset=null;
 const immersiveLaunch=new URLSearchParams(location.search).get('immersive')==='1';
 if(immersiveLaunch){
@@ -1822,7 +1823,7 @@ function syncXREyes(){
   if(stereoMode!=='mono')eye.layers.enable(i===0?1:2);
  }
 }renderer.xr.addEventListener('sessionend',()=>{xrDebug.visible=false;hud.visible=cardboard;document.body.classList.remove('xr-presenting');document.querySelector('#controls').style.display='';document.querySelector('#top').style.display=''});
-renderer.domElement.addEventListener('pointermove',e=>{if(getViewerMode()!==ViewerMode.DESKTOP||down)return;const r=renderer.domElement.getBoundingClientRect(),p=new THREE.Vector2(((e.clientX-r.left)/r.width)*2-1,-((e.clientY-r.top)/r.height)*2+1);raycaster.setFromCamera(p,camera);const hit=raycaster.intersectObjects(hotspotObjects,false)[0]?.object||null;hoveredPortal=hit?.userData?.portal||null;hotspotObjects.forEach(o=>{const b=o.userData.baseScale||11,s=o===hit?b*1.23:b;o.scale.lerp(new THREE.Vector3(s,s,1),.18)});renderer.domElement.style.cursor=hit?'pointer':'grab'});
+renderer.domElement.addEventListener('pointermove',e=>{if(getViewerMode()!==ViewerMode.DESKTOP||down||classroomInkActive)return;const r=renderer.domElement.getBoundingClientRect(),p=new THREE.Vector2(((e.clientX-r.left)/r.width)*2-1,-((e.clientY-r.top)/r.height)*2+1);raycaster.setFromCamera(p,camera);const hit=raycaster.intersectObjects(hotspotObjects,false)[0]?.object||null;hoveredPortal=hit?.userData?.portal||null;hotspotObjects.forEach(o=>{const b=o.userData.baseScale||11,s=o===hit?b*1.23:b;o.scale.lerp(new THREE.Vector3(s,s,1),.18)});renderer.domElement.style.cursor=hit?'pointer':'grab'});
 function syncXRDebug(){return;if(!renderer.xr.isPresenting)return;xrDebugCube.rotation.x+=.014;xrDebugCube.rotation.y+=.02}
 function syncCardboardDebug(){return;if(!cardboard)return;camera.updateMatrixWorld(true);camera.getWorldPosition(cardboardDebug.position);camera.getWorldQuaternion(cardboardDebug.quaternion);debugCube.rotation.x+=.012;debugCube.rotation.y+=.018}
 function placeHudInFront(){
@@ -1865,7 +1866,7 @@ if(classroom)setupClassroomBridge();
 try{sessionStorage.removeItem(cardboardRestoreKey)}catch{}
 window.addEventListener('pagehide',()=>{panoramaObjectSystem?.dispose();bloomPipeline?.dispose();},{once:true});
 renderer.setAnimationLoop((time)=>{
- const trackTime=classroomTarget?null:narration.sceneTime();
+ const trackTime=classroomTarget||classroomInkActive?null:narration.sceneTime();
  if(trackTime!==null&&trackFrames.length&&getViewerMode()===ViewerMode.DESKTOP&&!orientation&&!guidedTarget){
   const frame=sampleCamera(trackFrames,trackTime,trackInitial);
   if(frame){
@@ -1884,7 +1885,7 @@ renderer.setAnimationLoop((time)=>{
  for(const entry of microMotionMaterials)entry.phase.value=time*.001*entry.speed;
  tiledPanorama?.update(time);
  effectSystem?.update(time,camera);atmosphereSystem?.update(time,camera);moonSystem?.update(time,camera);environmentSystem?.update(time,camera);panoramaObjectSystem?.update(time);
- if(!classroomTarget&&getViewerMode()===ViewerMode.DESKTOP&&!down&&!orientation&&effectSettings.rotation){
+ if(!classroomInkActive&&!classroomTarget&&getViewerMode()===ViewerMode.DESKTOP&&!down&&!orientation&&effectSettings.rotation){
   const dt=lastEffectTime?Math.min(.05,(time-lastEffectTime)/1000):0;
   const step=dt*Math.max(0,Math.min(10,Number(effectSettings.rotationSpeed)||1));
   if(effectSettings.hideSeamDuringRotation===true&&projection==='360'&&stereoMode==='mono'){
@@ -1938,7 +1939,7 @@ renderer.setAnimationLoop((time)=>{
   depthPointer.set(tilt.x*(portraitPhone?.95:.65),tilt.y*(portraitPhone?.75:.5));
  }
  // Mouse dragging rotates the view without simultaneously translating the camera.
- const rotatingPanorama=mode===ViewerMode.DESKTOP&&down&&!orientation;
+ const rotatingPanorama=mode===ViewerMode.DESKTOP&&(down||classroomInkActive)&&!orientation;
  const desktopWindowOffset=desktop3DWindow.update(motionDt,desktopWindowEligible&&!rotatingPanorama,depthPointerSmooth);
  if(canTranslateDepthCamera(mode,orientation,mobileMotion.isActive()&&mobileMotionEligible(),rotatingView)){
   // Portrait phone displacement needs more visible screen-space motion.
@@ -2050,7 +2051,7 @@ function setupClassroomBridge(){
   if(d.type==='scene'){desiredScene=d;load();return;}
   if(d.type==='settings'){pendingSettings=d;if(!switching&&(!desiredScene||desiredScene.scene===currentScene))settings(d);return;}
   if(d.type==='ink-state'){pendingInk=d;if(!switching&&d.scene===currentScene)ink.update(currentScene,d.strokes);return;}
-  if(d.type==='ink-config'){if(inkTeacher)ink.configure(d);return;}
+  if(d.type==='ink-config'){if(inkTeacher){if(d.enabled&&!classroomInkActive)stopDepthTranslationForRotation();classroomInkActive=!!d.enabled;ink.configure(d);}return;}
   if(d.type==='request-vr'){localRequested=true;dismissed=false;prompt.hidden=false;return;}
   if(d.type==='get-view'&&!switching){
    const direction=new THREE.Vector3();
