@@ -77,6 +77,53 @@ class MainActivity : Activity(), SensorEventListener {
             }catch(e:Exception){if(!cancelled())runOnUiThread{if(prefetchKey==key)prefetchKey=""}}
         }
     }
+    private var offlineDownload=false
+    private fun showOfflineTours(){
+        if(!signedIn||groupId!=0){notifyUser("Войдите как учащийся и завершите групповое занятие");return}
+        val entries=api.offlineTours.entries()
+        val labels=entries.map{it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
+        android.app.AlertDialog.Builder(this).setTitle("Скачанные экскурсии")
+            .setItems(labels.toTypedArray()){_,i->
+                val item=entries[i]
+                android.app.AlertDialog.Builder(this).setTitle(item.title)
+                    .setItems(arrayOf("Открыть офлайн","Обновить / скачать заново","Удалить")){_,action->
+                        when(action){
+                            0->if(item.complete){leaveClassroom();classroomCover.visibility=View.GONE;openTour(item.id,true)}else notifyUser("Скачайте недостающие материалы")
+                            1->downloadOffline(item.id)
+                            2->if(tour?.id==item.id)notifyUser("Сначала закройте экскурсию") else {api.offlineTours.remove(item.id);showOfflineTours()}
+                        }
+                    }.setNegativeButton("Назад"){_,_->showOfflineTours()}.show()
+            }.setPositiveButton("Скачать из каталога"){_,_->chooseOfflineDownload()}
+            .setNegativeButton("Закрыть",null).show()
+    }
+    private fun chooseOfflineDownload(){
+        if(offlineDownload)return
+        thread{
+            val result=runCatching{api.catalog(requireNetwork=true).filter{it.isTour}}
+            runOnUiThread{
+                if(isDestroyed||isFinishing)return@runOnUiThread
+                result.onSuccess{rows->android.app.AlertDialog.Builder(this).setTitle("Скачать экскурсию").setItems(rows.map{it.title}.toTypedArray()){_,i->downloadOffline(rows[i].id)}.setNegativeButton("Отмена",null).show()}
+                    .onFailure{notifyUser("Нет связи: "+it.message)}
+            }
+        }
+    }
+    private fun downloadOffline(id:Int){
+        if(offlineDownload||groupId!=0||api.offlinePlayback){notifyUser("Закройте офлайн-просмотр перед загрузкой");return}
+        offlineDownload=true
+        val cancel=java.util.concurrent.atomic.AtomicBoolean(false)
+        val d=android.app.ProgressDialog(this).apply{setTitle("Скачивание экскурсии");setMessage("Подготовка…");setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);setCancelable(false);setButton(android.content.DialogInterface.BUTTON_NEGATIVE,"Отмена"){_,_->cancel.set(true)};show()}
+        thread(name="MiniVR-offline"){
+            val old=api.offlinePlayback
+            val result=runCatching{api.offlinePlayback=false;api.saveOffline(id,{cancel.get()||isDestroyed}){n,total->runOnUiThread{d.max=total;d.progress=n}}}
+            api.offlinePlayback=old
+            runOnUiThread{
+                offlineDownload=false
+                if(isDestroyed||isFinishing)return@runOnUiThread
+                d.dismiss();notifyUser(if(result.isSuccess)"Экскурсия скачана" else "Загрузка не завершена: "+result.exceptionOrNull()?.message)
+                showOfflineTours()
+            }
+        }
+    }
     private fun cacheSettings(){
         val labels=arrayOf("2 ГБ","5 ГБ","10 ГБ","Без лимита")
         val limits=longArrayOf(2L shl 30,5L shl 30,10L shl 30,0L)
@@ -388,6 +435,7 @@ class MainActivity : Activity(), SensorEventListener {
         classroomLabel=TextView(this).apply{setTextColor(Color.WHITE);textSize=18f;gravity=Gravity.CENTER;text="Вход учащегося"}
         classroomCover.addView(classroomLabel)
         classroomCover.addView(button("Выбрать группу") { if(signedIn)showStudentGroups() else showStudentLogin() })
+        classroomCover.addView(button("Скачанные экскурсии") { showOfflineTours() })
         classroomCover.addView(button("Выйти из аккаунта") { logoutStudent() })
         root.addView(classroomCover,FrameLayout.LayoutParams(-1,-1))
         setContentView(root)
@@ -433,7 +481,7 @@ class MainActivity : Activity(), SensorEventListener {
             val result=runCatching{student.groups()}
             runOnUiThread{
                 if(isDestroyed||isFinishing||epoch!=groupEpoch)return@runOnUiThread
-                result.onSuccess{presentGroups(it)}.onFailure{notifyUser(it.message?:"Ошибка групп");if(it is StudentSession.Failure&&it.code==401){leaveClassroom();signedIn=false;showStudentLogin()}}
+                result.onSuccess{presentGroups(it)}.onFailure{classroomLabel.text="Нет связи. Доступны скачанные экскурсии";if(it is StudentSession.Failure&&(it.code==401||it.code==403)){leaveClassroom();signedIn=false;student.forget();showStudentLogin()}}
             }
         }
     }
@@ -460,6 +508,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun leaveClassroom(){
+        api.offlinePlayback=false
         prefetchEpoch.incrementAndGet();prefetchKey="";preparedTour=null;api.pinMedia(emptyList())
         groupEpoch++;groupId=0;pollBusy=false;ui.removeCallbacks(classroomPoll);generation.incrementAndGet()
         cardboardRequested=false;lessonKey="";lessonState=null;requestedScene=0;loadedLessonTour=0;classroomLoading=false;viewMotion=null;viewStamp="";inkSignature=""
@@ -612,6 +661,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun openCatalog() {
         if(!signedIn||groupId!=0)return
+        api.offlinePlayback=false
         if (catalog.isEmpty()) loadCatalog() else showCatalogDialog()
     }
 
@@ -660,6 +710,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun openPanorama(id: Int, offline: Boolean = false) {
         if(!signedIn||groupId!=0)return
+        api.offlinePlayback=false
         val token = generation.incrementAndGet()
         ui.removeCallbacks(nextScene)
         notifyUser("Загрузка панорамы…")
@@ -678,19 +729,22 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun openTour(id: Int) {
+    private fun openTour(id: Int, saved:Boolean=false) {
         if(!signedIn||groupId!=0)return
+        api.offlinePlayback=saved
         val token = generation.incrementAndGet()
         ui.removeCallbacks(nextScene)
         notifyUser("Загрузка экскурсии…")
         thread(name = "MiniVR-tour") {
             try {
-                val loaded = api.tour(id)
+                val loaded = api.tour(id,saved)
+                val savedTracks=if(saved)api.music(id) else null
                 check(loaded.scenes.isNotEmpty()) { "В экскурсии нет опубликованных сцен" }
                 runOnUiThread {
                     if (token != generation.get()) return@runOnUiThread
                     tour = loaded
-                    prepareTour(id,"solo:$id",loaded.startSceneId?:0)
+                    if(savedTracks!=null){music.setTracks(savedTracks);updateMusicButton()}
+                    if(!saved)prepareTour(id,"solo:$id",loaded.startSceneId?:0)
                     selectedMaterialId = id
                     selectedMaterialIsTour = true
                     val start = loaded.scenes.indexOfFirst { it.id == loaded.startSceneId }
@@ -727,6 +781,7 @@ class MainActivity : Activity(), SensorEventListener {
             try {
                 var tiles: NativeTileStreamer? = null
                 val tiled = scene.tilesManifest.takeIf {
+                    !api.offlinePlayback &&
                     scene.projection == "360" && scene.stereo == "mono"
                 }
                 val bitmap = if (tiled != null) {
@@ -861,6 +916,8 @@ class MainActivity : Activity(), SensorEventListener {
             title, detail, icon, section, enabled, active, close, tap, toggle)
 
         menus.showControls(listOf(
+            option("Скачанные экскурсии", "Офлайн-библиотека", "↓", "Хранилище", enabled={groupId==0},close=true) { showOfflineTours() },
+            option("Скачать экскурсию", "Сохранить все материалы", "↓", "Хранилище", enabled={groupId==0&&tour!=null&&!api.offlinePlayback},close=true) { tour?.let{downloadOffline(it.id)} },
             option("Кэш материалов", "Лимит и очистка", "↓", "Хранилище", close=true) { cacheSettings() },
             option("Гироскоп / GYRO", orientationHint(), "◉", "Просмотр",
                 active = { gyro }, toggle = true) { setGyro(!gyro) },
