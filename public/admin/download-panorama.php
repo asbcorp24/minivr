@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 require_once __DIR__.'/../../src/db.php';
 if(!($_SESSION['admin']??false)){http_response_code(403);exit('Доступ запрещён');}
 $id=filter_input(INPUT_GET,'id',FILTER_VALIDATE_INT);
