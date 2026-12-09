@@ -1,3 +1,4 @@
+import {createClassroomInk} from '/assets/classroom-ink.js';
 import {imageQualityPolicy,configurePhotoTexture,installSharedPhoto} from '/assets/image-quality.js?v=1';
 import {layerOwners,fillLayer,cleanBackdrop} from '/assets/depth-occlusion-fill.js?v=1';
 import {adaptiveTopology,bandMeshData,refineDepthWithPhoto} from '/assets/adaptive-depth-mesh.js?v=1';
@@ -2006,6 +2007,8 @@ function classroomDirection(yaw,pitch){
 }
 function setupClassroomBridge(){
  const send=(type,data={})=>parent.postMessage({classroom:true,type,...data},location.origin);
+ const ink=createClassroomInk({THREE,scene,camera,renderer,send,getScene:()=>Number(root.dataset.scene),getMode:getViewerMode});
+ let pendingInk=null,inkTeacher=false;
  const style=document.createElement('style');
  style.textContent='body #tour-autoplay,body #minivr-tour-rail,body #minivr-mobile-tour-nav,body #minivr-scene-audio-toggle,body #minivr-guided-points,body #offline-save,body #top a{display:none!important}body.classroom-hidden #top,body.classroom-hidden #controls,body.classroom-hidden #viewer-help,body.classroom-hidden #music-player,body.classroom-hidden #hotspot-modal,body.classroom-hidden #reticle,body.classroom-hidden #minivr-tour-geo-map,body.classroom-hidden #scene-description-dialog{display:none!important}';
  document.head.append(style);
@@ -2017,6 +2020,7 @@ function setupClassroomBridge(){
  const audioPrompt=document.createElement('button');audioPrompt.type='button';audioPrompt.hidden=true;audioPrompt.textContent='Включить звук';audioPrompt.style.cssText='position:fixed;z-index:10001;left:12px;bottom:18px;padding:10px;background:#153849;color:white;border:1px solid #8df3ff;border-radius:8px';document.body.append(audioPrompt);
  audioPrompt.onclick=()=>{narration.retryCurrent();audioPrompt.hidden=true;};
  function settings(d){
+  inkTeacher=!!d.teacher;
   if(classroomAudio!==!!d.audio){classroomAudio=!!d.audio;narration.setPaused(!classroomAudio);}
   audioPrompt.hidden=!classroomAudio||!narration.hasScene()||narration.scenePlaying()||narration.sceneFinished();
   classroomHidden=!!d.hide;document.body.classList.toggle('classroom-hidden',classroomHidden);
@@ -2029,11 +2033,12 @@ function setupClassroomBridge(){
  }
  async function load(){
   if(switching||!desiredScene||desiredScene.scene===currentScene)return;
-  switching=true;const next=desiredScene;classroomTarget=null;classroomStamp=null;
+  switching=true;const next=desiredScene;classroomTarget=null;classroomStamp=null;ink.reset();
   try{
    document.body.classList.add('scene-loading');
    await switchSceneInPlace('/viewer.php?id='+next.panorama+'&tour='+next.tour+'&scene='+next.scene+'&classroom='+classroom,{pushHistory:false});
    currentScene=Number(root.dataset.scene);
+   if(pendingInk&&pendingInk.scene===currentScene)ink.update(currentScene,pendingInk.strokes);
    if(pendingSettings&&desiredScene.scene===currentScene)settings(pendingSettings);
   }catch(e){reportSceneSwitchError(e);}
   finally{switching=false;document.body.classList.remove('scene-loading');if(desiredScene&&desiredScene.scene!==currentScene)setTimeout(load,1000);}
@@ -2044,6 +2049,8 @@ function setupClassroomBridge(){
   if(d.type==='hello'){send('ready');return;}
   if(d.type==='scene'){desiredScene=d;load();return;}
   if(d.type==='settings'){pendingSettings=d;if(!switching&&(!desiredScene||desiredScene.scene===currentScene))settings(d);return;}
+  if(d.type==='ink-state'){pendingInk=d;if(!switching&&d.scene===currentScene)ink.update(currentScene,d.strokes);return;}
+  if(d.type==='ink-config'){if(inkTeacher)ink.configure(d);return;}
   if(d.type==='request-vr'){localRequested=true;dismissed=false;prompt.hidden=false;return;}
   if(d.type==='get-view'&&!switching){
    const direction=new THREE.Vector3();
