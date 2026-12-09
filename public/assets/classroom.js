@@ -36,16 +36,19 @@ function apply(data){
  }
  if(cfg.teacher)renderControls();
 }
+function inkConfig(){if(cfg.teacher)message('ink-config',{enabled:$('ink-mode').getAttribute('aria-pressed')==='true',color:$('ink-color').value,width:Number($('ink-width').value)});}
 function syncFrame(){
  if(!state||!frameReady||frame.hidden)return;
  const scene=state.scenes[state.index];
  const key=state.lesson+':'+scene.id;
  if(sceneKey!==key){sceneKey=key;lastView=null;message('scene',{scene:scene.id,panorama:scene.panorama_id,tour:state.tour});}
+ message('ink-state',{scene:scene.id,strokes:state.ink?.[scene.id]||[]});
+ inkConfig();
  message('settings',{audio:state.audio&&state.status==='running',hide:!cfg.teacher&&state.hide,cardboard:!cfg.teacher&&state.cardboard,view:cfg.teacher?null:state.view,teacher:cfg.teacher});
 }
 function renderControls(){
  for(const id of ['audio','hide','cardboard'])$(id).checked=!!state?.[id];
- document.querySelectorAll('[data-command],#prev,#next,#send-view,#release,#local-vr,#durations,#follow').forEach(el=>el.disabled=!state);
+ document.querySelectorAll('[data-command],#prev,#next,#send-view,#release,#local-vr,#durations,#follow,#ink-mode,#ink-color,#ink-width,#ink-undo,#ink-clear').forEach(el=>el.disabled=!state);
  if(!state){$('scene-list').replaceChildren();signature='';return;}
  $('prev').disabled=state.index===0;$('next').disabled=state.index>=state.scenes.length-1;
  const sig=JSON.stringify([state.lesson,state.scenes.map(s=>s.duration)]);
@@ -64,6 +67,7 @@ window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==frame.contentWindow||!e.data?.classroom)return;
  const d=e.data;
  if(d.type==='ready'){frameReady=true;sceneKey='';syncFrame();}
+ if(d.type==='ink'&&cfg.teacher&&state&&Number(d.scene)===state.scenes[state.index].id){command('ink',{scene:d.scene,stroke:d.stroke});return;}
  if(d.type==='view'&&cfg.teacher&&state&&Number(d.scene)===state.scenes[state.index].id){
   const view={scene:d.scene,yaw:d.yaw,pitch:d.pitch,fov:d.fov};
   if(d.force){command('view',view);return;}
@@ -74,6 +78,10 @@ window.addEventListener('message',e=>{
 });
 frame.addEventListener('load',()=>{frameReady=true;sceneKey='';syncFrame();message('hello');});
 if(cfg.teacher){
+ $('ink-mode').onclick=()=>{const b=$('ink-mode'),on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',String(on));b.textContent=on?'✎ Кисть включена':'✎ Кисть';inkConfig();};
+ $('ink-color').oninput=inkConfig;$('ink-width').oninput=inkConfig;
+ $('ink-undo').onclick=()=>state&&command('ink-undo',{scene:state.scenes[state.index].id});
+ $('ink-clear').onclick=()=>state&&command('ink-clear',{scene:state.scenes[state.index].id});
  $('assign').onclick=()=>{if($('tour').value)command('assign',{tour:Number($('tour').value)});};
  document.querySelectorAll('[data-command]').forEach(b=>b.onclick=()=>command(b.dataset.command));
  $('prev').onclick=()=>command('scene',{index:state.index-1});$('next').onclick=()=>command('scene',{index:state.index+1});
