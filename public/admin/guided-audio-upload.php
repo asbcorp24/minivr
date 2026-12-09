@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 header('Content-Type: application/json; charset=utf-8');
 if(!($_SESSION['admin']??false)){http_response_code(403);echo json_encode(['error'=>'Доступ запрещён']);exit;}
 try{
