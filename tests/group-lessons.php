@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../src/group-lessons.php';
+define('CLASSROOM_VOICE_DIR',sys_get_temp_dir().'/minivr-voice-test-'.bin2hex(random_bytes(8)));
+require_once __DIR__.'/../src/classroom-voice.php';
 $db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 lessonSchema($db);
 $db->exec("CREATE TABLE tours(id INTEGER PRIMARY KEY,published INTEGER);
@@ -55,4 +56,20 @@ check(empty(lessonRead($db,1,100000)['ink'][20]),'Undo ink');
 $cmd('ink',['scene'=>20,'stroke'=>$stroke],100000);
 $cmd('ink-clear',['scene'=>20],100000);
 check(empty(lessonRead($db,1,100000)['ink'][20]),'Clear ink');
+voiceSchema($db);
+$cmd('scene',['index'=>0],100000);
+$bytes="OggS".str_repeat("x",32);
+try{
+    rejected(fn()=>voiceStore($db,$student,1,$lesson,$bytes,100000));
+    rejected(fn()=>voiceStore($db,$other,1,$lesson,$bytes,100000));
+    rejected(fn()=>voiceStore($db,$teacher,1,'wrong',$bytes,100000));
+    rejected(fn()=>voiceStore($db,$teacher,1,$lesson,'invalid audio data',100000));
+    $voiceId=voiceStore($db,$teacher,1,$lesson,$bytes,100000);
+    check((int)voiceList($db,1,lessonRead($db,1,100000),100000)[0]['id']===$voiceId,'Voice queue');
+    check(voiceList($db,2,lessonRead($db,2,100000),100000)===[],'Voice isolated to group');
+    rejected(fn()=>voiceStore($db,$teacher,1,$lesson,$bytes,100001));
+    voiceCleanup($db,701000);
+    check(voiceList($db,1,lessonRead($db,1,701000),701000)===[],'Voice expired');
+    check(count(glob(CLASSROOM_VOICE_DIR.'/*')?:[])===0,'Voice files cleaned');
+}finally{foreach(glob(CLASSROOM_VOICE_DIR.'/*')?:[] as $f)unlink($f);if(is_dir(CLASSROOM_VOICE_DIR))rmdir(CLASSROOM_VOICE_DIR);}
 echo "Group lessons OK\n";

@@ -1,9 +1,11 @@
+import {createClassroomVoice} from '/assets/classroom-voice.js?v=1';
 const cfg=JSON.parse(document.querySelector('#classroom-config').textContent);
 const $=id=>document.getElementById(id);
 const frame=$('preview'),notice=$('notice'),status=$('status');
 let lastCommandError='',state=null,offset=0,loadedTour=null,loadedLesson=null,frameReady=false,sceneKey='',lastView=null,viewAt=0,queue=Promise.resolve(),polling=false,commandPending=0,signature='',commandGeneration=0;
 const endpoint='/api/group-lesson.php?group='+cfg.group;
 function message(type,data={}){if(frameReady)frame.contentWindow.postMessage({classroom:true,type,...data},location.origin);}
+const voice=createClassroomVoice({cfg,getState:()=>state,sendFrame:message,report:text=>{lastCommandError=text;status.textContent=text;}});
 function showNotice(text){notice.textContent=text;notice.hidden=false;}
 async function request(body){
  const opts={cache:'no-store',credentials:'same-origin'};
@@ -35,6 +37,7 @@ function apply(data){
   }else syncFrame();
  }
  if(cfg.teacher)renderControls();
+ voice.update(data);
 }
 function inkConfig(){if(cfg.teacher)message('ink-config',{enabled:$('ink-mode').getAttribute('aria-pressed')==='true',color:$('ink-color').value,width:Number($('ink-width').value)});}
 function syncFrame(){
@@ -69,7 +72,7 @@ function renderControls(){
 window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==frame.contentWindow||!e.data?.classroom)return;
  const d=e.data;
- if(d.type==='ready'){frameReady=true;sceneKey='';syncFrame();}
+ if(d.type==='ready'){frameReady=true;sceneKey='';syncFrame();voice.frameReady();}
  if(d.type==='ink'&&cfg.teacher&&state&&Number(d.scene)===state.scenes[state.index].id){command('ink',{scene:d.scene,stroke:d.stroke});return;}
  if(d.type==='view'&&cfg.teacher&&state&&Number(d.scene)===state.scenes[state.index].id){
   const view={scene:d.scene,yaw:d.yaw,pitch:d.pitch,fov:d.fov};
@@ -79,7 +82,7 @@ window.addEventListener('message',e=>{
   if(delta>0.8&&Date.now()-viewAt>400){viewAt=Date.now();lastView=view;command('view',view);}
  }
 });
-frame.addEventListener('load',()=>{frameReady=true;sceneKey='';syncFrame();message('hello');});
+frame.addEventListener('load',()=>{frameReady=true;sceneKey='';syncFrame();voice.frameReady();message('hello');});
 if(cfg.teacher){
  const panel=$('panel'),toggle=$('panel-toggle'),toolbar=$('teacher-toolbar');
  function setPanel(open){panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));}
@@ -110,7 +113,7 @@ if(cfg.teacher){
 async function poll(){
  if(polling||commandPending)return;polling=true;const generation=commandGeneration;
  try{const data=await request();if(!commandPending&&generation===commandGeneration)apply(data);}
- catch(e){status.textContent='Связь: '+e.message;if(!cfg.teacher){message('settings',{audio:false,hide:false,cardboard:false,view:null});frame.hidden=true;frameReady=false;loadedTour=null;loadedLesson=null;frame.removeAttribute('src');document.body.classList.remove('hide-ui');showNotice('Связь с преподавателем потеряна. Повторное подключение…');}}
+ catch(e){status.textContent='Связь: '+e.message;if(!cfg.teacher){voice.reset();message('settings',{audio:false,hide:false,cardboard:false,view:null});frame.hidden=true;frameReady=false;loadedTour=null;loadedLesson=null;frame.removeAttribute('src');document.body.classList.remove('hide-ui');showNotice('Связь с преподавателем потеряна. Повторное подключение…');}}
  finally{polling=false;}
 }
 poll();setInterval(poll,750);

@@ -48,6 +48,7 @@ let hybridPhotoControls=[];
 const root=document.querySelector('#viewer');
 const classroom=Number(root.dataset.classroom||0);
 let classroomInkActive=false;
+let classroomVoiceActive=false;
 let classroomAudio=false, classroomHidden=false, classroomTarget=null, classroomStamp=null, classroomGyroOffset=null;
 let classroomMotion=null,classroomMotionMode=null;
 const classroomEase=t=>t*t*(3-2*t);
@@ -184,7 +185,7 @@ function guidedPauseResume(){
 function guidedSetup(){
  guidedClearTimer();narration.stop();guidedPanel?.remove();guidedPanel=null;sceneAudioButton?.remove();sceneAudioButton=null;guidedIndex=-1;guidedTarget=null;
  if(tour){
-  narration.setPaused(classroom?!classroomAudio:tourPaused);
+  narration.setPaused(classroom?(!classroomAudio||classroomVoiceActive):tourPaused);
   if(narration.setScene(tourData.scenes[tourData.current]?.scene_audio)){
    sceneAudioButton=document.createElement('button');sceneAudioButton.type='button';sceneAudioButton.id='minivr-scene-audio-toggle';
    sceneAudioButton.style.cssText='position:fixed;top:92px;left:12px;z-index:830;border:1px solid #58c3d2;border-radius:10px;padding:9px 12px;background:#092734ed;color:#e0fbff;font:600 12px system-ui;max-width:200px;cursor:pointer';
@@ -2058,8 +2059,8 @@ function setupClassroomBridge(){
  audioPrompt.onclick=()=>{narration.retryCurrent();audioPrompt.hidden=true;};
  function settings(d){
   inkTeacher=!!d.teacher;
-  if(classroomAudio!==!!d.audio){classroomAudio=!!d.audio;narration.setPaused(!classroomAudio);}
-  audioPrompt.hidden=!classroomAudio||!narration.hasScene()||narration.scenePlaying()||narration.sceneFinished();
+  if(classroomAudio!==!!d.audio){classroomAudio=!!d.audio;narration.setPaused(!classroomAudio||classroomVoiceActive);}
+  audioPrompt.hidden=classroomVoiceActive||!classroomAudio||!narration.hasScene()||narration.scenePlaying()||narration.sceneFinished();
   classroomHidden=!!d.hide;document.body.classList.toggle('classroom-hidden',classroomHidden);
   if(classroomHidden&&!document.body.classList.contains('classroom-panels-closed')){document.body.classList.add('classroom-panels-closed');closePanels();if(descriptionDialog?.open)descriptionDialog.close();document.querySelector('#hotspot-modal')?.classList.remove('open');}
   if(!d.teacher&&requested!==!!d.cardboard){requested=!!d.cardboard;dismissed=false;if(!requested&&renderer.xr.isPresenting)renderer.xr.getSession()?.end().catch(()=>{});}
@@ -2088,6 +2089,7 @@ function setupClassroomBridge(){
   if(d.type==='settings'){pendingSettings=d;if(!switching&&(!desiredScene||desiredScene.scene===currentScene))settings(d);return;}
   if(d.type==='ink-state'){pendingInk=d;if(!switching&&d.scene===currentScene)ink.update(currentScene,d.strokes);return;}
   if(d.type==='ink-config'){if(inkTeacher){if(d.enabled&&!classroomInkActive)stopDepthTranslationForRotation();classroomInkActive=!!d.enabled;ink.configure(d);}return;}
+  if(d.type==='voice-active'){classroomVoiceActive=!!d.active;narration.setPaused(!classroomAudio||classroomVoiceActive);window.__minivrTeacherVoice=classroomVoiceActive;window.dispatchEvent(new CustomEvent('minivr:teacher-voice',{detail:{active:classroomVoiceActive}}));return;}
   if(d.type==='request-vr'){localRequested=true;dismissed=false;prompt.hidden=false;return;}
   if(d.type==='get-view'&&!switching){
    const direction=new THREE.Vector3();
