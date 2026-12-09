@@ -108,7 +108,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun downloadOffline(id:Int){
-        if(offlineDownload||groupId!=0)return
+        if(offlineDownload||groupId!=0||api.offlinePlayback){notifyUser("Закройте офлайн-просмотр перед загрузкой");return}
         offlineDownload=true
         val cancel=java.util.concurrent.atomic.AtomicBoolean(false)
         val d=android.app.ProgressDialog(this).apply{setTitle("Скачивание экскурсии");setMessage("Подготовка…");setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);setCancelable(false);setButton(android.content.DialogInterface.BUTTON_NEGATIVE,"Отмена"){_,_->cancel.set(true)};show()}
@@ -738,10 +738,12 @@ class MainActivity : Activity(), SensorEventListener {
         thread(name = "MiniVR-tour") {
             try {
                 val loaded = api.tour(id,saved)
+                val savedTracks=if(saved)api.music(id) else null
                 check(loaded.scenes.isNotEmpty()) { "В экскурсии нет опубликованных сцен" }
                 runOnUiThread {
                     if (token != generation.get()) return@runOnUiThread
                     tour = loaded
+                    if(savedTracks!=null){music.setTracks(savedTracks);updateMusicButton()}
                     if(!saved)prepareTour(id,"solo:$id",loaded.startSceneId?:0)
                     selectedMaterialId = id
                     selectedMaterialIsTour = true
