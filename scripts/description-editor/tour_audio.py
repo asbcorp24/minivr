@@ -9,6 +9,7 @@ import io
 import base64
 import json
 import requests
+from site_auth import login_admin
 from local_settings import load_settings, save_settings
 from PIL import Image, ImageTk
 
@@ -196,11 +197,17 @@ class TourAudio(tk.Toplevel):
         self.persist_settings(quiet=True)
         def work():
             s=requests.Session()
-            s.post(base+"/admin/",data={"user":user,"pass":password},timeout=30,allow_redirects=False)
-            d=self.response(s.get(base+"/admin/desktop-tour-audio.php",timeout=30,allow_redirects=False))
-            return s,d
+            try:
+                login_admin(s,base,user,password)
+                d=self.response(s.get(base+"/admin/desktop-tour-audio.php",timeout=30,allow_redirects=False))
+                return s,d
+            except Exception:
+                s.close()
+                raise
         def done(v):
-            self.stop();self.session,d=v;self.base=base;self.csrf=d["csrf"]
+            self.stop()
+            if self.session:self.session.close()
+            self.session,d=v;self.base=base;self.csrf=d["csrf"]
             self.tours=d["tours"];self.scenes=[];self.scene=None;self.audio=None
             self.tourbox["values"]=[f'{x["id"]}: {x["title"]}' for x in self.tours]
             self.tourbox.set("");self.scenebox.set("");self.scenebox["values"]=[]
