@@ -16,7 +16,7 @@ try{
         header('Content-Type: application/json; charset=utf-8');
         $bytes=file_get_contents('php://input',false,null,0,VOICE_MAX_BYTES+1);
         if($bytes===false)throw new RuntimeException('Не удалось прочитать запись.');
-        voiceCleanup($db,$now);
+        voiceSchema($db);voiceCleanup($db,$now);
         $id=voiceStore($db,$u,$group,(string)($_GET['lesson']??''),$bytes,$now);
         echo json_encode(['id'=>$id]);exit;
     }
@@ -26,7 +26,7 @@ try{
     if(!$row){http_response_code(404);exit;}
     $path=voiceDir().'/'.$row['token'];
     if(!is_file($path)){http_response_code(404);exit;}
-    header('Content-Type: '.$row['mime']);header('Content-Length: '.filesize($path));readfile($path);
+    header('Content-Type: '.$row['mime']);header('Content-Disposition: inline; filename="voice.'.(['audio/webm'=>'webm','audio/ogg'=>'ogg','audio/mp4'=>'m4a'][$row['mime']]??'bin').'"');header('Content-Length: '.filesize($path));readfile($path);
 }catch(InvalidArgumentException|RuntimeException $e){
     http_response_code(400);header('Content-Type: application/json; charset=utf-8');echo json_encode(['error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);
 }catch(Throwable $e){error_log('MiniVR voice: '.$e->getMessage());http_response_code(500);}
