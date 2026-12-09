@@ -1531,14 +1531,16 @@ function makeCardboardCalibrationPanel(){
  const reset=document.createElement('button');reset.textContent='Сброс';reset.onclick=()=>{applyProfile({});profile.value='custom'};
  const close=document.createElement('button');close.textContent='Закрыть';close.onclick=()=>panel.style.display='none';close.style.marginLeft='12px';
  panel.append(reset,close);document.body.appendChild(panel);
+ const exit=document.createElement('button');exit.textContent='✕ Выход';exit.type='button';exit.style.cssText='position:fixed;left:12px;top:12px;z-index:10019;padding:7px 11px;border-radius:8px;background:#061522dd;color:white;border:1px solid #43849d;display:none';exit.onclick=()=>toggleCardboard();document.body.appendChild(exit);
  const open=document.createElement('button');open.textContent='⚙ Линзы';open.title='Калибровка Cardboard';open.style.cssText='position:fixed;right:12px;top:12px;z-index:10019;padding:7px 11px;border-radius:8px;background:#061522dd;color:white;border:1px solid #43849d;display:none';
  open.onclick=()=>panel.style.display=panel.style.display==='none'?'block':'none';document.body.appendChild(open);open.style.display='none';
- return {panel,open};
+ return {panel,open,exit};
 }
 const cardboardCalibrationUI=makeCardboardCalibrationPanel();
 function syncCardboardCalibrationUI(){
  const visible=cardboard&&!legacyCardboard&&!renderer.xr.isPresenting;
  cardboardCalibrationUI.open.style.display=visible?'block':'none';
+ cardboardCalibrationUI.exit.style.display=visible?'block':'none';
  if(!visible)cardboardCalibrationUI.panel.style.display='none';
 }
 function updateCardboardEyes(){
@@ -1768,11 +1770,11 @@ async function toggleCardboard(){
  if(renderer.xr.isPresenting)return;
  if(legacyCardboard&&legacyVRDisplay){try{await legacyVREffect.exitPresent()}catch{}legacyCardboard=false;cardboard=false;syncCardboardCalibrationUI();hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;cardboardMenuPlaced=false;document.body.classList.remove('cardboard');document.querySelector('#controls').style.display='';document.querySelector('#top').style.display='';resize();return}
 
- if(cardboard){cardboard=false;disposeCardboardWarp();setGyroActive(false);cardboardMenu.visible=false;cardboardMenuPlaced=false;cardboardReticle.visible=false;hud.visible=false;closePanels();document.body.classList.remove('cardboard');document.querySelector('#controls').style.display='';document.querySelector('#top').style.display='';renderer.domElement.style.cssText=cardboardCanvasStyle;camera.fov=cardboardPreviousFov;syncCardboardCalibrationUI();resize();if(document.fullscreenElement)try{await document.exitFullscreen()}catch{}return;}
+ if(cardboard){cardboard=false;disposeCardboardWarp();setGyroActive(false);cardboardMenu.visible=false;cardboardMenuPlaced=false;cardboardReticle.visible=false;hud.visible=false;closePanels();document.body.classList.remove('cardboard');document.querySelector('#controls').style.display='';document.querySelector('#top').style.display='';renderer.domElement.style.cssText=cardboardCanvasStyle;camera.fov=cardboardPreviousFov;syncCardboardCalibrationUI();resize();try{screen.orientation?.unlock?.()}catch{}if(document.fullscreenElement)try{await document.exitFullscreen()}catch{}return;}
  const eventClass=window.DeviceOrientationEvent;
  if(typeof eventClass?.requestPermission==='function'){try{if((await eventClass.requestPermission())!=='granted'){showGyroStatus('Разрешите доступ к датчикам для управления Cardboard.',{error:true});return;}}catch{showGyroStatus('Не удалось получить доступ к датчикам.',{error:true});return;}}
  cardboardCanvasStyle=renderer.domElement.style.cssText;cardboardPreviousFov=camera.fov;
- setGyroActive(true);cardboard=true;syncCardboardCalibrationUI();hud.visible=false;closePanels();gazeCursor.visible=false;cardboardMenuPlaced=false;cardboardMenu.visible=false;document.body.classList.add('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';resize();try{await document.documentElement.requestFullscreen?.()}catch{}resize();
+ setGyroActive(true);cardboard=true;syncCardboardCalibrationUI();hud.visible=false;closePanels();gazeCursor.visible=false;cardboardMenuPlaced=false;cardboardMenu.visible=false;document.body.classList.add('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';resize();try{await document.documentElement.requestFullscreen?.()}catch{}try{await screen.orientation?.lock?.('landscape')}catch{}resize();
 }
 document.querySelector('#cardboard').onclick=toggleCardboard;
 syncCardboardCalibrationUI();
