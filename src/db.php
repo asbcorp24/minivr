@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../config.php';
 
-function db(): PDO
+function dbConnection(): PDO
 {
     static $db = null;
 
@@ -22,10 +22,20 @@ function db(): PDO
         null,
         [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_TIMEOUT => 5,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]
     );
 
+    $db->exec("PRAGMA busy_timeout=5000");
+    return $db;
+}
+
+function db(): PDO
+{
+    static $initialized = false;
+    $db = dbConnection();
+    if ($initialized) return $db;
     $db->exec("
         CREATE TABLE IF NOT EXISTS panoramas (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -174,7 +184,7 @@ function db(): PDO
             $db->exec("DROP TABLE object360_cylinder_views_legacy");
             $db->commit();
         } catch (Throwable $e) { $db->rollBack(); throw $e; }
-    } else {
+    } elseif ($db->query("SELECT 1 FROM object360_cylinder_views WHERE direction IN ('front','right','back','left','top','bottom') LIMIT 1")->fetchColumn()) {
         // Convert rows if a prior deployment already has unconstrained text keys.
         $db->exec("UPDATE object360_cylinder_views SET direction=CASE direction WHEN 'front' THEN '0' WHEN 'right' THEN '60' WHEN 'back' THEN '120' WHEN 'left' THEN '180' WHEN 'top' THEN '240' WHEN 'bottom' THEN '300' ELSE direction END WHERE direction IN ('front','right','back','left','top','bottom')");
     }
@@ -242,6 +252,9 @@ function db(): PDO
     if (!in_array('geo_lng', $sceneColumns, true)) {
         $db->exec('ALTER TABLE tour_scenes ADD COLUMN geo_lng REAL DEFAULT NULL');
     }
-    $db->exec("UPDATE tour_scenes SET guided_points='[]' WHERE guided_points IS NULL");
+    if ($db->query("SELECT 1 FROM tour_scenes WHERE guided_points IS NULL LIMIT 1")->fetchColumn()) {
+        $db->exec("UPDATE tour_scenes SET guided_points='[]' WHERE guided_points IS NULL");
+    }
+    $initialized = true;
     return $db;
 }
