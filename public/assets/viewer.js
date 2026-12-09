@@ -199,6 +199,7 @@ function guidedSetup(){
  heading.textContent='Точки рассказа · '+guidedPoints.length;
  description.textContent='Осмотрите панораму. Нажмите кнопку, чтобы начать рассказ.';
  next.textContent='▶ Начать рассказ';
+ if(cardboard&&!legacyCardboard&&guidedIndex<0)guidedShow(0);
  resetTourTimer();
 }
 // Guided tour: each scene has its own duration; 0 disables automatic advance.
@@ -1771,10 +1772,11 @@ async function toggleCardboard(){
  if(legacyCardboard&&legacyVRDisplay){try{await legacyVREffect.exitPresent()}catch{}legacyCardboard=false;cardboard=false;syncCardboardCalibrationUI();hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;cardboardMenuPlaced=false;document.body.classList.remove('cardboard');document.querySelector('#controls').style.display='';document.querySelector('#top').style.display='';resize();return}
 
  if(cardboard){cardboard=false;disposeCardboardWarp();setGyroActive(false);cardboardMenu.visible=false;cardboardMenuPlaced=false;cardboardReticle.visible=false;hud.visible=false;closePanels();document.body.classList.remove('cardboard');document.querySelector('#controls').style.display='';document.querySelector('#top').style.display='';renderer.domElement.style.cssText=cardboardCanvasStyle;camera.fov=cardboardPreviousFov;syncCardboardCalibrationUI();resize();try{screen.orientation?.unlock?.()}catch{}if(document.fullscreenElement)try{await document.exitFullscreen()}catch{}return;}
+ narration.retryCurrent();
  const eventClass=window.DeviceOrientationEvent;
  if(typeof eventClass?.requestPermission==='function'){try{if((await eventClass.requestPermission())!=='granted'){showGyroStatus('Разрешите доступ к датчикам для управления Cardboard.',{error:true});return;}}catch{showGyroStatus('Не удалось получить доступ к датчикам.',{error:true});return;}}
  cardboardCanvasStyle=renderer.domElement.style.cssText;cardboardPreviousFov=camera.fov;
- setGyroActive(true);cardboard=true;syncCardboardCalibrationUI();hud.visible=false;closePanels();gazeCursor.visible=false;cardboardMenuPlaced=false;cardboardMenu.visible=false;document.body.classList.add('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';resize();try{await document.documentElement.requestFullscreen?.()}catch{}try{await screen.orientation?.lock?.('landscape')}catch{}resize();
+ setGyroActive(true);cardboard=true;narration.retryCurrent();syncCardboardCalibrationUI();hud.visible=false;closePanels();gazeCursor.visible=false;cardboardMenuPlaced=false;cardboardMenu.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);document.body.classList.add('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';resize();try{await document.documentElement.requestFullscreen?.()}catch{}try{await screen.orientation?.lock?.('landscape')}catch{}resize();
 }
 document.querySelector('#cardboard').onclick=toggleCardboard;
 syncCardboardCalibrationUI();
@@ -1793,7 +1795,8 @@ cardboardReticle.add(cbReticleBase,cbReticleFuse);
 cardboardReticle.position.set(0,0,-1.2);
 camera.add(cardboardReticle);
 cardboardReticle.visible=false;
-renderer.domElement.addEventListener('click',()=>{if(getViewerMode()!==ViewerMode.CARDBOARD)return;if(cardboardMenu.visible){cardboardMenu.visible=false;cardboardMenuPlaced=false;cardboardFocus=null;hud.visible=false;closePanels();}else placeCardboardMenu();});
+// Manual Cardboard is a clean, hands-free view. Taps cannot open the gaze menu.
+renderer.domElement.addEventListener('click',()=>{if(!cardboard||legacyCardboard)return;narration.retryCurrent();});
 function placeCardboardMenu(){camera.updateMatrixWorld(true);const p=new THREE.Vector3(),q=new THREE.Quaternion(),dir=new THREE.Vector3(0,0,-1);camera.getWorldPosition(p);camera.getWorldQuaternion(q);dir.applyQuaternion(q);cardboardMenu.position.copy(p).add(dir.multiplyScalar(2.2));cardboardMenu.quaternion.copy(q);cardboardMenu.visible=true;cardboardMenuPlaced=true}
 function updateCardboardGaze(){if(getViewerMode()!==ViewerMode.CARDBOARD){cardboardReticle.visible=false;return}if(!cardboardMenu.visible){cardboardReticle.visible=false;return;}cardboardReticle.visible=true;camera.updateMatrixWorld(true);const origin=new THREE.Vector3(),direction=new THREE.Vector3();camera.getWorldPosition(origin);camera.getWorldDirection(direction);raycaster.set(origin,direction);const hit=raycaster.intersectObjects(cardboardTargets,false)[0]?.object||null;if(hit!==cardboardFocus){if(cardboardFocus){cardboardFocus.scale.setScalar(1);cardboardFocus.material.opacity=.82}cardboardFocus=hit;cardboardFocusStart=performance.now()}let p=0;if(hit){p=Math.max(0,Math.min(1,(performance.now()-cardboardFocusStart)/800));hit.scale.setScalar(1-.25*p);hit.material.opacity=.35+.47*(1-p);if(p>=1){cardboardFocusStart=performance.now()+999999;hit.userData.cardboardAction?.()}}cbReticleBase.material.color.setHex(hit?0x00d8ff:0xffffff);cbReticleFuse.geometry.dispose();cbReticleFuse.geometry=new THREE.RingGeometry(.014,.017,48,1,Math.PI/2,Math.max(.001,Math.PI*2*p))}
 function updateGaze(){if(getViewerMode()!==ViewerMode.WEBXR)return;const xrCam=renderer.xr.getCamera(camera);const origin=new THREE.Vector3(),direction=new THREE.Vector3(0,0,-1);xrCam.getWorldPosition(origin);xrCam.getWorldDirection(direction);raycaster.set(origin,direction);const hit=raycaster.intersectObjects(pickables(),false)[0]?.object||null;const previous=gazeTarget;if(hit!==previous){if(previous&&hotspotObjects.includes(previous)&&!previous.userData.portal){previous.material.map.dispose();previous.material.map=markerTexture(previous.userData,false);previous.scale.setScalar(previous.userData.baseScale)}if(previous?.material?.color&&previous.userData?.interactive)previous.material.color.setHex(previous.userData.baseColor||0x2a2a2a);if(hit&&hotspotObjects.includes(hit)&&!hit.userData.portal){hit.material.map.dispose();hit.material.map=markerTexture(hit.userData,true);hit.scale.setScalar(hit.userData.baseScale*1.25)}gazeTarget=hit;gazeStart=performance.now();document.body.classList.remove('gazing')}if(hit){document.body.classList.add('gazing');const elapsed=performance.now()-gazeStart,progress=Math.min(1,elapsed/1200);document.documentElement.style.setProperty('--gaze',progress);updateGazeCursor(hit,progress);if(hit.material?.color&&hit.userData?.interactive)hit.material.color.setHex(hit.userData.hoverColor||0x444444);if(elapsed>1200){gazeStart=performance.now()+999999;activate(hit)}}else{document.body.classList.remove('gazing');document.documentElement.style.setProperty('--gaze',0);updateGazeCursor(null,0)}}
@@ -1964,7 +1967,7 @@ renderer.setAnimationLoop((time)=>{
  }
  if(mode===ViewerMode.DESKTOP&&!orientation){const phi=THREE.MathUtils.degToRad(90-lat),theta=THREE.MathUtils.degToRad(lon);camera.lookAt(500*Math.sin(phi)*Math.cos(theta),500*Math.cos(phi),500*Math.sin(phi)*Math.sin(theta))}
  if(mode===ViewerMode.WEBXR){syncXREyes();updateGaze();renderer.render(scene,camera);return}
- if(mode===ViewerMode.CARDBOARD){updateCardboardGaze();if(legacyCardboard)legacyVREffect.render(scene,camera);else renderCardboard();return}
+ if(mode===ViewerMode.CARDBOARD){if(legacyCardboard){updateCardboardGaze();legacyVREffect.render(scene,camera);}else{cardboardMenu.visible=false;cardboardReticle.visible=false;hud.visible=false;renderCardboard();}return}
  if(bloomStrength>0&&mode===ViewerMode.DESKTOP&&!orientation)bloomPipeline?.render(scene,camera,bloomStrength);else renderer.render(scene,camera);
 });
 setTimeout(()=>document.querySelector('#viewer-help')?.classList.add('hide'),4200);
