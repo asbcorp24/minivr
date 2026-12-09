@@ -413,7 +413,7 @@ class MainActivity : Activity(), SensorEventListener {
         updateNavigationButtons();ui.post(classroomPoll)
         thread(name="MiniVR-classroom-music"){
             val tracks=runCatching{api.music()}.getOrDefault(emptyList())
-            runOnUiThread{if(groupId==id){music.setTracks(tracks);updateMusicButton()}}
+            runOnUiThread{if(groupId==id){music.setTracks(tracks);current?.effects?.optInt("musicTrackId",0)?.let{music.selectTrack(it)};updateMusicButton()}}
         }
     }
     private fun leaveClassroom(){
@@ -440,7 +440,7 @@ class MainActivity : Activity(), SensorEventListener {
         val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?:return
         val sceneId=scene.optInt("id");val tourId=s.optInt("tour")
         if(sceneId!=requestedScene&&!classroomLoading){
-            requestedScene=sceneId;viewStamp="";viewMotion=null;inkSignature="";renderer.classroomInk.setStrokes(null);classroomLoading=true
+            requestedScene=sceneId;rotationReady=false;audio.stop();viewStamp="";viewMotion=null;inkSignature="";renderer.classroomInk.setStrokes(null);classroomLoading=true
             val epoch=groupEpoch;val token=generation.incrementAndGet()
             val cached=tour?.takeIf{loadedLessonTour==tourId}
             classroomCover.visibility=View.VISIBLE;classroomLabel.text="Загрузка панорамы…"
@@ -495,7 +495,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun tickClassroomView(now:Long){
         val m=viewMotion?:return
-        val t=((now-viewStart)/viewDuration).coerceIn(0f,1f);val e=t*t*(3-2*t)
+        val t=((now-viewStart).toFloat()/viewDuration).coerceIn(0f,1f);val e=t*t*(3-2*t)
         renderer.yaw=m[0]+m[3]*e;renderer.pitch=m[1]+m[4]*e;renderer.fieldOfView=m[2]+(m[5]-m[2])*e
         if(gyro){baseline=filteredGyro;baselineView=Pair(renderer.yaw,renderer.pitch)}
         if(t>=1f)viewMotion=null
