@@ -13,9 +13,7 @@ class NativeAudioGuide(
         fun resume() {
             if (prepared && !finished) runCatching { player.start() }
         }
-        fun setPaused(value:Boolean) { if(paused!=value)togglePause() }
-
-    fun pause() {
+        fun pause() {
             if (prepared && !finished) runCatching { if (player.isPlaying) player.pause() }
         }
         fun release() { runCatching { player.release() } }
@@ -81,6 +79,8 @@ class NativeAudioGuide(
         if(paused||point!=null||!track.prepared||track.finished)return null
         return runCatching { if(track.player.isPlaying) track.player.currentPosition / 1000.0 else null }.getOrNull()
     }
+
+    fun setPaused(value:Boolean) { if(paused!=value)togglePause() }
 
     fun togglePause(): Boolean {
         paused = !paused
