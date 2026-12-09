@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/group-lessons.php';
 const VOICE_MAX_BYTES=1048576;
 const VOICE_TTL=600000;
-function voiceDir():string{return dirname(DB_PATH).'/classroom-voice';}
+function voiceDir():string{return defined('CLASSROOM_VOICE_DIR')?CLASSROOM_VOICE_DIR:dirname(DB_PATH).'/classroom-voice';}
 function voiceSchema(PDO $db):void{
     $db->exec("CREATE TABLE IF NOT EXISTS classroom_voice(id INTEGER PRIMARY KEY AUTOINCREMENT,group_id INTEGER NOT NULL,lesson TEXT NOT NULL,token TEXT NOT NULL UNIQUE,mime TEXT NOT NULL,created INTEGER NOT NULL)");
     $db->exec("CREATE INDEX IF NOT EXISTS classroom_voice_group ON classroom_voice(group_id,lesson,id)");
@@ -24,6 +24,7 @@ function voiceCleanup(PDO $db,int $now):void{
 }
 function voiceList(PDO $db,int $group,?array $state,int $now):array{
     if(!$state||!in_array($state['status'],['running','paused'],true))return [];
+    if(!$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='classroom_voice'")->fetchColumn())return [];
     return groupQuery($db,'SELECT id,created FROM classroom_voice WHERE group_id=? AND lesson=? AND created>=? ORDER BY id',[$group,$state['lesson'],$now-VOICE_TTL])->fetchAll();
 }
 function voiceStore(PDO $db,array $u,int $group,string $lesson,string $bytes,int $now):int{
