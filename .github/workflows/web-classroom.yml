@@ -32,4 +32,5 @@ jobs:
       - name: JavaScript syntax
         run: |
           node --input-type=module --check < public/assets/classroom.js
+          node --input-type=module --check < public/assets/classroom-ink.js
           node --input-type=module --check < public/assets/viewer.js
