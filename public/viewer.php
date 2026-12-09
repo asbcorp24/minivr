@@ -6,7 +6,7 @@ $sceneId=(int)($_GET['scene']??0);
 $embedToken=(string)($_GET['embed']??'');
 $embedded=$embedToken!=='';
 $startPicker=($_GET['start_picker']??'')==='1';
-if($startPicker){session_start();if(!($_SESSION['admin']??false)){http_response_code(403);exit('Admin only');}}
+if($startPicker){require_once __DIR__.'/../src/auth.php';authRequire(['admin']);session_write_close();}
 if($embedded){
     require_once __DIR__.'/../src/embed-links.php';
     $embedLink=resolveEmbedToken(db(),$embedToken);
