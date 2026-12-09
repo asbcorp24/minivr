@@ -27,7 +27,7 @@ data class CardboardProfile(val name:String="Без коррекции", val len
             require(d.length in 1..16384)
             val bytes=Base64.decode(d,Base64.URL_SAFE or Base64.NO_WRAP)
             val b=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            fun varint():Int {var result=0;for(i in 0..4){val v=b.get().toInt() and 255;result=result or ((v and 127) shl (7*i));if(v and 128==0)return result};error("Некорректный QR")}
+            fun varint():Int {var result=0;for(i in 0..4){val v=b.get().toInt() and 255;result=result or ((v and 127) shl (7*i));if((v and 128)==0)return result};error("Некорректный QR")}
             var vendor="";var model="";var distance=0f;var separation=0f
             val angles=mutableListOf<Float>();val coefficients=mutableListOf<Float>()
             while(b.hasRemaining()){
@@ -46,7 +46,7 @@ data class CardboardProfile(val name:String="Без коррекции", val len
                     else -> error("Неподдерживаемый формат QR")
                 }
             }
-            require(distance in .015f.. .1f && separation in .035f.. .095f && angles.size==4 && angles.all{it in 5f..89f} && coefficients.size>=2 && coefficients.all{it.isFinite()&&kotlin.math.abs(it)<=10f}){"Неверные параметры оптики"}
+            require(distance in 0.015f..0.1f && separation in 0.035f..0.095f && angles.size==4 && angles.all{it in 5f..89f} && coefficients.size>=2 && coefficients.all{it.isFinite()&&kotlin.math.abs(it)<=10f}){"Неверные параметры оптики"}
             return CardboardProfile(listOf(vendor,model).filter{it.isNotBlank()}.joinToString(" ").take(100).ifBlank{"Cardboard QR"},
                 separation*1000f,distance*1000f,(angles[2]+angles[3]).coerceIn(40f,150f),coefficients[0],coefficients[1],physical=true)
         }
