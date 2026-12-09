@@ -5,7 +5,7 @@ self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise
 self.addEventListener('fetch',e=>{
  const r=e.request;if(r.method!=='GET'||new URL(r.url).origin!==location.origin)return;
  const u=new URL(r.url);
- if(u.pathname.startsWith('/admin/')||u.pathname.startsWith('/api/'))return;
+ if(u.pathname.startsWith('/admin/')||u.pathname.startsWith('/api/')||['/classroom.php','/account.php','/groups.php','/login.php','/register.php'].includes(u.pathname)||u.searchParams.has('classroom'))return;
  if(r.mode==='navigate'||u.pathname.startsWith('/uploads/')||u.pathname.startsWith('/tiles/')){
   e.respondWith(fetch(r).catch(async()=>await caches.match(r)||Response.error()));return;
  }
@@ -13,7 +13,7 @@ self.addEventListener('fetch',e=>{
 });
 self.addEventListener('message',e=>{
  const msg=e.data||{};if(msg.type!=='MINIVR_OFFLINE_SAVE'&&msg.type!=='MINIVR_OFFLINE_DELETE')return;
- const port=e.ports?.[0];const urls=[...new Set((msg.urls||[]).filter(v=>typeof v==='string'&&v.startsWith('/')&&!v.startsWith('//')&&!v.startsWith('/admin/')))];
+ const port=e.ports?.[0];const urls=[...new Set((msg.urls||[]).filter(v=>typeof v==='string'&&v.startsWith('/')&&!v.startsWith('//')&&!v.startsWith('/admin/')&&!v.startsWith('/api/')&&!['/classroom.php','/account.php','/groups.php','/login.php','/register.php'].includes(new URL(v,location.origin).pathname)&&!new URL(v,location.origin).searchParams.has('classroom')))];
  e.waitUntil((async()=>{
   try{
    const cache=await caches.open(OFFLINE_CACHE);
