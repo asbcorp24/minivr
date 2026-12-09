@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-session_start();require_once __DIR__.'/../../src/db.php';require_once __DIR__.'/../../config.php';
+require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();require_once __DIR__.'/../../src/db.php';require_once __DIR__.'/../../config.php';
 if(!($_SESSION['admin']??false)){http_response_code(403);exit('Forbidden');}
 $db=db();$db->exec("CREATE TABLE IF NOT EXISTS panorama_3d_objects(id INTEGER PRIMARY KEY AUTOINCREMENT,panorama_id INTEGER NOT NULL,name TEXT NOT NULL,file_url TEXT NOT NULL,format TEXT NOT NULL,settings TEXT NOT NULL DEFAULT '{}',sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(panorama_id) REFERENCES panoramas(id) ON DELETE CASCADE)");
 $id=(int)($_GET['id']??$_POST['panorama_id']??0);$q=$db->prepare('SELECT id,title FROM panoramas WHERE id=?');$q->execute([$id]);$panorama=$q->fetch();if(!$panorama){http_response_code(404);exit('Панорама не найдена');}

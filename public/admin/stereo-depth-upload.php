@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-session_start();
+require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 require_once __DIR__.'/../../src/db.php';
 header('Content-Type: application/json; charset=utf-8');
 function replyError(int $status,string $message): never { http_response_code($status);echo json_encode(['ok'=>false,'error'=>$message],JSON_UNESCAPED_UNICODE);exit; }

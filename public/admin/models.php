@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-session_start();
+require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 require_once __DIR__.'/../../src/db.php';
 if(!($_SESSION['admin']??false)){http_response_code(403);exit('Доступ запрещён');}
 if(empty($_SESSION['models_csrf']))$_SESSION['models_csrf']=bin2hex(random_bytes(32));

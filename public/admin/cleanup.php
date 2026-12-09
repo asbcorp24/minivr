@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 require_once __DIR__.'/../../src/db.php';
 require_once __DIR__.'/../../src/panorama-cleanup.php';
 if (!($_SESSION['admin']??false)) { header('Location:/admin/'); exit; }

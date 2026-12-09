@@ -1,0 +1,5 @@
+<?php
+require_once __DIR__.'/../src/auth.php';
+$u=authRequire(array_keys(authRoles()));header('Cache-Control: private, no-store');
+if($_SERVER['REQUEST_METHOD']==='POST'){authCheckCsrf();authLogout();header('Location:/');exit;}
+?><!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Личный кабинет MiniVR</title><link rel="stylesheet" href="/assets/admin.css"></head><body class="login"><form method="post"><div class="logo">MINI<span>VR</span></div><h1><?=authEscape($u['display_name'])?></h1><p><?=authEscape(authRoles()[$u['role']])?></p><a class="btn" href="/">Открыть каталог VR</a><?php if($u['role']==='admin'):?><a class="btn" href="/admin/">Администрирование</a><a class="btn" href="/admin/users.php">Пользователи</a><?php endif;?><input type="hidden" name="csrf" value="<?=authEscape(authCsrf())?>"><button>ВЫЙТИ</button></form></body></html>
