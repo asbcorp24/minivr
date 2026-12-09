@@ -45,6 +45,8 @@ const photoPolicy=imageQualityPolicy(viewerQuality,/Android|iPhone|iPad|iPod|Mob
 let sharedHybridPhoto=null;
 let hybridPhotoControls=[];
 const root=document.querySelector('#viewer');
+const classroom=Number(root.dataset.classroom||0);
+let classroomAudio=false, classroomHidden=false, classroomTarget=null, classroomStamp=null, classroomGyroOffset=null;
 const immersiveLaunch=new URLSearchParams(location.search).get('immersive')==='1';
 if(immersiveLaunch){
  document.documentElement.classList.add('minivr-immersive-launch');
@@ -122,7 +124,7 @@ let trackFrames=cameraFrames(tourData.scenes[tourData.current]?.camera_keyframes
 let guidedPoints=sceneNarrationPoints();
 let guidedIndex=-1,guidedTimer=null,guidedTarget=null,guidedPanel=null;
 let guidedDurationPassed=false,guidedAudioFinished=true,sceneAudioButton=null;
-let guidedEnabled=!!tour&&guidedPoints.length>0;
+let guidedEnabled=!classroom&&!!tour&&guidedPoints.length>0;
 function syncSceneAudioButton(){
  if(!sceneAudioButton)return;
  sceneAudioButton.disabled=tourPaused||narration.pointActive()||narration.sceneFinished();
@@ -176,7 +178,7 @@ function guidedPauseResume(){
 function guidedSetup(){
  guidedClearTimer();narration.stop();guidedPanel?.remove();guidedPanel=null;sceneAudioButton?.remove();sceneAudioButton=null;guidedIndex=-1;guidedTarget=null;
  if(tour){
-  narration.setPaused(tourPaused);
+  narration.setPaused(classroom?!classroomAudio:tourPaused);
   if(narration.setScene(tourData.scenes[tourData.current]?.scene_audio)){
    sceneAudioButton=document.createElement('button');sceneAudioButton.type='button';sceneAudioButton.id='minivr-scene-audio-toggle';
    sceneAudioButton.style.cssText='position:fixed;top:92px;left:12px;z-index:830;border:1px solid #58c3d2;border-radius:10px;padding:9px 12px;background:#092734ed;color:#e0fbff;font:600 12px system-ui;max-width:200px;cursor:pointer';
@@ -215,6 +217,7 @@ tourButton.type='button';tourButton.id='tour-autoplay';tourButton.style.cssText=
 tourButton.addEventListener('click',()=>{tourPaused=!tourPaused;guidedPauseResume();resetTourTimer()});
 function resetTourTimer(){
  if(tourTimer){clearTimeout(tourTimer);tourTimer=null}
+ if(classroom)return;
  if(guidedEnabled&&guidedIndex>=0&&guidedIndex<guidedPoints.length)return;
  const duration=currentTourDuration();
  const next=tourData.current+1<tourData.scenes.length;
@@ -1111,7 +1114,7 @@ const panelW=2.6,panelH=.42,panelGeo=new THREE.ShapeGeometry(roundedRectShape(pa
 const panel=new THREE.Mesh(panelGeo,new THREE.MeshBasicMaterial({color:0x1a1a1a,opacity:0,transparent:true,side:THREE.DoubleSide,depthTest:false}));panel.position.set(0,0,-1.5);panel.renderOrder=100;hud.add(panel);
 const panelBorderGeo=new THREE.ShapeGeometry(roundedRectShape(panelW+.02,panelH+.02,.09));panelBorderGeo.translate(-(panelW+.02)/2,-(panelH+.02)/2,0);const panelBorder=new THREE.Mesh(panelBorderGeo,new THREE.MeshBasicMaterial({color:0xffffff,opacity:0,transparent:true,side:THREE.DoubleSide,depthTest:false}));panelBorder.position.z=-.001;panel.add(panelBorder);
 function hudButton(label,x,type,action,base=0x2a2a2a,hover=0x444444){const g=new THREE.Group(),m=new THREE.Mesh(new THREE.CircleGeometry(.08,32),new THREE.MeshBasicMaterial({color:base,opacity:.9,transparent:true,depthTest:false}));m.userData={interactive:true,type,action,baseColor:base,hoverColor:hover};g.add(m);const ring=new THREE.Mesh(new THREE.RingGeometry(.078,.082,32),new THREE.MeshBasicMaterial({color:0xffffff,opacity:.15,transparent:true,depthTest:false}));ring.position.z=.001;g.add(ring);const cv=document.createElement('canvas');cv.width=cv.height=64;const c=cv.getContext('2d');c.fillStyle='#fff';c.font='40px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(label,32,32);const lm=new THREE.Mesh(new THREE.PlaneGeometry(.1,.1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv),transparent:true,depthTest:false}));lm.position.z=.002;g.add(lm);g.position.set(x,0,.01);g.renderOrder=125;panel.add(g);interactive.push(m);return g}
-function goScene(i){const s=tourData.scenes[i];if(s)navigate('/viewer.php?id='+s.panorama_id+'&tour='+tour+'&scene='+s.id+(immersiveLaunch?'&immersive=1':''))}
+function goScene(i){if(classroom)return;const s=tourData.scenes[i];if(s)navigate('/viewer.php?id='+s.panorama_id+'&tour='+tour+'&scene='+s.id+(immersiveLaunch?'&immersive=1':''))}
 async function exitViewer(){if(renderer.xr.isPresenting){const session=renderer.xr.getSession();if(session)await session.end()}if(legacyCardboard&&legacyVRDisplay){try{await legacyVREffect.exitPresent()}catch{}}if(embedToken){location.href='/embed.php?token='+encodeURIComponent(embedToken);return}navigate(backUrl)}
 const menuGroup=new THREE.Group(),infoGroup=new THREE.Group(),contentGroup=new THREE.Group();hud.add(menuGroup,infoGroup,contentGroup);menuGroup.visible=infoGroup.visible=contentGroup.visible=false;
 function closePanels(except=null){if(except!==menuGroup)menuGroup.visible=false;if(except!==infoGroup)infoGroup.visible=false;if(except!==contentGroup){contentGroup.visible=false;clearGroup(contentGroup)}menuOpen=menuGroup.visible}
@@ -1231,7 +1234,7 @@ function contentPanel(h){closePanels(contentGroup);clearGroup(contentGroup);cont
 const raycaster=new THREE.Raycaster();let gazeTarget=null,gazeStart=0;
 const gazeCursor=new THREE.Group();const gazeBase=new THREE.Mesh(new THREE.RingGeometry(.018,.025,48),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.72,depthTest:false}));const gazeProgress=new THREE.Mesh(new THREE.RingGeometry(.028,.034,48,1,Math.PI/2,0.001),new THREE.MeshBasicMaterial({color:0x66f4ff,transparent:true,opacity:.95,depthTest:false}));gazeBase.renderOrder=gazeProgress.renderOrder=200;gazeCursor.add(gazeBase,gazeProgress);gazeCursor.position.set(0,0,-1.25);gazeCursor.visible=false;camera.add(gazeCursor);
 function updateGazeCursor(hit,progress){gazeCursor.visible=false;gazeProgress.geometry.dispose();gazeProgress.geometry=new THREE.RingGeometry(.028,.034,48,1,Math.PI/2,Math.max(.001,Math.PI*2*progress));gazeBase.material.color.setHex(hit?0x66f4ff:0xffffff)}const pickables=()=>[...hotspotObjects,...interactive.filter(o=>{for(let p=o;p;p=p.parent)if(!p.visible)return false;return true;})];
-function activate(o){if(o?.userData?.action)return o.userData.action();const h=o?.userData;if(!h)return;if(h.type==='scene'&&h.target_panorama_id)return navigate('/viewer.php?id='+h.target_panorama_id+'&tour='+tour+'&scene='+h.target_scene_id);if(h.type==='info'||h.type==='image'){contentPanel(h);const modal=document.querySelector('#hotspot-modal');document.querySelector('#hotspot-modal-type').textContent=h.type==='image'?'ИЗОБРАЖЕНИЕ':'ИНФОРМАЦИЯ';document.querySelector('#hotspot-modal-title').textContent=h.label||'';const box=document.querySelector('#hotspot-modal-content');box.replaceChildren();if(h.type==='image'&&h.content){const img=document.createElement('img');img.alt=h.label||'Фото';img.src=h.content;img.style.maxWidth='100%';box.append(img);if(['sbs','tb'].includes(h.image_stereo)){const note=document.createElement('p');note.textContent='Стереофото '+h.image_stereo.toUpperCase()+': для объёмного просмотра откройте Cardboard или VR. Здесь показана исходная стереопара.';box.append(note);const open=document.createElement('button');open.type='button';open.textContent='⛶ Открыть на весь экран · 3D';open.style.cssText='display:block;margin:12px 0;padding:12px 18px;background:#126e82;color:white;border:1px solid #6ce3ef;cursor:pointer';open.onclick=()=>window.openMiniVRStereoPhoto?.(h.content,h.image_stereo,h.label,h.depth_map||null);box.append(open);img.style.cursor='zoom-in';img.onclick=open.onclick}}else box.textContent=h.content||'';if(!cardboard&&!renderer.xr.isPresenting)modal.classList.add('open')}}
+function activate(o){if(classroom&&classroomHidden)return;if(o?.userData?.action)return o.userData.action();const h=o?.userData;if(!h)return;if(h.type==='scene'&&h.target_panorama_id)return navigate('/viewer.php?id='+h.target_panorama_id+'&tour='+tour+'&scene='+h.target_scene_id);if(h.type==='info'||h.type==='image'){contentPanel(h);const modal=document.querySelector('#hotspot-modal');document.querySelector('#hotspot-modal-type').textContent=h.type==='image'?'ИЗОБРАЖЕНИЕ':'ИНФОРМАЦИЯ';document.querySelector('#hotspot-modal-title').textContent=h.label||'';const box=document.querySelector('#hotspot-modal-content');box.replaceChildren();if(h.type==='image'&&h.content){const img=document.createElement('img');img.alt=h.label||'Фото';img.src=h.content;img.style.maxWidth='100%';box.append(img);if(['sbs','tb'].includes(h.image_stereo)){const note=document.createElement('p');note.textContent='Стереофото '+h.image_stereo.toUpperCase()+': для объёмного просмотра откройте Cardboard или VR. Здесь показана исходная стереопара.';box.append(note);const open=document.createElement('button');open.type='button';open.textContent='⛶ Открыть на весь экран · 3D';open.style.cssText='display:block;margin:12px 0;padding:12px 18px;background:#126e82;color:white;border:1px solid #6ce3ef;cursor:pointer';open.onclick=()=>window.openMiniVRStereoPhoto?.(h.content,h.image_stereo,h.label,h.depth_map||null);box.append(open);img.style.cursor='zoom-in';img.onclick=open.onclick}}else box.textContent=h.content||'';if(!cardboard&&!renderer.xr.isPresenting)modal.classList.add('open')}}
 document.querySelector('#hotspot-close').onclick=()=>document.querySelector('#hotspot-modal').classList.remove('open');
 for(let i=0;i<2;i++){const ctl=renderer.xr.getController(i);const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-1)]),new THREE.LineBasicMaterial({color:0x66eeff}));line.scale.z=4;ctl.add(line);ctl.addEventListener('select',()=>{if(isPhoneXR()){narration.retryCurrent();return;}raycaster.setFromXRController(ctl);const hit=raycaster.intersectObjects(pickables(),false)[0]?.object;if(hit)activate(hit);else if(renderer.xr.isPresenting){hud.visible=!hud.visible;if(!hud.visible)closePanels();}});ctl.addEventListener('squeeze',()=>{if(renderer.xr.isPresenting&&!isPhoneXR()){hud.visible=!hud.visible;if(!hud.visible)closePanels();}});scene.add(ctl)}
 
@@ -1709,7 +1712,7 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
  tourData.title=nextTour.title||'';tourData.description=nextTour.description||'';if(descriptionDialog?.open)descriptionDialog.close();
  trackFrames=cameraFrames(nextTour.scenes?.[tourData.current]?.camera_keyframes);trackInitial={yaw:lon,pitch:lat,fov:camera.fov};trackLast=trackInitial;
  guidedPoints=sceneNarrationPoints();
- guidedEnabled=!!tour&&guidedPoints.length>0;
+ guidedEnabled=!classroom&&!!tour&&guidedPoints.length>0;
  guidedSetup();
  resetTourTimer();
  window.dispatchEvent(new CustomEvent('minivr:scene-music',{detail:{trackId:Number(next.dataset.musicTrack||0)}}));
@@ -1741,6 +1744,7 @@ function startSceneSwitch(url,pushHistory=true){
   .finally(()=>{sceneSwitchInProgress=false;document.body.classList.remove('scene-loading')});
 }
 function navigate(url){
+ if(classroom)return;
  if(document.body.classList.contains('scene-leaving'))return;
  const target=viewerTargetWithEmbed(new URL(url,location.href),location.origin,embedToken);
  if(target.href===location.href)return;
@@ -1756,6 +1760,7 @@ function navigate(url){
  setTimeout(()=>location.href=target.href,260)
 }
 window.addEventListener('popstate',()=>{
+ if(classroom)return;
  if(!tour||location.pathname!=='/viewer.php')return;
  if(Number(new URLSearchParams(location.search).get('tour'))!==tour)return;
  if(Number(new URLSearchParams(location.search).get('scene'))===Number(root.dataset.scene))return;
@@ -1855,10 +1860,11 @@ renderer.domElement.addEventListener('pointermove',event=>{
 });
 renderer.domElement.addEventListener('pointerleave',()=>depthPointer.set(0,0));
 guidedSetup();
+if(classroom)setupClassroomBridge();
 try{sessionStorage.removeItem(cardboardRestoreKey)}catch{}
 window.addEventListener('pagehide',()=>{panoramaObjectSystem?.dispose();bloomPipeline?.dispose();},{once:true});
 renderer.setAnimationLoop((time)=>{
- const trackTime=narration.sceneTime();
+ const trackTime=classroomTarget?null:narration.sceneTime();
  if(trackTime!==null&&trackFrames.length&&getViewerMode()===ViewerMode.DESKTOP&&!orientation&&!guidedTarget){
   const frame=sampleCamera(trackFrames,trackTime,trackInitial);
   if(frame){
@@ -1877,7 +1883,7 @@ renderer.setAnimationLoop((time)=>{
  for(const entry of microMotionMaterials)entry.phase.value=time*.001*entry.speed;
  tiledPanorama?.update(time);
  effectSystem?.update(time,camera);atmosphereSystem?.update(time,camera);moonSystem?.update(time,camera);environmentSystem?.update(time,camera);panoramaObjectSystem?.update(time);
- if(getViewerMode()===ViewerMode.DESKTOP&&!down&&!orientation&&effectSettings.rotation){
+ if(!classroomTarget&&getViewerMode()===ViewerMode.DESKTOP&&!down&&!orientation&&effectSettings.rotation){
   const dt=lastEffectTime?Math.min(.05,(time-lastEffectTime)/1000):0;
   const step=dt*Math.max(0,Math.min(10,Number(effectSettings.rotationSpeed)||1));
   if(effectSettings.hideSeamDuringRotation===true&&projection==='360'&&stereoMode==='mono'){
@@ -1907,7 +1913,17 @@ renderer.setAnimationLoop((time)=>{
  if(mode===ViewerMode.CARDBOARD&&legacyCardboard){legacyVRControls.update();camera.updateMatrixWorld(true);hud.visible=false}
  syncHudPose();syncCardboardDebug();syncXRDebug();
  scene.traverse(o=>{if(o.userData?.animate)o.userData.animate(time,gazeTarget?.userData?.portal===o||hoveredPortal===o)});
- if(orientation&&(mode===ViewerMode.CARDBOARD||mode===ViewerMode.DESKTOP))deviceOrientation.update();
+ if(orientation&&(mode===ViewerMode.CARDBOARD||mode===ViewerMode.DESKTOP)){
+  deviceOrientation.update();
+  if(classroom){
+   if(classroomTarget&&classroomStamp!==classroomTarget.stamp){
+    const target=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(),classroomDirection(classroomTarget.yaw,classroomTarget.pitch),new THREE.Vector3(0,1,0)));
+    classroomGyroOffset=target.multiply(camera.quaternion.clone().invert());
+    classroomStamp=classroomTarget.stamp;
+   }
+   if(classroomGyroOffset)camera.quaternion.premultiply(classroomGyroOffset);
+  }
+ }
  // Update motion in view-relative coordinates: when the panorama rotates,
  // the apparent camera translation follows the viewing direction rather
  // than remaining pinned to the world X/Z axes.
@@ -1968,9 +1984,72 @@ renderer.setAnimationLoop((time)=>{
   if((mode===ViewerMode.CARDBOARD&&!legacyCardboard)||(mode===ViewerMode.DESKTOP&&orientation))camera.position.set(0,0,0);
   depthMotionActive=false;
  }
+ if(classroom&&mode===ViewerMode.DESKTOP&&!orientation&&classroomTarget&&classroomStamp!==classroomTarget.stamp){
+  lon=classroomTarget.yaw;lat=classroomTarget.pitch;lon0=lon;lat0=lat;down=false;
+  camera.fov=classroomTarget.fov;camera.updateProjectionMatrix();classroomStamp=classroomTarget.stamp;
+ }
+ if(classroom&&classroomHidden){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;}
  if(mode===ViewerMode.DESKTOP&&!orientation){const phi=THREE.MathUtils.degToRad(90-lat),theta=THREE.MathUtils.degToRad(lon);camera.lookAt(500*Math.sin(phi)*Math.cos(theta),500*Math.cos(phi),500*Math.sin(phi)*Math.sin(theta))}
- if(mode===ViewerMode.WEBXR){syncXREyes();if(isPhoneXR()){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);}else updateGaze();renderer.render(scene,camera);return}
+ if(mode===ViewerMode.WEBXR){
+  if(classroomTarget&&classroomStamp!==classroomTarget.stamp&&typeof XRRigidTransform==='function'){
+   try{const space=renderer.xr.getReferenceSpace();const direction=new THREE.Vector3();renderer.xr.getCamera(camera).getWorldDirection(direction);const current=Math.atan2(direction.z,direction.x);const delta=THREE.MathUtils.degToRad(classroomTarget.yaw)-current;const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),delta);if(space)renderer.xr.setReferenceSpace(space.getOffsetReferenceSpace(new XRRigidTransform({},q)));classroomStamp=classroomTarget.stamp;}catch(error){console.warn('Classroom XR recenter',error);classroomStamp=classroomTarget.stamp;}
+  }
+  syncXREyes();if(isPhoneXR()||classroomHidden){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);}else updateGaze();renderer.render(scene,camera);return}
  if(mode===ViewerMode.CARDBOARD){cardboardMenu.visible=false;cardboardReticle.visible=false;hud.visible=false;if(legacyCardboard)legacyVREffect.render(scene,camera);else renderCardboard();return}
  if(bloomStrength>0&&mode===ViewerMode.DESKTOP&&!orientation)bloomPipeline?.render(scene,camera,bloomStrength);else renderer.render(scene,camera);
 });
 setTimeout(()=>document.querySelector('#viewer-help')?.classList.add('hide'),4200);
+
+function classroomDirection(yaw,pitch){
+ const phi=THREE.MathUtils.degToRad(90-pitch),theta=THREE.MathUtils.degToRad(yaw);
+ return new THREE.Vector3(Math.sin(phi)*Math.cos(theta),Math.cos(phi),Math.sin(phi)*Math.sin(theta));
+}
+function setupClassroomBridge(){
+ const send=(type,data={})=>parent.postMessage({classroom:true,type,...data},location.origin);
+ const style=document.createElement('style');
+ style.textContent='body #tour-autoplay,body #minivr-tour-rail,body #minivr-mobile-tour-nav,body #minivr-scene-audio-toggle,body #minivr-guided-points,body #offline-save,body #top a{display:none!important}body.classroom-hidden #top,body.classroom-hidden #controls,body.classroom-hidden #viewer-help,body.classroom-hidden #music-player,body.classroom-hidden #hotspot-modal,body.classroom-hidden #reticle,body.classroom-hidden #minivr-tour-geo-map,body.classroom-hidden #scene-description-dialog{display:none!important}';
+ document.head.append(style);
+ const prompt=document.createElement('button');prompt.type='button';prompt.hidden=true;prompt.textContent='Включить VR / Cardboard';
+ prompt.style.cssText='position:fixed;z-index:10001;left:50%;bottom:18px;transform:translateX(-50%);padding:12px 20px;background:#153849;color:white;border:1px solid #8df3ff;border-radius:10px';
+ document.body.append(prompt);
+ let requested=false, localRequested=false, dismissed=false, currentScene=Number(root.dataset.scene), desiredScene=null, switching=false, pendingSettings=null;
+ prompt.onclick=async()=>{dismissed=true;prompt.hidden=true;await startImmersiveVR();if(!renderer.xr.isPresenting&&(requested||localRequested)){prompt.hidden=false;dismissed=false;}else localRequested=false;};
+ const audioPrompt=document.createElement('button');audioPrompt.type='button';audioPrompt.hidden=true;audioPrompt.textContent='Включить звук';audioPrompt.style.cssText='position:fixed;z-index:10001;left:12px;bottom:18px;padding:10px;background:#153849;color:white;border:1px solid #8df3ff;border-radius:8px';document.body.append(audioPrompt);
+ audioPrompt.onclick=()=>{narration.retryCurrent();audioPrompt.hidden=true;};
+ function settings(d){
+  if(classroomAudio!==!!d.audio){classroomAudio=!!d.audio;narration.setPaused(!classroomAudio);}
+  audioPrompt.hidden=!classroomAudio||!narration.hasScene()||narration.scenePlaying()||narration.sceneFinished();
+  classroomHidden=!!d.hide;document.body.classList.toggle('classroom-hidden',classroomHidden);
+  if(classroomHidden&&!document.body.classList.contains('classroom-panels-closed')){document.body.classList.add('classroom-panels-closed');closePanels();if(descriptionDialog?.open)descriptionDialog.close();document.querySelector('#hotspot-modal')?.classList.remove('open');}
+  if(!d.teacher&&requested!==!!d.cardboard){requested=!!d.cardboard;dismissed=false;if(!requested&&renderer.xr.isPresenting)renderer.xr.getSession()?.end().catch(()=>{});}
+  prompt.hidden=!(requested||localRequested)||dismissed||renderer.xr.isPresenting;
+  if(!classroomHidden)document.body.classList.remove('classroom-panels-closed');
+  if(!d.view)classroomStamp=null;
+  classroomTarget=d.view||null;
+ }
+ async function load(){
+  if(switching||!desiredScene||desiredScene.scene===currentScene)return;
+  switching=true;const next=desiredScene;classroomTarget=null;classroomStamp=null;
+  try{
+   document.body.classList.add('scene-loading');
+   await switchSceneInPlace('/viewer.php?id='+next.panorama+'&tour='+next.tour+'&scene='+next.scene+'&classroom='+classroom,{pushHistory:false});
+   currentScene=Number(root.dataset.scene);
+   if(pendingSettings&&desiredScene.scene===currentScene)settings(pendingSettings);
+  }catch(e){reportSceneSwitchError(e);}
+  finally{switching=false;document.body.classList.remove('scene-loading');if(desiredScene&&desiredScene.scene!==currentScene)setTimeout(load,1000);}
+ }
+ window.addEventListener('message',e=>{
+  if(e.origin!==location.origin||e.source!==parent||!e.data?.classroom)return;
+  const d=e.data;
+  if(d.type==='hello'){send('ready');return;}
+  if(d.type==='scene'){desiredScene=d;load();return;}
+  if(d.type==='settings'){pendingSettings=d;if(!switching&&(!desiredScene||desiredScene.scene===currentScene))settings(d);return;}
+  if(d.type==='request-vr'){localRequested=true;dismissed=false;prompt.hidden=false;return;}
+  if(d.type==='get-view'&&!switching){
+   const direction=new THREE.Vector3();
+   (renderer.xr.isPresenting?renderer.xr.getCamera(camera):camera).getWorldDirection(direction);
+   send('view',{scene:currentScene,yaw:THREE.MathUtils.radToDeg(Math.atan2(direction.z,direction.x)),pitch:THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(direction.y,-1,1))),fov:camera.fov,force:!!d.force});
+  }
+ });
+ send('ready');
+}

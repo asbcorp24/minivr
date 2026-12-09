@@ -1,0 +1,43 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../src/group-lessons.php';
+$db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+lessonSchema($db);
+$db->exec("CREATE TABLE tours(id INTEGER PRIMARY KEY,published INTEGER);
+CREATE TABLE panoramas(id INTEGER PRIMARY KEY,title TEXT,published INTEGER);
+CREATE TABLE tour_scenes(id INTEGER PRIMARY KEY,tour_id INTEGER,panorama_id INTEGER,title TEXT,duration_seconds INTEGER,sort_order INTEGER);
+INSERT INTO tours VALUES(1,1);
+INSERT INTO panoramas VALUES(1,'A',1),(2,'B',1),(3,'Hidden',0);
+INSERT INTO tour_scenes VALUES(10,1,1,NULL,10,0),(20,1,2,NULL,20,1),(30,1,3,NULL,5,2);
+INSERT INTO teaching_groups(id,owner_id,name) VALUES(1,10,'A'),(2,20,'B');
+INSERT INTO teaching_members VALUES(1,100)");
+function check(bool $v,string $msg):void{if(!$v)throw new RuntimeException($msg);}
+function rejected(callable $f):void{try{$f();}catch(RuntimeException|InvalidArgumentException $e){return;}throw new LogicException('Expected rejection');}
+$teacher=['id'=>10,'role'=>'teacher'];$other=['id'=>20,'role'=>'teacher'];$student=['id'=>100,'role'=>'student'];
+lessonAccess($db,$student,1);rejected(fn()=>lessonAccess($db,$student,2));
+rejected(fn()=>lessonCommand($db,$student,1,['action'=>'assign','tour'=>1],1000));
+rejected(fn()=>lessonCommand($db,$other,1,['action'=>'assign','tour'=>1],1000));
+$s=lessonCommand($db,$teacher,1,['action'=>'assign','tour'=>1],1000);$lesson=$s['lesson'];
+check(count($s['scenes'])===2,'Published scenes only');
+$cmd=fn($action,$data=[],$now=1000)=>lessonCommand($db,$teacher,1,['action'=>$action,'lesson'=>$lesson]+$data,$now);
+$cmd('durations',['durations'=>[3,5]]);
+$cmd('start',[],1000);
+check(lessonRead($db,1,3999)['index']===0,'First duration');
+check(lessonRead($db,1,4000)['index']===1,'Advance at deadline');
+$cmd('pause',[],5000);$s=lessonRead($db,1,9000);
+check($s['status']==='paused'&&$s['remaining']===4000,'Pause preserves remaining');
+$cmd('start',[],9000);
+check(lessonRead($db,1,12999)['status']==='running','Resume remaining');
+check(lessonRead($db,1,13000)['status']==='finished','Finish tour');
+$cmd('stop',[],14000);
+$cmd('durations',['durations'=>[0,5]],14000);
+$cmd('start',[],14000);
+check(lessonRead($db,1,99999)['index']===0,'Manual scene never advances');
+$cmd('view',['scene'=>10,'yaw'=>90,'pitch'=>100,'fov'=>75],99999);
+check(lessonRead($db,1,99999)['view']['pitch']===85,'Bounded camera pitch');
+$cmd('scene',['index'=>1],99999);
+check(lessonRead($db,1,99999)['view']===null,'Clear view on scene change');
+$cmd('audio',['value'=>false],100000);$cmd('hide',['value'=>true],100000);$cmd('cardboard',['value'=>true],100000);
+$s=lessonRead($db,1,100000);check(!$s['audio']&&$s['hide']&&$s['cardboard'],'Group controls');
+check(lessonRead($db,2,100000)===null,'Independent groups');
+echo "Group lessons OK\n";

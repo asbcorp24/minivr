@@ -1,0 +1,95 @@
+const cfg=JSON.parse(document.querySelector('#classroom-config').textContent);
+const $=id=>document.getElementById(id);
+const frame=$('preview'),notice=$('notice'),status=$('status');
+let state=null,offset=0,loadedTour=null,loadedLesson=null,frameReady=false,sceneKey='',lastView=null,viewAt=0,queue=Promise.resolve(),polling=false,commandPending=0,signature='',commandGeneration=0;
+const endpoint='/api/group-lesson.php?group='+cfg.group;
+function message(type,data={}){if(frameReady)frame.contentWindow.postMessage({classroom:true,type,...data},location.origin);}
+function showNotice(text){notice.textContent=text;notice.hidden=false;}
+async function request(body){
+ const opts={cache:'no-store',credentials:'same-origin'};
+ if(body){opts.method='POST';opts.headers={'Content-Type':'application/json','X-CSRF-Token':cfg.csrf};opts.body=JSON.stringify(body);}
+ const response=await fetch(endpoint,opts),data=await response.json();
+ if(!response.ok)throw new Error(data.error||'Ошибка связи');
+ return data;
+}
+function command(action,data={}){
+ if(!cfg.teacher)return;
+ const body={action,lesson:state?.lesson,...data};
+ commandPending++;commandGeneration++;
+ queue=queue.catch(()=>{}).then(async()=>{try{apply(await request(body));}catch(e){status.textContent=e.message;}finally{commandPending--;}});
+}
+function apply(data){
+ state=data.state;offset=data.now-Date.now();
+ const labels={ready:'Ожидание запуска',running:'Экскурсия идёт',paused:'Пауза',finished:'Экскурсия завершена'};
+ status.textContent=state?labels[state.status]:'Экскурсия не назначена';
+ const visible=!!state&&(cfg.teacher||['running','paused'].includes(state.status));
+ document.body.classList.toggle('hide-ui',!cfg.teacher&&visible&&state.hide);
+ if(!visible){frame.hidden=true;frameReady=false;loadedTour=null;loadedLesson=null;sceneKey='';if(frame.hasAttribute('src'))frame.removeAttribute('src');showNotice(state?labels[state.status]:'Ожидание назначения экскурсии…');}
+ else {
+  notice.hidden=true;frame.hidden=false;
+  const scene=state.scenes[state.index];
+  if(loadedTour!==state.tour||loadedLesson!==state.lesson){
+   frameReady=false;loadedTour=state.tour;loadedLesson=state.lesson;sceneKey='';
+   frame.src='/viewer.php?id='+scene.panorama_id+'&tour='+state.tour+'&scene='+scene.id+'&classroom='+cfg.group;
+  }else syncFrame();
+ }
+ if(cfg.teacher)renderControls();
+}
+function syncFrame(){
+ if(!state||!frameReady||frame.hidden)return;
+ const scene=state.scenes[state.index];
+ const key=state.lesson+':'+scene.id;
+ if(sceneKey!==key){sceneKey=key;lastView=null;message('scene',{scene:scene.id,panorama:scene.panorama_id,tour:state.tour});}
+ message('settings',{audio:state.audio&&state.status==='running',hide:!cfg.teacher&&state.hide,cardboard:!cfg.teacher&&state.cardboard,view:cfg.teacher?null:state.view,teacher:cfg.teacher});
+}
+function renderControls(){
+ for(const id of ['audio','hide','cardboard'])$(id).checked=!!state?.[id];
+ document.querySelectorAll('[data-command],#prev,#next,#send-view,#release,#local-vr,#durations,#follow').forEach(el=>el.disabled=!state);
+ if(!state){$('scene-list').replaceChildren();signature='';return;}
+ $('prev').disabled=state.index===0;$('next').disabled=state.index>=state.scenes.length-1;
+ const sig=JSON.stringify([state.lesson,state.scenes.map(s=>s.duration)]);
+ if(signature!==sig){
+  signature=sig;$('tour').value=String(state.tour);$('scene-list').replaceChildren();
+  state.scenes.forEach((s,i)=>{
+   const row=document.createElement('label'),button=document.createElement('button'),duration=document.createElement('input');
+   button.textContent=(i+1)+'. '+s.title;button.dataset.index=i;button.onclick=()=>command('scene',{index:i});
+   duration.type='number';duration.min='0';duration.max='3600';duration.step='1';duration.value=s.duration;duration.setAttribute('aria-label','Длительность '+s.title);
+   row.append(button,duration);$('scene-list').append(row);
+  });
+ }
+ $('scene-list').querySelectorAll('button').forEach(b=>b.classList.toggle('current',Number(b.dataset.index)===state.index));
+}
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||e.source!==frame.contentWindow||!e.data?.classroom)return;
+ const d=e.data;
+ if(d.type==='ready'){frameReady=true;sceneKey='';syncFrame();}
+ if(d.type==='view'&&cfg.teacher&&state&&Number(d.scene)===state.scenes[state.index].id){
+  const view={scene:d.scene,yaw:d.yaw,pitch:d.pitch,fov:d.fov};
+  if(d.force){command('view',view);return;}
+  if(!$('follow').checked||commandPending)return;
+  const delta=lastView?Math.abs(((view.yaw-lastView.yaw+540)%360)-180)+Math.abs(view.pitch-lastView.pitch)+Math.abs(view.fov-lastView.fov):Infinity;
+  if(delta>0.8&&Date.now()-viewAt>400){viewAt=Date.now();lastView=view;command('view',view);}
+ }
+});
+frame.addEventListener('load',()=>{frameReady=true;sceneKey='';syncFrame();message('hello');});
+if(cfg.teacher){
+ $('assign').onclick=()=>{if($('tour').value)command('assign',{tour:Number($('tour').value)});};
+ document.querySelectorAll('[data-command]').forEach(b=>b.onclick=()=>command(b.dataset.command));
+ $('prev').onclick=()=>command('scene',{index:state.index-1});$('next').onclick=()=>command('scene',{index:state.index+1});
+ for(const id of ['audio','hide','cardboard'])$(id).onchange=()=>command(id,{value:$(id).checked});
+ $('durations').onclick=()=>command('durations',{durations:[...$('scene-list').querySelectorAll('input')].map(i=>Number(i.value))});
+ $('send-view').onclick=()=>message('get-view',{force:true});
+ $('follow').onchange=()=>{lastView=null;if(!$('follow').checked)command('release');else message('get-view',{force:true});};
+ $('release').onclick=()=>{$('follow').checked=false;command('release');};
+ $('local-vr').onclick=()=>message('request-vr');
+ setInterval(()=>{if(state&&$('follow').checked)message('get-view');},450);
+ setInterval(()=>{const remaining=state?.status==='paused'?state.remaining:state?.deadline?Math.max(0,state.deadline-Date.now()-offset):0;$('clock').textContent=state?(state.status==='running'&&!state.deadline?'Ручной переход':remaining?'Осталось '+Math.ceil(remaining/1000)+' с':''):'';
+ },250);
+}
+async function poll(){
+ if(polling||commandPending)return;polling=true;const generation=commandGeneration;
+ try{const data=await request();if(!commandPending&&generation===commandGeneration)apply(data);}
+ catch(e){status.textContent='Связь: '+e.message;if(!cfg.teacher){message('settings',{audio:false,hide:false,cardboard:false,view:null});frame.hidden=true;frameReady=false;loadedTour=null;loadedLesson=null;frame.removeAttribute('src');document.body.classList.remove('hide-ui');showNotice('Связь с преподавателем потеряна. Повторное подключение…');}}
+ finally{polling=false;}
+}
+poll();setInterval(poll,750);
