@@ -398,8 +398,6 @@ class App(tk.Tk):
         if not title:
             messagebox.showwarning("Сохранение","Название не может быть пустым")
             return False
-        if not 1800<=len(text)<=2200 and not messagebox.askyesno("Объем текста",f"Сейчас {len(text)} символов. Сохранить?"):
-            return False
         old=next(r for r in self.rows if r["id"]==self.current)
         data={"csrf":self.csrf,"id":self.current,"title":title,"description":text,
               "sync_audio":"1" if self.sync_audio.get() else "0",
