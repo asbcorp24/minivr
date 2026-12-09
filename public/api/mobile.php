@@ -14,12 +14,27 @@ function publicUrl(?string $path):?string {
  if(preg_match('~^https://~i',$path))return $path;
  return '/'.ltrim($path,'/');
 }
+function versionedMedia(?string $path):?string {
+ $url=publicUrl($path);
+ if(!$url||!str_starts_with($url,'/')||str_starts_with($url,'//'))return $url;
+ $part=parse_url($url,PHP_URL_PATH);
+ if(!$part||!preg_match('~^/(uploads|tiles)/~',$part))return $url;
+ $root=realpath(__DIR__.'/..');$file=realpath($root.$part);
+ if(!$file||!str_starts_with($file,$root.DIRECTORY_SEPARATOR)||!is_file($file))return $url;
+ $stamp=filemtime($file).'-'.filesize($file);
+ return $url.(str_contains($url,'?')?'&':'?').'v='.$stamp;
+}
+function versionEffects(array $fx):array{
+ foreach(['parallaxDepth','waterMask','foliageMask','manualWaterMask','manualFoliageMask'] as $k)
+  if(isset($fx[$k])&&is_string($fx[$k])&&str_starts_with($fx[$k],'/'))$fx[$k]=versionedMedia($fx[$k]);
+ return $fx;
+}
 function tilesManifest(?string $image,string $projection,string $stereo):?string {
  if($projection!=='360'||$stereo!=='mono'||!$image)return null;
  $name=pathinfo(basename(parse_url($image,PHP_URL_PATH)?:''),PATHINFO_FILENAME);
  if(!$name||!preg_match('/^[a-zA-Z0-9_.-]+$/D',$name))return null;
  $relative='/tiles/'.$name.'/manifest.json';
- return is_file(__DIR__.'/..'.$relative)?$relative:null;
+ return is_file(__DIR__.'/..'.$relative)?versionedMedia($relative):null;
 }
 function sceneObjects(PDO $db,int $panoramaId):array {
  $exists=$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='panorama_3d_objects'")->fetchColumn();
@@ -29,30 +44,30 @@ function sceneObjects(PDO $db,int $panoramaId):array {
  foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
   $settings=json_decode($row['settings']??'{}',true)?:[];
   if(($settings['visible']??true)===false)continue;
-  $items[]=['id'=>(int)$row['id'],'name'=>$row['name'],'url'=>publicUrl($row['file_url']),'format'=>strtolower($row['format']),'settings'=>$settings,'sort_order'=>(int)$row['sort_order']];
+  $items[]=['id'=>(int)$row['id'],'name'=>$row['name'],'url'=>versionedMedia($row['file_url']),'format'=>strtolower($row['format']),'settings'=>$settings,'sort_order'=>(int)$row['sort_order']];
  }
  return $items;
 }
 if($action==='catalog'){
  $panoramas=$db->query('SELECT id,title,preview,projection,stereo FROM panoramas WHERE published=1 ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC);
  $tours=$db->query('SELECT id,title,cover FROM tours WHERE published=1 ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC);
- foreach($panoramas as &$p)$p['preview']=publicUrl($p['preview']);unset($p);
+ foreach($panoramas as &$p)$p['preview']=versionedMedia($p['preview']);unset($p);
  foreach($tours as &$t)$t['cover']=publicUrl($t['cover']);unset($t);
  output(['version'=>1,'panoramas'=>$panoramas,'tours'=>$tours]);
 }
 if($action==='music'){
  $exists=$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='music_tracks'")->fetchColumn();
  $tracks=$exists?$db->query('SELECT id,title,artist,file_path FROM music_tracks WHERE is_active=1 ORDER BY sort_order,id')->fetchAll(PDO::FETCH_ASSOC):[];
- foreach($tracks as &$track)$track['file_path']=publicUrl($track['file_path']);unset($track);
+ foreach($tracks as &$track)$track['file_path']=versionedMedia($track['file_path']);unset($track);
  output(['version'=>1,'tracks'=>$tracks]);
 }
 if($action==='panorama'&&$id){
  $q=$db->prepare('SELECT id,title,description,image,preview,projection,stereo,effects FROM panoramas WHERE id=? AND published=1');
  $q->execute([$id]);$p=$q->fetch(PDO::FETCH_ASSOC);
  if(!$p){http_response_code(404);output(['error'=>'not_found']);}
- $p['image']=publicUrl($p['image']);$p['preview']=publicUrl($p['preview']);
+ $p['image']=versionedMedia($p['image']);$p['preview']=versionedMedia($p['preview']);
  $p['tiles_manifest']=tilesManifest($p['image'],(string)$p['projection'],(string)$p['stereo']);
- $p['effects']=json_decode($p['effects']??'{}',true)?:[];
+ $p['effects']=versionEffects(json_decode($p['effects']??'{}',true)?:[]);
  $p['objects']=sceneObjects($db,(int)$p['id']);
  output(['version'=>1,'panorama'=>$p]);
 }
@@ -65,12 +80,12 @@ if($action==='tour'&&$id){
  $visibleIds=[];
  foreach($scenes as &$s){
   $visibleIds[(int)$s['id']]=true;
-  $s['image']=publicUrl($s['image']);$s['preview']=publicUrl($s['preview']);
+  $s['image']=versionedMedia($s['image']);$s['preview']=versionedMedia($s['preview']);
   $s['tiles_manifest']=tilesManifest($s['image'],(string)$s['projection'],(string)$s['stereo']);
-  $s['scene_audio']=publicUrl($s['scene_audio']);
+  $s['scene_audio']=versionedMedia($s['scene_audio']);
   $s['camera_keyframes']=json_decode($s['camera_keyframes']??'[]',true)?:[];
   $s['guided_points']=json_decode($s['guided_points']??'[]',true)?:[];
-  $s['effects']=json_decode($s['effects']??'{}',true)?:[];
+  $s['effects']=versionEffects(json_decode($s['effects']??'{}',true)?:[]);
   $s['objects']=sceneObjects($db,(int)$s['panorama_id']);
  }unset($s);
  $q=$db->prepare('SELECT h.*,target.panorama_id target_panorama_id FROM hotspots h JOIN tour_scenes s ON s.id=h.scene_id JOIN panoramas p ON p.id=s.panorama_id LEFT JOIN tour_scenes target ON target.id=h.target_scene_id WHERE s.tour_id=? AND p.published=1 ORDER BY h.id');
