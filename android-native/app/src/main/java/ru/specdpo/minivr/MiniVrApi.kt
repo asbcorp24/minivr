@@ -181,8 +181,8 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
             }.getOrNull()
         }.sortedBy { it.title.lowercase() }
 
-    fun music(): List<MusicTrack> {
-        val tracks = json("api/mobile.php?action=music").optJSONArray("tracks") ?: return emptyList()
+    fun music(savedTour:Int?=null): List<MusicTrack> {
+        val tracks = (if(savedTour!=null)offlineTours.snapshot(savedTour)?.optJSONArray("offline_music") else json("api/mobile.php?action=music").optJSONArray("tracks")) ?: return emptyList()
         return (0 until tracks.length()).map { i ->
             val item = tracks.getJSONObject(i)
             MusicTrack(item.getInt("id"), item.getString("title"),
@@ -290,7 +290,9 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
         val data=json("api/mobile.php?action=tour&id=$id",requireNetwork=true)
         val t=parseTour(id,data)
         val paths=mutableListOf<String>()
-        val tracks=runCatching{music()}.getOrDefault(emptyList())
+        val musicData=json("api/mobile.php?action=music",requireNetwork=true).optJSONArray("tracks")?:JSONArray()
+        data.put("offline_music",musicData)
+        val tracks=(0 until musicData.length()).map{val m=musicData.getJSONObject(it);MusicTrack(m.getInt("id"),m.optString("title"),m.optString("artist"),m.getString("file_path"))}
         for(scene in t.scenes){
             // Original image guarantees a usable base without requiring high-resolution tile streaming.
             paths.add(scene.image)
