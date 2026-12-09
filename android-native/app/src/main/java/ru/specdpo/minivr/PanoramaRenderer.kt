@@ -65,6 +65,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     private val particles = NativeParticleLayer()
     private val emitters = NativeEmitterLayer()
     val native3DObjects = Native3DObjectRenderer()
+    val classroomInk = NativeClassroomInk()
     private val environmentTextures = IntArray(4)
     private var hasEnvironment = false
     private val environmentLocations = mutableMapOf<String, Int>()
@@ -135,6 +136,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         optics.resetContext()
         native3DObjects.onSurfaceCreated()
+        classroomInk.initialize()
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         fun compile(type: Int, source: String): Int {
@@ -403,6 +405,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             emitters.draw(fx.emitters, clock, width, height, yaw, pitch, renderFov, eyes)
         }
         native3DObjects.draw(width, height, yaw, pitch, cardboard)
+        classroomInk.draw(width,height,yaw,pitch,renderFov,eyes)
         if(optical)optics.end(profile,screenWidthMm,screenHeightMm)
         // Spring-like translation only while the user is turning or tilting.
         motionX *= .97f
