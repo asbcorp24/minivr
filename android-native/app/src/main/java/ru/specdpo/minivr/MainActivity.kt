@@ -50,7 +50,7 @@ class MainActivity : Activity(), SensorEventListener {
     private val api by lazy { MiniVrApi(BuildConfig.API_BASE, File(filesDir, "minivr-media")) }
     private val music by lazy { NativeMusicPlayer { api.url(it) } }
     private val audio by lazy { NativeAudioGuide({ api.url(it) }) { guideSpeaking=it;music.duck(it||teacherSpeaking) } }
-    private val student by lazy { StudentSession(BuildConfig.API_BASE) }
+    private val student by lazy { StudentSession(BuildConfig.API_BASE, applicationContext) }
     private var signedIn=false
     private var groupId=0
     private var groupEpoch=0
@@ -92,7 +92,7 @@ class MainActivity : Activity(), SensorEventListener {
                         result.onSuccess{applyLesson(it)}.onFailure{
                             stopVoice(false);audio.pause();classroomCover.visibility=View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
                             if(it is StudentSession.Failure&&(it.code==401||it.code==403)){
-                                leaveClassroom();signedIn=false;showStudentLogin()
+                                leaveClassroom();signedIn=false;student.forget();showStudentLogin()
                             }
                         }
                     }
@@ -353,7 +353,12 @@ class MainActivity : Activity(), SensorEventListener {
         classroomCover.addView(button("Выйти из аккаунта") { logoutStudent() })
         root.addView(classroomCover,FrameLayout.LayoutParams(-1,-1))
         setContentView(root)
-        showStudentLogin()
+        restoreStudentLogin()
+    }
+
+    private fun restoreStudentLogin(){
+        if(!student.hasLogin()){showStudentLogin();return}
+        signedIn=true;classroomLabel.text="Восстановление входа…";showStudentGroups()
     }
 
     private fun showStudentLogin(){
