@@ -27,6 +27,11 @@ object QuestBridge {
 
     private const val BASE = "https://vr.specdpo.ru/"
     @Volatile private var disk:NativeMediaCache?=null
+    private lateinit var offlineTours:OfflineTours
+    @Volatile private var offlinePlayback=false
+    @Volatile private var offlineOnly=false
+    private val offlineWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val offlineBusy=java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var appContext:Context?=null
     private val preloadWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     private val preloadEpoch=java.util.concurrent.atomic.AtomicInteger()
@@ -36,14 +41,15 @@ object QuestBridge {
         disk?.let{return it}
         val app=context.applicationContext;appContext=app
         val prefs=app.getSharedPreferences("media_cache",Context.MODE_PRIVATE)
-        return NativeMediaCache(File(app.filesDir,"minivr-media")){prefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT)}.also{disk=it}
+        return NativeMediaCache(File(app.filesDir,"minivr-media")){prefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT)}.also{offlineTours=OfflineTours(File(app.filesDir,"offline-tours"),it);offlineTours.retain();disk=it}
     }
     private fun cachedFile(context:Context,path:String):File {
         val url=URL(URL(BASE),path).toString()
-        return cache(context).get(url){it.writeBytes(get(URL(url)))}
+        val c=cache(context)
+        return if(offlinePlayback)c.cached(url)?:error("Ресурс не скачан") else c.get(url){it.writeBytes(get(URL(url)))}
     }
     private fun prefetchTour(context:Context,index:Int,scene:Int){
-        if(BuildConfig.DEPTH_EDITOR)return
+        if(BuildConfig.DEPTH_EDITOR||offlinePlayback)return
         val id=tourIds().getOrNull(index)?:return
         val key="$id"
         if(preloadKey==key)return
@@ -231,7 +237,7 @@ object QuestBridge {
         panoramaDetails.putIfAbsent(id, value) ?: value
     }
 
-    private fun tourJson(id: Int): JSONObject = tourDetails[id] ?: run {
+    private fun tourJson(id: Int): JSONObject = if(offlinePlayback)offlineTours.snapshot(id)?:error("Экскурсия не скачана") else tourDetails[id] ?: run {
         val value = JSONObject(cachedMetadata("tour-$id",BASE + "api/mobile.php?action=tour&id=$id").toString(Charsets.UTF_8))
         tourDetails.putIfAbsent(id, value) ?: value
     }
@@ -259,11 +265,10 @@ object QuestBridge {
 
     private fun tourIds(): List<Int> {
         cachedTourIds?.let { return it }
-        val catalog = catalogSnapshot ?: return emptyList()
-        val rows = catalog.optJSONArray("tours") ?: return emptyList()
-        val ids = (0 until rows.length()).mapNotNull { i ->
+        val rows = catalogSnapshot?.optJSONArray("tours")?:org.json.JSONArray()
+        val ids = ((0 until rows.length()).mapNotNull { i ->
             rows.optJSONObject(i)?.optInt("id")?.takeIf { it > 0 }
-        }
+        } + if(::offlineTours.isInitialized)offlineTours.entries().map{it.id} else emptyList()).distinct()
         cachedTourIds = ids
         return ids
     }
@@ -400,6 +405,7 @@ object QuestBridge {
     }
     @JvmStatic fun requestMedia(context:Context,index:Int,scene:Int,tour:Boolean):Boolean {
         if(!BuildConfig.DEPTH_EDITOR&&!QuestClassroom.signedIn)return false
+        offlinePlayback=!BuildConfig.DEPTH_EDITOR&&offlineOnly&&tour&&QuestClassroom.group==0
         val token=synchronized(mediaLock){if(!mediaLoading.compareAndSet(false,true))return false;generation.incrementAndGet()}
         cancelWorkers.execute {activeConnections.entries.filter{it.value!=token && it.value!=generation.get()}.forEach{runCatching{it.key.disconnect()}}}
         synchronized(mediaLock){prepared?.image?.recycle();prepared?.depth?.recycle();prepared=null;depthReady=false}
@@ -439,7 +445,7 @@ object QuestBridge {
                 }
                 var depthScheduled=false
                 val manifest=detail.optString("tiles_manifest")
-                if(manifest.isNotBlank()&&manifest!="null"){
+                if(!offlinePlayback&&manifest.isNotBlank()&&manifest!="null"){
                     runCatching {
                         val data=JSONObject(get(URL(URL(BASE),manifest)).toString(Charsets.UTF_8))
                         val levels=data.getJSONArray("levels")
@@ -499,13 +505,14 @@ object QuestBridge {
     // Bound memory on Quest: maximum 2048x1024, preserving the original aspect ratio.
     @JvmStatic
     fun enterAudioScene(index:Int, sceneIndex:Int, isTour:Boolean) {
+        if(offlinePlayback&&isTour){val id=tourIds().getOrNull(index);val tracks=id?.let{offlineTours.snapshot(it)?.optJSONArray("offline_music")};musicCache=tracks?.let{a->(0 until a.length()).mapNotNull{a.optJSONObject(it)}}}
         val scene=runCatching{if(isTour)tourScene(index,sceneIndex)?.second else panoramaDetailForIndex(index)}.getOrNull()
         currentDescription=scene?.optString("description").orEmpty();currentDescriptionTitle=scene?.optString("title").orEmpty();descriptionPage=0
         QuestAudio.enter(scene?.optString("scene_audio"),scene?.optJSONObject("effects")?.optInt("musicTrackId",0)?:0)
     }
     @Volatile private var musicCache:List<JSONObject>?=null
     internal fun musicTracks():List<JSONObject> = musicCache ?: runCatching {
-        val rows=JSONObject(get(URL(BASE+"api/mobile.php?action=music")).toString(Charsets.UTF_8)).getJSONArray("tracks")
+        val rows=if(offlinePlayback)org.json.JSONArray() else JSONObject(cachedMetadata("music",BASE+"api/mobile.php?action=music").toString(Charsets.UTF_8)).getJSONArray("tracks")
         (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.also{musicCache=it}
     }.getOrDefault(emptyList())
     internal fun soundtrack(id:Int):String? = musicTracks().firstOrNull{it.optInt("id")==id}?.optString("file_path")
@@ -528,7 +535,7 @@ object QuestBridge {
     }
     internal fun audioUrl(path:String?):String? = runCatching {
         if(path.isNullOrBlank()||path=="null")return null
-        URL(URL(BASE),path).takeIf{it.protocol=="https"}?.toString()?.let{disk?.cached(it)?.absolutePath?:it}
+        URL(URL(BASE),path).takeIf{it.protocol=="https"}?.toString()?.let{disk?.cached(it)?.absolutePath?:if(offlinePlayback)null else it}
     }.getOrNull()
     @JvmStatic fun audioState(state:Int){QuestAudio.state(state);if(!BuildConfig.DEPTH_EDITOR)QuestClassroom.focus(state==1)}
 
@@ -824,7 +831,62 @@ object QuestBridge {
     @JvmStatic fun menuScale():Float=panelScale
     @Volatile private var panelScale=1f
     private fun favoriteKey(tour:Boolean,id:Int)= "${if(tour)"t" else "p"}:$id"
+    private fun showOfflineLibrary(context:Context){
+        val activity=context as? android.app.Activity?:return
+        if(!QuestClassroom.signedIn||QuestClassroom.group!=0)return
+        cache(context)
+        activity.runOnUiThread{
+            val entries=offlineTours.entries()
+            val labels=entries.map{it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
+            android.app.AlertDialog.Builder(activity).setTitle("Скачанные экскурсии")
+                .setItems(labels.toTypedArray()){_,i->
+                    val entry=entries[i]
+                    android.app.AlertDialog.Builder(activity).setTitle(entry.title)
+                        .setItems(arrayOf("Обновить / скачать заново","Удалить")){_,action->
+                            if(action==0)saveOffline(activity,entry.id)
+                            else if(tourIds().getOrNull(activeTourIndex)==entry.id)android.widget.Toast.makeText(activity,"Закройте экскурсию перед удалением",android.widget.Toast.LENGTH_SHORT).show()
+                            else{offlineTours.remove(entry.id);cachedTourIds=null;menuRevision.incrementAndGet();showOfflineLibrary(activity)}
+                        }.setNegativeButton("Назад"){_,_->showOfflineLibrary(activity)}.show()
+                }.setPositiveButton("Скачать"){_,_->
+                    val rows=rowsForOnlineTours()
+                    android.app.AlertDialog.Builder(activity).setTitle("Выберите экскурсию").setItems(rows.map{it.optString("title")}.toTypedArray()){_,i->saveOffline(activity,rows[i].optInt("id"))}.setNegativeButton("Отмена",null).show()
+                }.setNegativeButton("Закрыть",null).show()
+        }
+    }
+    private fun rowsForOnlineTours():List<JSONObject>{
+        val rows=catalogSnapshot?.optJSONArray("tours")?:return emptyList()
+        return (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}
+    }
+    private fun saveOffline(activity:android.app.Activity,id:Int){
+        if(!offlineBusy.compareAndSet(false,true))return
+        val cancelled=java.util.concurrent.atomic.AtomicBoolean(false)
+        val dialog=android.app.ProgressDialog(activity).apply{
+            setTitle("Скачивание экскурсии");setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);setCancelable(false)
+            setButton(android.content.DialogInterface.BUTTON_NEGATIVE,"Отмена"){_,_->cancelled.set(true)};show()
+        }
+        offlineWorker.execute{
+            val result=runCatching{
+                val data=JSONObject(getNetwork(URL(BASE+"api/mobile.php?action=tour&id=$id")).toString(Charsets.UTF_8))
+                val rows=data.getJSONArray("scenes");val paths=mutableListOf<String>()
+                val music=runCatching{JSONObject(getNetwork(URL(BASE+"api/mobile.php?action=music")).toString(Charsets.UTF_8)).getJSONArray("tracks")}.getOrDefault(org.json.JSONArray())
+                data.put("offline_music",music)
+                for(i in 0 until rows.length()){
+                    val row=rows.getJSONObject(i)
+                    require(row.optString("projection","360")=="360"&&row.optString("stereo","mono")=="mono"){"Неподдерживаемая панорама Quest"}
+                    paths.add(row.getString("image"));paths.add(row.optString("scene_audio"))
+                    val fx=row.optJSONObject("effects")?:JSONObject()
+                    if(fx.optBoolean("parallaxEnabled"))paths.add(fx.optString("parallaxDepth"))
+                    val track=fx.optInt("musicTrackId")
+                    for(j in 0 until music.length()){val m=music.optJSONObject(j)?:continue;if(m.optInt("id")==track)paths.add(m.optString("file_path"))}
+                }
+                offlineTours.save(id,data,paths.filter{it.isNotBlank()&&it!="null"}.map{URL(URL(BASE),it).toString()},{cancelled.get()||activity.isDestroyed}){n,total->activity.runOnUiThread{dialog.max=total;dialog.progress=n}}
+            }
+            offlineBusy.set(false);cachedTourIds=null;menuRevision.incrementAndGet()
+            activity.runOnUiThread{if(!activity.isDestroyed&&!activity.isFinishing){dialog.dismiss();android.widget.Toast.makeText(activity,if(result.isSuccess)"Экскурсия скачана" else "Не завершено: "+result.exceptionOrNull()?.message,android.widget.Toast.LENGTH_LONG).show();showOfflineLibrary(activity)}}
+        }
+    }
     private fun rowsFor(tour:Boolean):List<JSONObject>{
+        if(tour&&offlineOnly&&::offlineTours.isInitialized)return offlineTours.entries().map{JSONObject().put("id",it.id).put("title",it.title+if(it.complete)" ✓" else " · неполная")}
         val rows=catalogSnapshot?.optJSONArray(if(tour)"tours" else "panoramas")?:return emptyList()
         val valid=if(tour)tourIds().toSet() else panoramaIds().toSet()
         return (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.filter{it.optInt("id") in valid}
@@ -841,6 +903,8 @@ object QuestBridge {
     }
     @JvmStatic fun menuAction(context:Context,action:Int,tour:Boolean,index:Int):Int {
         if(action==30&&!BuildConfig.DEPTH_EDITOR){QuestClassroom.open(context);return index}
+        if(action==31&&!BuildConfig.DEPTH_EDITOR){showOfflineLibrary(context);return index}
+        if(action==32&&!BuildConfig.DEPTH_EDITOR){offlineOnly=!offlineOnly;favoriteOnly=false;query="";settings=false;menuRevision.incrementAndGet();return 0}
         when(action){
             15,16,17,19 -> {
                 parallaxQuality=if(action==19)3 else action-15
@@ -860,8 +924,8 @@ object QuestBridge {
             11 -> return if(settings)1 else 0
             12 -> {userStrength=(userStrength-.25f).coerceAtLeast(0f)}
             13 -> {userStrength=(userStrength+.25f).coerceAtMost(2f)}
-            1 -> {favoriteOnly=false;settings=false;query="";return 0}
-            2 -> {favoriteOnly=false;settings=false;query="";return 0}
+            1 -> {offlineOnly=false;favoriteOnly=false;settings=false;query="";return 0}
+            2 -> {offlineOnly=false;favoriteOnly=false;settings=false;query="";return 0}
             3 -> {favoriteOnly=!favoriteOnly;settings=false;return 0}
             4 -> {settings=!settings;return index}
             5 -> {if(!BuildConfig.DEPTH_EDITOR)QuestClassroom.open(context) else startCatalog();return index}
@@ -1013,10 +1077,12 @@ object QuestBridge {
             rect(32f,400f,450f,50f,if(renderMode==0)active else dark);text((if(renderMode==0)"✓ " else "")+"Параллакс",50f,432f,23f)
             rect(490f,400f,500f,50f,if(renderMode==1)active else dark);text((if(renderMode==1)"✓ " else "")+"По карте глубины",506f,432f,23f)
             text("Кэш: %.2f ГБ / 5 ГБ".format((disk?.bytes()?:0L)/1073741824.0),490f,365f,17f,Color.WHITE,500f)
+            rect(18f,466f,240f,35f,dark);text("Офлайн-библиотека",25f,489f,17f,cyan)
+            rect(270f,466f,260f,35f,dark);text("Скачанные: "+if(offlineOnly)"вкл" else "выкл",280f,489f,17f,cyan)
             rect(540f,466f,220f,35f,dark);text("ⓘ Описание",550f,489f,18f,cyan)
             rect(770f,466f,235f,35f,dark);text("♫ Музыка",785f,489f,18f,cyan)
         }else{
-            rect(18f,46f,988f,30f,dark);text("Поиск: "+query,27f,67f,17f,cyan,780f)
+            rect(18f,46f,988f,30f,dark);text(if(offlineOnly)"Скачанные экскурсии" else "Поиск: "+query,27f,67f,17f,cyan,780f)
             text("Очистить",910f,67f,16f,cyan)
             for(i in 0..11){
                 val row=rows.getOrNull(page*12+i)?:continue
