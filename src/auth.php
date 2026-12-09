@@ -29,10 +29,10 @@ function authCsrf():string {authStart();return $_SESSION['auth_csrf']??=bin2hex(
 function authCheckCsrf():void {
     if(!is_string($_POST['csrf']??null)||!hash_equals(authCsrf(),$_POST['csrf'])){http_response_code(403);exit('Неверный защитный токен.');}
 }
-function authCurrent():?array {
+function authCurrent(?PDO $connection=null):?array {
     authStart();
     if(isset($_SESSION['user_id'])){
-        $db=db();authSchema($db);
+        $db=$connection??db();if($connection===null)authSchema($db);
         $q=$db->prepare('SELECT id,username,display_name,role,active,session_version FROM users WHERE id=?');$q->execute([(int)$_SESSION['user_id']]);$u=$q->fetch();
         if(!$u||!(int)$u['active']||(int)$u['session_version']!==(int)($_SESSION['user_version']??0)){
             $_SESSION=[];return null;

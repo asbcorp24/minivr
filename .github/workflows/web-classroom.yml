@@ -26,7 +26,7 @@ jobs:
           extensions: pdo_sqlite
       - name: PHP lint and tests
         run: |
-          for f in src/group-lessons.php public/classroom.php public/api/group-lesson.php public/viewer.php public/account.php public/groups.php tests/group-lessons.php; do php -l "$f"; done
+          for f in src/db.php src/auth.php src/group-lessons.php public/classroom.php public/api/group-lesson.php public/viewer.php public/account.php public/groups.php tests/group-lessons.php; do php -l "$f"; done
           php tests/group-lessons.php
           php tests/teaching-groups.php
       - name: JavaScript syntax

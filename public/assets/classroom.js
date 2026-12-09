@@ -1,27 +1,28 @@
 const cfg=JSON.parse(document.querySelector('#classroom-config').textContent);
 const $=id=>document.getElementById(id);
 const frame=$('preview'),notice=$('notice'),status=$('status');
-let state=null,offset=0,loadedTour=null,loadedLesson=null,frameReady=false,sceneKey='',lastView=null,viewAt=0,queue=Promise.resolve(),polling=false,commandPending=0,signature='',commandGeneration=0;
+let lastCommandError='',state=null,offset=0,loadedTour=null,loadedLesson=null,frameReady=false,sceneKey='',lastView=null,viewAt=0,queue=Promise.resolve(),polling=false,commandPending=0,signature='',commandGeneration=0;
 const endpoint='/api/group-lesson.php?group='+cfg.group;
 function message(type,data={}){if(frameReady)frame.contentWindow.postMessage({classroom:true,type,...data},location.origin);}
 function showNotice(text){notice.textContent=text;notice.hidden=false;}
 async function request(body){
  const opts={cache:'no-store',credentials:'same-origin'};
  if(body){opts.method='POST';opts.headers={'Content-Type':'application/json','X-CSRF-Token':cfg.csrf};opts.body=JSON.stringify(body);}
- const response=await fetch(endpoint,opts),data=await response.json();
- if(!response.ok)throw new Error(data.error||'Ошибка связи');
+ const response=await fetch(endpoint,opts);
+ let data;try{data=await response.json();}catch{throw new Error('Сервер вернул HTTP '+response.status+' без JSON');}
+ if(!response.ok)throw new Error((data.error||'Ошибка связи')+' (HTTP '+response.status+(data.ref?', код '+data.ref:'')+')');
  return data;
 }
 function command(action,data={}){
  if(!cfg.teacher)return;
  const body={action,lesson:state?.lesson,...data};
  commandPending++;commandGeneration++;
- queue=queue.catch(()=>{}).then(async()=>{try{apply(await request(body));}catch(e){status.textContent=e.message;}finally{commandPending--;}});
+ queue=queue.catch(()=>{}).then(async()=>{try{lastCommandError='';apply(await request(body));}catch(e){lastCommandError=e.message;status.textContent=e.message;}finally{commandPending--;}});
 }
 function apply(data){
  state=data.state;offset=data.now-Date.now();
  const labels={ready:'Ожидание запуска',running:'Экскурсия идёт',paused:'Пауза',finished:'Экскурсия завершена'};
- status.textContent=state?labels[state.status]:'Экскурсия не назначена';
+ status.textContent=lastCommandError||(state?labels[state.status]:'Экскурсия не назначена');
  const visible=!!state&&(cfg.teacher||['running','paused'].includes(state.status));
  document.body.classList.toggle('hide-ui',!cfg.teacher&&visible&&state.hide);
  if(!visible){frame.hidden=true;frameReady=false;loadedTour=null;loadedLesson=null;sceneKey='';if(frame.hasAttribute('src'))frame.removeAttribute('src');showNotice(state?labels[state.status]:'Ожидание назначения экскурсии…');}

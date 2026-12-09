@@ -84,7 +84,7 @@ function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
             }
         }
         $s['revision']++;
-        groupQuery($db,'INSERT INTO group_lessons(group_id,state) VALUES(?,?) ON CONFLICT(group_id) DO UPDATE SET state=excluded.state',[$id,json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
+        groupQuery($db,'INSERT OR REPLACE INTO group_lessons(group_id,state) VALUES(?,?)',[$id,json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
         $db->exec('COMMIT');return $s;
     }catch(Throwable $e){$db->exec('ROLLBACK');throw $e;}
 }
