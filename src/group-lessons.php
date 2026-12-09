@@ -79,6 +79,21 @@ function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
                     if((int)($in['scene']??0)!==$s['scenes'][$s['index']]['id'])throw new RuntimeException('Панорама уже переключилась.');
                     foreach(['yaw','pitch','fov'] as $key)if(!is_numeric($in[$key]??null)||!is_finite((float)$in[$key]))throw new InvalidArgumentException('Неверное направление.');
                     $s['view']=['yaw'=>fmod((float)$in['yaw'],360),'pitch'=>max(-85,min(85,(float)$in['pitch'])),'fov'=>max(30,min(95,(float)$in['fov'])),'stamp'=>bin2hex(random_bytes(8))];break;
+                case 'ink':case 'ink-undo':case 'ink-clear':
+                    $scene=(int)($in['scene']??0);
+                    if($scene!==$s['scenes'][$s['index']]['id'])throw new RuntimeException('Панорама уже переключилась.');
+                    $s['ink']??=[];$strokes=$s['ink'][$scene]??[];
+                    if($cmd==='ink-clear')$strokes=[];
+                    elseif($cmd==='ink-undo')array_pop($strokes);
+                    else{
+                        $stroke=lessonInkStroke($in['stroke']??null);
+                        if(count($strokes)>=150)throw new RuntimeException('Лимит рисунков на панораме. Очистите рисунок.');
+                        $total=0;foreach($s['ink'] as $existing)foreach($existing as $item)$total+=count($item['points']);
+                        if($total+count($stroke['points'])>12000)throw new RuntimeException('Лимит рисунков экскурсии. Очистите ненужные рисунки.');
+                        $strokes[]=$stroke;
+                    }
+                    if($strokes)$s['ink'][$scene]=$strokes;else unset($s['ink'][$scene]);
+                    break;
                 case 'release':$s['view']=null;break;
                 default:throw new InvalidArgumentException('Неизвестная команда.');
             }
@@ -87,4 +102,18 @@ function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
         groupQuery($db,'INSERT OR REPLACE INTO group_lessons(group_id,state) VALUES(?,?)',[$id,json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
         $db->exec('COMMIT');return $s;
     }catch(Throwable $e){$db->exec('ROLLBACK');throw $e;}
+}
+
+function lessonInkStroke($input):array{
+    if(!is_array($input)||!is_string($input['color']??null)||!preg_match('/^#[0-9a-fA-F]{6}$/D',$input['color']))throw new InvalidArgumentException('Неверный цвет.');
+    $width=$input['width']??null;
+    if(!is_numeric($width)||!is_finite((float)$width)||$width<0.1||$width>3)throw new InvalidArgumentException('Неверная толщина.');
+    $points=$input['points']??null;
+    if(!is_array($points)||count($points)<1||count($points)>400)throw new InvalidArgumentException('Неверное число точек.');
+    $clean=[];
+    foreach($points as $p){
+        if(!is_array($p)||count($p)!==2||!isset($p[0],$p[1])||!is_numeric($p[0])||!is_numeric($p[1])||!is_finite((float)$p[0])||!is_finite((float)$p[1])||abs((float)$p[0])>360||abs((float)$p[1])>90)throw new InvalidArgumentException('Неверные координаты.');
+        $clean[]=[round((float)$p[0],3),round((float)$p[1],3)];
+    }
+    return ['color'=>strtolower($input['color']),'width'=>(float)$width,'points'=>$clean];
 }
