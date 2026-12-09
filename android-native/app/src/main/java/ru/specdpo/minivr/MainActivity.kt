@@ -45,6 +45,7 @@ class MainActivity : Activity(), SensorEventListener {
     private val thumbnails by lazy { NativeThumbnailLoader(this, api) }
     private val menus by lazy { NativeMenuDialogs(this, thumbnails) }
     private val renderer = PanoramaRenderer()
+    private val headsetProfiles by lazy { CardboardProfiles(this) }
     private val ui = Handler(Looper.getMainLooper())
     private val api by lazy { MiniVrApi(BuildConfig.API_BASE, File(filesDir, "minivr-media")) }
     private val music by lazy { NativeMusicPlayer { api.url(it) } }
@@ -588,6 +589,7 @@ class MainActivity : Activity(), SensorEventListener {
                 active = { renderer.effectsEnabled }, toggle = true) {
                 renderer.effectsEnabled = !renderer.effectsEnabled
             },
+            option("VR-очки", headsetProfiles.active().name, "⚙", "Просмотр", close = true) { showHeadsetProfiles() },
             option("Режим VR / SBS", "Два изображения для гарнитуры", "▣", "Просмотр",
                 active = { renderer.cardboard }, close = true, toggle = true) {
                 setCardboard(!renderer.cardboard)
@@ -763,7 +765,93 @@ class MainActivity : Activity(), SensorEventListener {
         baseline = null
     }
 
+    private fun showHeadsetProfiles() {
+        val saved=headsetProfiles.all()
+        val options=listOf("Сканировать QR-код","Вставить ссылку QR","Ручная настройка","Без коррекции")+saved.map{it.name}
+        android.app.AlertDialog.Builder(this).setTitle("VR-очки").setItems(options.toTypedArray()){_,i->
+            when(i){
+                0 -> com.google.zxing.integration.android.IntentIntegrator(this).apply {
+                    setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE)
+                    setPrompt("QR-код профиля VR-очков");setBeepEnabled(false);setOrientationLocked(false)
+                }.initiateScan()
+                1 -> {val edit=android.widget.EditText(this);edit.hint="https://…?p=…"
+                    android.app.AlertDialog.Builder(this).setTitle("Ссылка Cardboard").setView(edit)
+                        .setPositiveButton("Импорт"){_,_->importHeadset(edit.text.toString())}.setNegativeButton("Отмена",null).show()}
+                2 -> editHeadset(headsetProfiles.active())
+                3 -> {headsetProfiles.select(CardboardProfile());renderer.cardboardProfile=headsetProfiles.active()}
+                else -> {headsetProfiles.select(saved[i-4]);renderer.cardboardProfile=saved[i-4]}
+            }
+        }.setNegativeButton("Закрыть",null).show()
+    }
+
+    @Deprecated("Legacy scanner result")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:android.content.Intent?) {
+        val result=com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(requestCode,resultCode,data)
+        if(result!=null){result.contents?.let{importHeadset(it)};return}
+        super.onActivityResult(requestCode,resultCode,data)
+    }
+
+    private fun importHeadset(raw:String) {
+        // Resolve only known Cardboard short-link hosts, never arbitrary scanned URLs.
+        thread(name="Cardboard-QR"){
+            val result=runCatching {
+                var url=raw.trim()
+                repeat(5){
+                    val uri=android.net.Uri.parse(url)
+                    if(uri.getQueryParameter("p")!=null)return@runCatching CardboardProfile.parseQr(url)
+                    require(uri.scheme=="https"&&uri.host in listOf("goo.gl","g.co","google.com","www.google.com","arvr.google.com")){"Нужна ссылка Cardboard"}
+                    val connection=java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    try{connection.instanceFollowRedirects=false;connection.connectTimeout=5000;connection.readTimeout=5000
+                        require(connection.responseCode in 300..399){"Короткая ссылка недоступна"}
+                        val location=connection.getHeaderField("Location")?:error("Нет адреса профиля")
+                        url=java.net.URL(java.net.URL(url),location).toString()
+                    }finally{connection.disconnect()}
+                }
+                CardboardProfile.parseQr(url)
+            }
+            runOnUiThread{if(!isFinishing)result.onSuccess{editHeadset(it)}.onFailure{Toast.makeText(this,it.message?:"Неверный QR",Toast.LENGTH_LONG).show()}}
+        }
+    }
+
+    private fun editHeadset(p:CardboardProfile) {
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8))}
+        val name=android.widget.EditText(this).apply{setText(if(p.name=="Без коррекции")"Мои очки" else p.name);hint="Название профиля"}
+        content.addView(name)
+        fun field(label:String,value:Float):android.widget.EditText {
+            content.addView(TextView(this).apply{text=label})
+            return android.widget.EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED;setText(value.toString());content.addView(this)}
+        }
+        val lens=field("Межлинзовое расстояние, мм",p.lensMm)
+        val distance=field("Экран — линзы, мм",p.screenMm)
+        val fov=field("Вертикальный угол обзора, °",p.fov)
+        val k1=field("Дисторсия K1",p.k1)
+        val k2=field("Дисторсия K2",p.k2)
+        val scale=field("Масштаб",p.scale)
+        val sx=field("Смещение центров X (доля половины экрана)",p.shiftX)
+        val sy=field("Смещение Y (доля экрана)",p.shiftY)
+        val physical=android.widget.CheckBox(this).apply{text="Учитывать физический размер экрана";isChecked=p.physical};content.addView(physical)
+        val scroll=android.widget.ScrollView(this).apply{addView(content)}
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("Настройка оптики").setView(scroll).setPositiveButton("Сохранить",null).setNegativeButton("Отмена",null).create()
+        dialog.setOnShowListener{dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            fun read(e:android.widget.EditText,min:Float,max:Float):Float {
+                val v=e.text.toString().replace(',','.').toFloatOrNull()?:error("Введите число")
+                require(v in min..max){"Число вне диапазона "+min+"…"+max};return v
+            }
+            runCatching {
+                val label=name.text.toString().trim().take(100);require(label.isNotBlank()&&label!="Без коррекции")
+                CardboardProfile(label,read(lens,35f,95f),read(distance,15f,100f),read(fov,40f,150f),
+                    read(k1,-10f,10f),read(k2,-10f,10f),read(scale,.5f,1.5f),read(sx,-.3f,.3f),read(sy,-.3f,.3f),physical.isChecked)
+            }.onSuccess{headsetProfiles.save(it);renderer.cardboardProfile=it;dialog.dismiss()}
+             .onFailure{Toast.makeText(this,it.message?:"Проверьте параметры",Toast.LENGTH_LONG).show()}
+        }}
+        dialog.show()
+    }
+
     private fun setCardboard(active: Boolean) {
+        renderer.cardboardProfile=headsetProfiles.active()
+        val dm=android.util.DisplayMetrics();windowManager.defaultDisplay.getRealMetrics(dm)
+        val a=dm.widthPixels/dm.xdpi*25.4f;val b=dm.heightPixels/dm.ydpi*25.4f
+        renderer.screenWidthMm=maxOf(a,b);renderer.screenHeightMm=minOf(a,b)
         renderer.cardboard = active
         requestedOrientation = if (active) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -771,6 +859,7 @@ class MainActivity : Activity(), SensorEventListener {
         bottomBar.visibility = if (active) View.GONE else View.VISIBLE
         exitVr.visibility = if (active) View.VISIBLE else View.GONE
         if (active && !gyro) setGyro(true)
+        overlay.visibility=if(active) View.GONE else View.VISIBLE
         overlay.invalidate()
     }
 
