@@ -74,10 +74,12 @@ data class TourEntry(
 class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={NativeMediaCache.DEFAULT_LIMIT}) {
     private val base = URL(baseUrl.trimEnd('/') + "/")
     private val disk=NativeMediaCache(imageCache,budget)
+    val offlineTours=OfflineTours(File(imageCache.parentFile,"offline-tours"),disk).also{it.retain()}
+    @Volatile var offlinePlayback=false
     fun cacheBytes()=disk.bytes()
     fun trimCache(clear:Boolean=false)=disk.trim(clear)
     fun pinMedia(paths:Collection<String>)=disk.pin(paths.mapNotNull{url(it)})
-    fun cachedAudio(path:String?):String?=url(path)?.let{disk.cached(it)?.absolutePath?:it}
+    fun cachedAudio(path:String?):String?=url(path)?.let{disk.cached(it)?.absolutePath?:if(offlinePlayback)null else it}
     fun prefetch(path:String,cancelled:()->Boolean={false}){url(path)?.let{disk.download(it,cancelled)}}
     init { require(base.protocol == "https") { "Only HTTPS MiniVR servers are supported" } }
 
@@ -103,7 +105,7 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
         if (!imageCache.exists()) imageCache.mkdirs()
         val key = digest(path)
         val cached = File(imageCache, "$key.json")
-        if (offline) return JSONObject(cached.readText())
+        if (offline||offlinePlayback) return JSONObject(cached.readText())
         try {
             val request = connection(path).apply { if (requireNetwork) { useCaches = false; setRequestProperty("Cache-Control", "no-cache") } }
             val content = try {
@@ -179,8 +181,8 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
             }.getOrNull()
         }.sortedBy { it.title.lowercase() }
 
-    fun music(): List<MusicTrack> {
-        val tracks = json("api/mobile.php?action=music").optJSONArray("tracks") ?: return emptyList()
+    fun music(savedTour:Int?=null): List<MusicTrack> {
+        val tracks = (if(savedTour!=null)offlineTours.snapshot(savedTour)?.optJSONArray("offline_music") else json("api/mobile.php?action=music").optJSONArray("tracks")) ?: return emptyList()
         return (0 until tracks.length()).map { i ->
             val item = tracks.getJSONObject(i)
             MusicTrack(item.getInt("id"), item.getString("title"),
@@ -237,7 +239,7 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
     /** Downloads published model files to app cache; playback only. */
     fun modelFile(path:String): File {
         val resolved=url(path) ?: error("3D model URL is empty")
-        return disk.download(resolved)
+        return if(offlinePlayback)disk.cached(resolved)?:error("Модель не скачана") else disk.download(resolved)
     }
 
     fun tileManifest(path: String, offline: Boolean = false): TileManifest {
@@ -258,8 +260,11 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
         return TileManifest(path, size, levels)
     }
 
-    fun tour(id: Int): TourEntry {
-        val data = json("api/mobile.php?action=tour&id=$id")
+    fun tour(id: Int, saved:Boolean=false): TourEntry {
+        val data = if(saved)offlineTours.snapshot(id)?:error("Экскурсия не скачана") else json("api/mobile.php?action=tour&id=$id")
+        return parseTour(id,data)
+    }
+    private fun parseTour(id:Int,data:JSONObject):TourEntry {
         val row = data.getJSONObject("tour")
         val sceneRows = data.getJSONArray("scenes")
         val scenes = (0 until sceneRows.length()).map { scene(sceneRows.getJSONObject(it)) }
@@ -281,6 +286,31 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
         )
     }
 
+    fun saveOffline(id:Int,cancelled:()->Boolean,progress:(Int,Int)->Unit){
+        val data=json("api/mobile.php?action=tour&id=$id",requireNetwork=true)
+        val t=parseTour(id,data)
+        val paths=mutableListOf<String>()
+        val musicData=json("api/mobile.php?action=music",requireNetwork=true).optJSONArray("tracks")?:JSONArray()
+        data.put("offline_music",musicData)
+        val tracks=(0 until musicData.length()).map{val m=musicData.getJSONObject(it);MusicTrack(m.getInt("id"),m.optString("title"),m.optString("artist"),m.getString("file_path"))}
+        for(scene in t.scenes){
+            // Original image guarantees a usable base without requiring high-resolution tile streaming.
+            paths.add(scene.image)
+            paths.addAll(sceneResources(scene))
+            scene.tilesManifest?.let{manifest->
+                val m=runCatching{tileManifest(manifest)}.getOrNull()
+                if(m!=null)paths.add(manifest)
+            }
+            val track=scene.effects.optInt("musicTrackId")
+            tracks.firstOrNull{it.id==track}?.let{paths.add(it.path)}
+            for(i in 0 until scene.guidedPoints.length()){
+                val p=scene.guidedPoints.optJSONObject(i)?:continue
+                for(k in listOf("audio","audio_path","audio_url"))p.audioUrl(k)?.let{paths.add(it)}
+            }
+        }
+        t.hotspots.filter{it.type=="image"}.mapNotNull{it.content}.forEach{paths.add(it)}
+        offlineTours.save(id,data,paths.mapNotNull{url(it)},cancelled,progress)
+    }
     fun sceneResources(scene:SceneEntry):List<String>{
         val paths=mutableListOf<String>()
         val manifest=scene.tilesManifest
@@ -306,7 +336,7 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
     fun bitmap(path: String, maxDimension: Int = 4096): Bitmap {
         require(maxDimension in 256..4096)
         val mediaUrl = url(path) ?: error("Image URL is empty")
-        val cached=disk.download(mediaUrl)
+        val cached=if(offlinePlayback)disk.cached(mediaUrl)?:error("Ресурс не скачан") else disk.download(mediaUrl)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(cached.path, bounds)
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported image format" }
