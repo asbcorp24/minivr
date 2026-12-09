@@ -64,7 +64,7 @@ class NativeMusicPlayer(private val resolve: (String?) -> String?) {
         stop()
         index = position
         val source = resolve(tracks[position].path) ?: return
-        if (!source.startsWith("https://")) return
+        if (!source.startsWith("https://") && !java.io.File(source).isFile) return
         val next = MediaPlayer()
         player = next
         wantsPlay = play

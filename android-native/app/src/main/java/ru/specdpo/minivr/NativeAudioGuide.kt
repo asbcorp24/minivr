@@ -30,7 +30,7 @@ class NativeAudioGuide(
 
     private fun create(path: String?, role: String, onEnd: () -> Unit): Track? {
         val source = resolve(path) ?: return null
-        if (!source.startsWith("https://")) return null
+        if (!source.startsWith("https://") && !java.io.File(source).isFile) return null
         val player = MediaPlayer()
         val track = Track(player)
         try {
