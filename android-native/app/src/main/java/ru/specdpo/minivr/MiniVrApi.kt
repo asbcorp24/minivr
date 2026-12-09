@@ -71,8 +71,14 @@ data class TourEntry(
 )
 
 /** HTTPS read-only client. PHP remains the source of published assets and tour permissions. */
-class MiniVrApi(baseUrl: String, private val imageCache: File) {
+class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={NativeMediaCache.DEFAULT_LIMIT}) {
     private val base = URL(baseUrl.trimEnd('/') + "/")
+    private val disk=NativeMediaCache(imageCache,budget)
+    fun cacheBytes()=disk.bytes()
+    fun trimCache(clear:Boolean=false)=disk.trim(clear)
+    fun pinMedia(paths:Collection<String>)=disk.pin(paths.mapNotNull{url(it)})
+    fun cachedAudio(path:String?):String?=url(path)?.let{disk.cached(it)?.absolutePath?:it}
+    fun prefetch(path:String,cancelled:()->Boolean={false}){url(path)?.let{disk.download(it,cancelled)}}
     init { require(base.protocol == "https") { "Only HTTPS MiniVR servers are supported" } }
 
     fun url(path: String?): String? {
@@ -140,7 +146,7 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
     }
 
     private fun hasImage(path: String): Boolean = runCatching {
-        val file = File(imageCache, "${digest(url(path) ?: return false)}.img")
+        val file = disk.file(url(path) ?: return false)
         if (!file.isFile || file.length() == 0L) return false
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
@@ -231,21 +237,7 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
     /** Downloads published model files to app cache; playback only. */
     fun modelFile(path:String): File {
         val resolved=url(path) ?: error("3D model URL is empty")
-        if (!imageCache.exists()) imageCache.mkdirs()
-        val extension=path.substringAfterLast('.').substringBefore('?').lowercase()
-        val target=File(imageCache,"model-${digest(resolved)}.$extension")
-        if(target.exists() && target.length()>0)return target
-        val request=connection(path)
-        try {
-            check(request.responseCode==200) { "3D model HTTP ${request.responseCode}" }
-            val temp=File.createTempFile("minivr-model-",".part",imageCache)
-            try {
-                request.inputStream.use { input -> temp.outputStream().use { output -> input.copyTo(output) } }
-                check(temp.length() in 1..(50L*1024*1024)) { "3D model size is invalid" }
-                if(!temp.renameTo(target)){target.delete();check(temp.renameTo(target))}
-            } finally { temp.delete() }
-        } finally { request.disconnect() }
-        return target
+        return disk.download(resolved)
     }
 
     fun tileManifest(path: String, offline: Boolean = false): TileManifest {
@@ -289,6 +281,24 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
         )
     }
 
+    fun sceneResources(scene:SceneEntry):List<String>{
+        val paths=mutableListOf<String>()
+        val manifest=scene.tilesManifest
+        if(manifest!=null&&scene.projection=="360"&&scene.stereo=="mono"){
+            val low=runCatching{tileManifest(manifest)}.getOrNull()
+            val level=low?.levels?.minByOrNull{it.width}
+            if(low!=null&&level!=null&&level.width<=4096&&level.height<=4096){
+                for(y in 0 until level.rows)for(x in 0 until level.columns)paths.add(low.imagePath(level,x,y))
+            }else paths.add(scene.image)
+        }else paths.add(scene.image)
+        scene.audio?.let{paths.add(it)}
+        for(key in listOf("parallaxDepth","waterMask","foliageMask","manualWaterMask","manualFoliageMask","environmentMask")){
+            scene.effects.optString(key).takeIf{it.startsWith("/")||it.startsWith("https://")}?.let{paths.add(it)}
+        }
+        scene.objects.forEach{paths.add(it.url)}
+        return paths.distinct()
+    }
+
     /**
      * Images are cached on disk, and decoded to <= 4096 pixels per axis.
      * This keeps 8K panoramas from exhausting the GPU or Java heap.
@@ -296,19 +306,7 @@ class MiniVrApi(baseUrl: String, private val imageCache: File) {
     fun bitmap(path: String, maxDimension: Int = 4096): Bitmap {
         require(maxDimension in 256..4096)
         val mediaUrl = url(path) ?: error("Image URL is empty")
-        val key = digest(mediaUrl)
-        if (!imageCache.exists()) imageCache.mkdirs()
-        val cached = File(imageCache, "$key.img")
-        if (!cached.exists() || cached.length() == 0L) {
-            val request = connection(mediaUrl)
-            val tmp = File.createTempFile("minivr-", ".part", imageCache)
-            try {
-                check(request.responseCode == 200) { "Image HTTP ${request.responseCode}" }
-                tmp.outputStream().use { out -> request.inputStream.use { it.copyTo(out) } }
-                check(tmp.length() > 0L) { "Empty image" }
-                check(tmp.renameTo(cached)) { "Could not cache image" }
-            } finally { request.disconnect(); tmp.delete() }
-        }
+        val cached=disk.download(mediaUrl)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(cached.path, bounds)
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported image format" }
