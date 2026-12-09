@@ -471,7 +471,7 @@ object QuestBridge {
     }
     internal fun audioUrl(path:String?):String? = runCatching {
         if(path.isNullOrBlank()||path=="null")return null
-        URL(URL(BASE),path).takeIf{it.protocol=="https"}?.toString()
+        URL(URL(BASE),path).takeIf{it.protocol=="https"}?.toString()?.let{disk?.cached(it)?.absolutePath?:it}
     }.getOrNull()
     @JvmStatic fun audioState(state:Int){QuestAudio.state(state)}
 
@@ -856,6 +856,7 @@ object QuestBridge {
         if(BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.panel)return QuestDepthEditor.makePanel()
         val bitmap=Bitmap.createBitmap(2048,1024,Bitmap.Config.ARGB_8888)
         if(!visible)return bitmap
+        cache(context)
         if(!prefsLoaded){favorites.addAll(context.getSharedPreferences("minivr-menu",0).getStringSet("favorites",emptySet())?:emptySet());prefsLoaded=true}
         val canvas=Canvas(bitmap);canvas.scale(2f,2f)
         val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -908,7 +909,7 @@ object QuestBridge {
             val name=tourIds().getOrNull(activeTourIndex)?.let{tourDetails[it]?.optJSONObject("tour")?.optString("title")}?: "Экскурсия"
             text(name,175f,29f,23f,cyan,630f)
             rect(830f,6f,176f,32f,dark);text("В каталог",849f,28f,18f)
-            text("Сцена ${current+1} / ${rows.size} · "+depthStatus,18f,67f,20f,cyan,700f)
+            text("Сцена ${current+1} / ${rows.size} · "+depthStatus+" · "+preloadStatus,18f,67f,20f,cyan,700f)
             rect(730f,45f,276f,40f,dark);text(qualityLabel()+" ↻",740f,72f,18f,cyan,255f)
             text(rows.getOrNull(current)?.optString("title")?:"",18f,96f,22f,Color.WHITE,980f)
             for(i in 0..7){
@@ -943,7 +944,7 @@ object QuestBridge {
             text("Режим отображения 3D",32f,391f,19f,cyan)
             rect(32f,400f,450f,50f,if(renderMode==0)active else dark);text((if(renderMode==0)"✓ " else "")+"Параллакс",50f,432f,23f)
             rect(490f,400f,500f,50f,if(renderMode==1)active else dark);text((if(renderMode==1)"✓ " else "")+"По карте глубины",506f,432f,23f)
-            text("Без карты — обычная панорама",490f,365f,17f,Color.WHITE,500f)
+            text("Кэш: %.2f ГБ / 5 ГБ".format((disk?.bytes()?:0L)/1073741824.0),490f,365f,17f,Color.WHITE,500f)
             rect(540f,466f,220f,35f,dark);text("ⓘ Описание",550f,489f,18f,cyan)
             rect(770f,466f,235f,35f,dark);text("♫ Музыка",785f,489f,18f,cyan)
         }else{
