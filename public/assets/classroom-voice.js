@@ -57,7 +57,7 @@ export function createClassroomVoice({cfg,getState,sendFrame,report}){
  const audio=new Audio();audio.preload='auto';let key=null,seen=new Set(),pending=[],playing=null,blocked=false,playGeneration=0,voiceActive=false;
  const unlock=$('voice-unlock');
  function duck(on){voiceActive=on;sendFrame('voice-active',{active:on});}
- function reset(){playGeneration++;audio.pause();audio.removeAttribute('src');audio.load();pending=[];playing=null;seen.clear();blocked=false;unlock.hidden=true;duck(false);key=null;}
+ function reset(preserveSeen=false){playGeneration++;audio.pause();audio.removeAttribute('src');audio.load();pending=[];playing=null;if(!preserveSeen)seen.clear();blocked=false;unlock.hidden=true;duck(false);if(!preserveSeen)key=null;}
  function finish(){playing=null;blocked=false;unlock.hidden=true;duck(false);pump();}
  audio.addEventListener('ended',finish);audio.addEventListener('error',()=>{if(playing)finish();});
  async function play(){
@@ -75,6 +75,7 @@ export function createClassroomVoice({cfg,getState,sendFrame,report}){
   // Retain only the recent queue; no replay of old announcements on entry.
   const now=Number(data.now)||Date.now();
   for(const item of data.voice||[]){if(seen.has(item.id))continue;seen.add(item.id);if(now-Number(item.created)<=120000)pending.push(item);}
+  if(seen.size>500){const retained=new Set((data.voice||[]).map(v=>v.id));seen=new Set([...seen].filter(id=>retained.has(id)));}
   pump();
- },reset,frameReady(){sendFrame('voice-active',{active:voiceActive});}};
+ },reset(){reset(true);},frameReady(){sendFrame('voice-active',{active:voiceActive});}};
 }
