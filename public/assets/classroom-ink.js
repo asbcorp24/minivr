@@ -3,7 +3,7 @@ export function createClassroomInk({THREE,scene,camera,renderer,send,getScene,ge
  const group=new THREE.Group();group.name='classroom-spherical-ink';scene.add(group);
  const saved=new THREE.Group(),preview=new THREE.Group();group.add(saved,preview);
  let config={enabled:false,color:'#ff4040',width:.5},stroke=null,pointer=null,lastSignature='',lastScene=null;
- const canvas=renderer.domElement,ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),radius=6;
+ const canvas=renderer.domElement,ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),radius=480;
  function clear(target){for(const obj of [...target.children]){target.remove(obj);obj.geometry.dispose();obj.material.dispose();}}
  function direction(p){const yaw=p[0]*Math.PI/180,pitch=p[1]*Math.PI/180;return new THREE.Vector3(Math.cos(pitch)*Math.cos(yaw),Math.sin(pitch),Math.cos(pitch)*Math.sin(yaw));}
  function mesh(target,ink){
@@ -29,8 +29,8 @@ export function createClassroomInk({THREE,scene,camera,renderer,send,getScene,ge
   }
   if(!positions.length)return;
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
-  const material=new THREE.MeshBasicMaterial({color:ink.color,side:THREE.DoubleSide,depthTest:false,depthWrite:false,toneMapped:false});
-  const object=new THREE.Mesh(geometry,material);object.renderOrder=10000;target.add(object);
+  const material=new THREE.MeshBasicMaterial({color:ink.color,side:THREE.DoubleSide,transparent:true,opacity:1,depthTest:false,depthWrite:false,toneMapped:false});
+  const object=new THREE.Mesh(geometry,material);object.renderOrder=100000;object.frustumCulled=false;object.layers.enableAll();target.add(object);
  }
  function point(e){
   const r=canvas.getBoundingClientRect();if(!r.width||!r.height)return null;
@@ -59,7 +59,8 @@ export function createClassroomInk({THREE,scene,camera,renderer,send,getScene,ge
   const completed=stroke;stroke=null;pointer=null;
   if(canvas.hasPointerCapture?.(e.pointerId))canvas.releasePointerCapture(e.pointerId);
   if(e.type!=='pointercancel'&&completed.scene===getScene())send('ink',{scene:completed.scene,stroke:{color:completed.color,width:completed.width,points:completed.points}});
-  clear(preview);
+  // Keep the completed local preview visible until the server acknowledges it.
+  if(e.type==='pointercancel')clear(preview);
  }
  // Capture phase prevents the panorama drag and hotspot handlers from consuming ink gestures.
  canvas.addEventListener('pointerdown',start,true);
@@ -68,12 +69,13 @@ export function createClassroomInk({THREE,scene,camera,renderer,send,getScene,ge
  canvas.addEventListener('pointercancel',finish,true);
  function cancel(){if(pointer!==null&&canvas.hasPointerCapture?.(pointer))canvas.releasePointerCapture(pointer);pointer=null;stroke=null;clear(preview);}
  return {
-  configure(next){config=next;if(!next.enabled)cancel();canvas.style.cursor=next.enabled?'crosshair':'';},
+  configure(next){const wasEnabled=config.enabled;config=next;if(wasEnabled&&!next.enabled)cancel();canvas.style.cursor=next.enabled?'crosshair':'';},
+  isDrawingEnabled(){return config.enabled;},
   update(sceneId,strokes){
    const signature=JSON.stringify(strokes);
    if(sceneId===lastScene&&signature===lastSignature)return;
    if(sceneId!==lastScene)cancel();
-   lastScene=sceneId;lastSignature=signature;clear(saved);
+   lastScene=sceneId;lastSignature=signature;clear(saved);if(!stroke)clear(preview);
    for(const ink of strokes)mesh(saved,ink);
   },
   reset(){cancel();clear(saved);lastSignature='';lastScene=null;}

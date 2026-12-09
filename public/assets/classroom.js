@@ -43,8 +43,8 @@ function syncFrame(){
  const key=state.lesson+':'+scene.id;
  if(sceneKey!==key){sceneKey=key;lastView=null;message('scene',{scene:scene.id,panorama:scene.panorama_id,tour:state.tour});}
  message('ink-state',{scene:scene.id,strokes:state.ink?.[scene.id]||[]});
- inkConfig();
  message('settings',{audio:state.audio&&state.status==='running',hide:!cfg.teacher&&state.hide,cardboard:!cfg.teacher&&state.cardboard,view:cfg.teacher?null:state.view,teacher:cfg.teacher});
+ inkConfig();
 }
 function renderControls(){
  for(const id of ['audio','hide','cardboard'])$(id).checked=!!state?.[id];
