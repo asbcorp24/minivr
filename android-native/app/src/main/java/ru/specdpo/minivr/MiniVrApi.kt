@@ -48,7 +48,7 @@ data class SceneEntry(
 data class TileLevel(val number: Int, val width: Int, val height: Int, val columns: Int, val rows: Int)
 data class TileManifest(val path: String, val tileSize: Int, val levels: List<TileLevel>) {
     fun imagePath(level: TileLevel, x: Int, y: Int): String =
-        path.substringBeforeLast('/') + "/${level.number}/${x}_${y}.jpg"
+        path.substringBefore('?').substringBeforeLast('/') + "/${level.number}/${x}_${y}.jpg" + path.substringAfter('?',"").let{if(it.isEmpty())"" else "?$it"}
 }
 
 data class HotspotEntry(
