@@ -199,7 +199,7 @@ function guidedSetup(){
  heading.textContent='Точки рассказа · '+guidedPoints.length;
  description.textContent='Осмотрите панораму. Нажмите кнопку, чтобы начать рассказ.';
  next.textContent='▶ Начать рассказ';
- if(cardboard&&!legacyCardboard&&guidedIndex<0)guidedShow(0);
+ if((cardboard&&!legacyCardboard||renderer.xr.isPresenting&&isPhoneXR())&&guidedIndex<0&&!tourPaused)guidedShow(0);
  resetTourTimer();
 }
 // Guided tour: each scene has its own duration; 0 disables automatic advance.
@@ -1233,7 +1233,7 @@ const gazeCursor=new THREE.Group();const gazeBase=new THREE.Mesh(new THREE.RingG
 function updateGazeCursor(hit,progress){gazeCursor.visible=false;gazeProgress.geometry.dispose();gazeProgress.geometry=new THREE.RingGeometry(.028,.034,48,1,Math.PI/2,Math.max(.001,Math.PI*2*progress));gazeBase.material.color.setHex(hit?0x66f4ff:0xffffff)}const pickables=()=>[...hotspotObjects,...interactive.filter(o=>{for(let p=o;p;p=p.parent)if(!p.visible)return false;return true;})];
 function activate(o){if(o?.userData?.action)return o.userData.action();const h=o?.userData;if(!h)return;if(h.type==='scene'&&h.target_panorama_id)return navigate('/viewer.php?id='+h.target_panorama_id+'&tour='+tour+'&scene='+h.target_scene_id);if(h.type==='info'||h.type==='image'){contentPanel(h);const modal=document.querySelector('#hotspot-modal');document.querySelector('#hotspot-modal-type').textContent=h.type==='image'?'ИЗОБРАЖЕНИЕ':'ИНФОРМАЦИЯ';document.querySelector('#hotspot-modal-title').textContent=h.label||'';const box=document.querySelector('#hotspot-modal-content');box.replaceChildren();if(h.type==='image'&&h.content){const img=document.createElement('img');img.alt=h.label||'Фото';img.src=h.content;img.style.maxWidth='100%';box.append(img);if(['sbs','tb'].includes(h.image_stereo)){const note=document.createElement('p');note.textContent='Стереофото '+h.image_stereo.toUpperCase()+': для объёмного просмотра откройте Cardboard или VR. Здесь показана исходная стереопара.';box.append(note);const open=document.createElement('button');open.type='button';open.textContent='⛶ Открыть на весь экран · 3D';open.style.cssText='display:block;margin:12px 0;padding:12px 18px;background:#126e82;color:white;border:1px solid #6ce3ef;cursor:pointer';open.onclick=()=>window.openMiniVRStereoPhoto?.(h.content,h.image_stereo,h.label,h.depth_map||null);box.append(open);img.style.cursor='zoom-in';img.onclick=open.onclick}}else box.textContent=h.content||'';if(!cardboard&&!renderer.xr.isPresenting)modal.classList.add('open')}}
 document.querySelector('#hotspot-close').onclick=()=>document.querySelector('#hotspot-modal').classList.remove('open');
-for(let i=0;i<2;i++){const ctl=renderer.xr.getController(i);const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-1)]),new THREE.LineBasicMaterial({color:0x66eeff}));line.scale.z=4;ctl.add(line);ctl.addEventListener('select',()=>{raycaster.setFromXRController(ctl);const hit=raycaster.intersectObjects(pickables(),false)[0]?.object;if(hit)activate(hit);else if(renderer.xr.isPresenting){hud.visible=!hud.visible;if(!hud.visible)closePanels();}});ctl.addEventListener('squeeze',()=>{if(renderer.xr.isPresenting){hud.visible=!hud.visible;if(!hud.visible)closePanels();}});scene.add(ctl)}
+for(let i=0;i<2;i++){const ctl=renderer.xr.getController(i);const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-1)]),new THREE.LineBasicMaterial({color:0x66eeff}));line.scale.z=4;ctl.add(line);ctl.addEventListener('select',()=>{if(isPhoneXR()){narration.retryCurrent();return;}raycaster.setFromXRController(ctl);const hit=raycaster.intersectObjects(pickables(),false)[0]?.object;if(hit)activate(hit);else if(renderer.xr.isPresenting){hud.visible=!hud.visible;if(!hud.visible)closePanels();}});ctl.addEventListener('squeeze',()=>{if(renderer.xr.isPresenting&&!isPhoneXR()){hud.visible=!hud.visible;if(!hud.visible)closePanels();}});scene.add(ctl)}
 
 // Desktop wheel and mobile two-finger pinch zoom (perspective FOV, no texture resampling).
 const zoomMin=30,zoomMax=95,activeTouches=new Map();
@@ -1479,8 +1479,11 @@ gyroDismiss.onclick=()=>{gyroNotice.hidden=true;};
 window.addEventListener('pagehide',()=>{gyroAbort?.abort();stopGyroObservation();});
 document.querySelector('#full').onclick=()=>document.documentElement.requestFullscreen?.();
 const vrControl=document.querySelector('#vr');vrControl.textContent='ENTER VR';let xrSession=null;
+// Phone Cardboard runtimes may expose gaze or screen inputs but no hand controllers.
+function isPhoneXR(){const session=renderer.xr.getSession();if(!session)return false;return !Array.from(session.inputSources||[]).some(source=>source.targetRayMode==='tracked-pointer'&&(source.handedness==='left'||source.handedness==='right'));}
 async function startImmersiveVR(){
  if(cardboard||renderer.xr.isPresenting)return;
+ narration.retryCurrent();
  if(!navigator.xr){await toggleCardboard();return}
  try{
   const supported=await navigator.xr.isSessionSupported?.('immersive-vr');
@@ -1966,8 +1969,8 @@ renderer.setAnimationLoop((time)=>{
   depthMotionActive=false;
  }
  if(mode===ViewerMode.DESKTOP&&!orientation){const phi=THREE.MathUtils.degToRad(90-lat),theta=THREE.MathUtils.degToRad(lon);camera.lookAt(500*Math.sin(phi)*Math.cos(theta),500*Math.cos(phi),500*Math.sin(phi)*Math.sin(theta))}
- if(mode===ViewerMode.WEBXR){syncXREyes();updateGaze();renderer.render(scene,camera);return}
- if(mode===ViewerMode.CARDBOARD){if(legacyCardboard){updateCardboardGaze();legacyVREffect.render(scene,camera);}else{cardboardMenu.visible=false;cardboardReticle.visible=false;hud.visible=false;renderCardboard();}return}
+ if(mode===ViewerMode.WEBXR){syncXREyes();if(isPhoneXR()){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);}else updateGaze();renderer.render(scene,camera);return}
+ if(mode===ViewerMode.CARDBOARD){cardboardMenu.visible=false;cardboardReticle.visible=false;hud.visible=false;if(legacyCardboard)legacyVREffect.render(scene,camera);else renderCardboard();return}
  if(bloomStrength>0&&mode===ViewerMode.DESKTOP&&!orientation)bloomPipeline?.render(scene,camera,bloomStrength);else renderer.render(scene,camera);
 });
 setTimeout(()=>document.querySelector('#viewer-help')?.classList.add('hide'),4200);
