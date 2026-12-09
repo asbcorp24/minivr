@@ -1990,7 +1990,11 @@ renderer.setAnimationLoop((time)=>{
  }
  if(classroom&&classroomHidden){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;}
  if(mode===ViewerMode.DESKTOP&&!orientation){const phi=THREE.MathUtils.degToRad(90-lat),theta=THREE.MathUtils.degToRad(lon);camera.lookAt(500*Math.sin(phi)*Math.cos(theta),500*Math.cos(phi),500*Math.sin(phi)*Math.sin(theta))}
- if(mode===ViewerMode.WEBXR){syncXREyes();if(isPhoneXR()||classroomHidden){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);}else updateGaze();renderer.render(scene,camera);return}
+ if(mode===ViewerMode.WEBXR){
+  if(classroomTarget&&classroomStamp!==classroomTarget.stamp&&typeof XRRigidTransform==='function'){
+   try{const space=renderer.xr.getReferenceSpace();const direction=new THREE.Vector3();renderer.xr.getCamera(camera).getWorldDirection(direction);const current=Math.atan2(direction.z,direction.x);const delta=THREE.MathUtils.degToRad(classroomTarget.yaw)-current;const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),delta);if(space)renderer.xr.setReferenceSpace(space.getOffsetReferenceSpace(new XRRigidTransform({},q)));classroomStamp=classroomTarget.stamp;}catch(error){console.warn('Classroom XR recenter',error);classroomStamp=classroomTarget.stamp;}
+  }
+  syncXREyes();if(isPhoneXR()||classroomHidden){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);}else updateGaze();renderer.render(scene,camera);return}
  if(mode===ViewerMode.CARDBOARD){cardboardMenu.visible=false;cardboardReticle.visible=false;hud.visible=false;if(legacyCardboard)legacyVREffect.render(scene,camera);else renderCardboard();return}
  if(bloomStrength>0&&mode===ViewerMode.DESKTOP&&!orientation)bloomPipeline?.render(scene,camera,bloomStrength);else renderer.render(scene,camera);
 });
@@ -2008,17 +2012,19 @@ function setupClassroomBridge(){
  const prompt=document.createElement('button');prompt.type='button';prompt.hidden=true;prompt.textContent='Включить VR / Cardboard';
  prompt.style.cssText='position:fixed;z-index:10001;left:50%;bottom:18px;transform:translateX(-50%);padding:12px 20px;background:#153849;color:white;border:1px solid #8df3ff;border-radius:10px';
  document.body.append(prompt);
- let requested=false, dismissed=false, currentScene=Number(root.dataset.scene), desiredScene=null, switching=false, pendingSettings=null;
- prompt.onclick=async()=>{dismissed=true;prompt.hidden=true;await startImmersiveVR();if(!renderer.xr.isPresenting&&requested){prompt.hidden=false;dismissed=false;}};
+ let requested=false, localRequested=false, dismissed=false, currentScene=Number(root.dataset.scene), desiredScene=null, switching=false, pendingSettings=null;
+ prompt.onclick=async()=>{dismissed=true;prompt.hidden=true;await startImmersiveVR();if(!renderer.xr.isPresenting&&(requested||localRequested)){prompt.hidden=false;dismissed=false;}else localRequested=false;};
  const audioPrompt=document.createElement('button');audioPrompt.type='button';audioPrompt.hidden=true;audioPrompt.textContent='Включить звук';audioPrompt.style.cssText='position:fixed;z-index:10001;left:12px;bottom:18px;padding:10px;background:#153849;color:white;border:1px solid #8df3ff;border-radius:8px';document.body.append(audioPrompt);
  audioPrompt.onclick=()=>{narration.retryCurrent();audioPrompt.hidden=true;};
  function settings(d){
   if(classroomAudio!==!!d.audio){classroomAudio=!!d.audio;narration.setPaused(!classroomAudio);}
   audioPrompt.hidden=!classroomAudio||!narration.hasScene()||narration.scenePlaying()||narration.sceneFinished();
   classroomHidden=!!d.hide;document.body.classList.toggle('classroom-hidden',classroomHidden);
-  if(classroomHidden){closePanels();if(descriptionDialog?.open)descriptionDialog.close();document.querySelector('#hotspot-modal')?.classList.remove('open');}
-  if(requested!==!!d.cardboard){requested=!!d.cardboard;dismissed=false;if(!requested&&renderer.xr.isPresenting)renderer.xr.getSession()?.end().catch(()=>{});}
-  prompt.hidden=!requested||dismissed||renderer.xr.isPresenting;
+  if(classroomHidden&&!document.body.classList.contains('classroom-panels-closed')){document.body.classList.add('classroom-panels-closed');closePanels();if(descriptionDialog?.open)descriptionDialog.close();document.querySelector('#hotspot-modal')?.classList.remove('open');}
+  if(!d.teacher&&requested!==!!d.cardboard){requested=!!d.cardboard;dismissed=false;if(!requested&&renderer.xr.isPresenting)renderer.xr.getSession()?.end().catch(()=>{});}
+  prompt.hidden=!(requested||localRequested)||dismissed||renderer.xr.isPresenting;
+  if(!classroomHidden)document.body.classList.remove('classroom-panels-closed');
+  if(!d.view)classroomStamp=null;
   classroomTarget=d.view||null;
  }
  async function load(){
@@ -2038,7 +2044,7 @@ function setupClassroomBridge(){
   if(d.type==='hello'){send('ready');return;}
   if(d.type==='scene'){desiredScene=d;load();return;}
   if(d.type==='settings'){pendingSettings=d;if(!switching&&(!desiredScene||desiredScene.scene===currentScene))settings(d);return;}
-  if(d.type==='request-vr'){requested=true;dismissed=false;prompt.hidden=false;return;}
+  if(d.type==='request-vr'){localRequested=true;dismissed=false;prompt.hidden=false;return;}
   if(d.type==='get-view'&&!switching){
    const direction=new THREE.Vector3();
    (renderer.xr.isPresenting?renderer.xr.getCamera(camera):camera).getWorldDirection(direction);
