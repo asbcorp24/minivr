@@ -26,6 +26,10 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     @Volatile var pitch = 0f
     @Volatile var fieldOfView = 75f
     @Volatile var cardboard = false
+    @Volatile var cardboardProfile = CardboardProfile()
+    @Volatile var screenWidthMm=0f
+    @Volatile var screenHeightMm=0f
+    private val optics=CardboardOptics()
     @Volatile var depthEnabled = true
     @Volatile var effectsEnabled = true
     @Volatile var advancedSupported = true
@@ -129,6 +133,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     """.trimIndent()
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        optics.resetContext()
         native3DObjects.onSurfaceCreated()
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
@@ -262,8 +267,11 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             val loadedD = upload(masks.flow, environmentTextures[3], 3)
             hasEnvironment = loadedA && loadedB && loadedC && loadedD
         }
+        val profile=cardboardProfile
+        val optical=cardboard&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&hasTexture&&optics.begin(width,height)
+        val renderFov=if(cardboard&&profile.name!="Без коррекции")profile.fov else fieldOfView
         GLES20.glViewport(0, 0, width, height)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         if (!hasTexture) return
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -328,7 +336,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1f(location("yaw"), Math.toRadians(yaw.toDouble()).toFloat())
         GLES20.glUniform1f(location("pitch"), Math.toRadians(pitch.toDouble()).toFloat())
-        GLES20.glUniform1f(location("tangent"), tan(Math.toRadians((fieldOfView / 2f).toDouble())).toFloat())
+        GLES20.glUniform1f(location("tangent"), tan(Math.toRadians((renderFov / 2f).toDouble())).toFloat())
         GLES20.glUniform1i(location("projection"), when (format.projection.lowercase()) { "180" -> 1; "flat" -> 2; else -> 0 })
         GLES20.glUniform1i(location("sourceStereo"), when (format.stereo.lowercase()) { "sbs" -> 1; "tb", "top-bottom" -> 2; else -> 0 })
         GLES20.glUniform1f(location("imageAspect"), format.imageAspect)
@@ -370,7 +378,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             GLES20.glUniform1f(env("clockTime"), clock)
             GLES20.glUniform1f(env("yaw"), Math.toRadians(yaw.toDouble()).toFloat())
             GLES20.glUniform1f(env("pitch"), Math.toRadians(pitch.toDouble()).toFloat())
-            GLES20.glUniform1f(env("tangent"), tan(Math.toRadians((fieldOfView / 2f).toDouble())).toFloat())
+            GLES20.glUniform1f(env("tangent"), tan(Math.toRadians((renderFov / 2f).toDouble())).toFloat())
             val sunYaw = Math.toRadians(fx.sunYaw.toDouble()).toFloat()
             val sunPitch = Math.toRadians(fx.sunPitch.toDouble()).toFloat()
             GLES20.glUniform3f(env("sunDirection"),
@@ -391,10 +399,11 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             GLES20.glDisable(GLES20.GL_BLEND)
         }
         if (effectsEnabled) {
-            particles.draw(if(fx.unifiedParticles && emitters.supported) fx.copy(particles=0,particleDensity=0f) else fx, clock, width, height, yaw, pitch, fieldOfView, eyes)
-            emitters.draw(fx.emitters, clock, width, height, yaw, pitch, fieldOfView, eyes)
+            particles.draw(if(fx.unifiedParticles && emitters.supported) fx.copy(particles=0,particleDensity=0f) else fx, clock, width, height, yaw, pitch, renderFov, eyes)
+            emitters.draw(fx.emitters, clock, width, height, yaw, pitch, renderFov, eyes)
         }
         native3DObjects.draw(width, height, yaw, pitch, cardboard)
+        if(optical)optics.end(profile,screenWidthMm,screenHeightMm)
         // Spring-like translation only while the user is turning or tilting.
         motionX *= .97f
         motionY *= .97f
