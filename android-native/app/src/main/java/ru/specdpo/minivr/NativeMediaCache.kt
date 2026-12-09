@@ -12,10 +12,10 @@ class NativeMediaCache(private val root:File, private val budget:()->Long) {
         fun digest(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
     }
     private val locks=Array(32){Any()}
-    private val pinned=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var pinned:Set<String> = emptySet()
     private val busy=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val maintenance=Any()
-    fun pin(urls:Collection<String>){pinned.clear();pinned.addAll(urls.map{digest(it)})}
+    fun pin(urls:Collection<String>){pinned=urls.map{digest(it)}.toSet()}
     fun file(url:String):File=File(root,digest(url)+".media")
     fun cached(url:String):File?=file(url).takeIf{it.isFile&&it.length()>0}?.also{it.setLastModified(System.currentTimeMillis())}
     fun get(url:String,fetch:(File)->Unit):File {
@@ -35,14 +35,14 @@ class NativeMediaCache(private val root:File, private val budget:()->Long) {
             }finally{busy.remove(key)}
         }
     }
-    fun bytes():Long=root.listFiles()?.filter{it.isFile&&it.extension!="part"}?.sumOf{it.length()}?:0
+    fun bytes():Long=root.listFiles()?.filter{it.isFile&&it.extension=="media"}?.sumOf{it.length()}?:0
     fun trim(clear:Boolean=false)=synchronized(maintenance){
         val files=root.listFiles()?.filter{it.isFile&&it.extension!="part"}?.sortedBy{it.lastModified()}?:emptyList()
         var size=files.sumOf{it.length()}
         val limit=budget().coerceAtLeast(0)
         for(f in files){
             if(!clear&&(limit==0L||size<=limit))break
-            if(f.nameWithoutExtension in pinned||f.nameWithoutExtension in busy)continue
+            if(f.nameWithoutExtension in pinned||f.nameWithoutExtension in busy||System.currentTimeMillis()-f.lastModified()<30000)continue
             val n=f.length();if(f.delete())size-=n
         }
     }
