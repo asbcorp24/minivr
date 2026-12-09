@@ -87,3 +87,31 @@ function authCreateUser(PDO $db,string $username,string $name,string $password,s
     $q=$db->prepare('INSERT INTO users(username,display_name,password_hash,role) VALUES(?,?,?,?)');
     $q->execute([$username,trim($name),password_hash($password,PASSWORD_DEFAULT),$role]);
 }
+
+/** Public registration can never create an administrator account. */
+function authRegister(string $username,string $name,string $password,string $role):void {
+    authStart();
+    if(authCurrent())throw new RuntimeException('Вы уже вошли в систему.');
+    if(!in_array($role,['student','teacher'],true))throw new InvalidArgumentException('Выберите роль учащегося или преподавателя.');
+    $db=db();authSchema($db);
+    $now=time();
+    $bucket=hash('sha256','registration:'.(string)($_SERVER['REMOTE_ADDR']??'unknown'));
+    $db->beginTransaction();
+    try {
+        $db->prepare('DELETE FROM auth_attempts WHERE expires<=?')->execute([$now]);
+        $db->prepare('INSERT OR IGNORE INTO auth_attempts(bucket,attempts,expires) VALUES(?,0,?)')->execute([$bucket,$now+600]);
+        $db->prepare('UPDATE auth_attempts SET attempts=attempts+1 WHERE bucket=?')->execute([$bucket]);
+        $q=$db->prepare('SELECT attempts FROM auth_attempts WHERE bucket=?');$q->execute([$bucket]);$attempts=(int)$q->fetchColumn();
+        $db->commit();
+    }catch(Throwable $e){$db->rollBack();throw $e;}
+    if($attempts>30)throw new RuntimeException('Слишком много попыток регистрации. Повторите позже.');
+    try{authCreateUser($db,$username,$name,$password,$role);}
+    catch(PDOException $e){
+        $q=$db->prepare('SELECT 1 FROM users WHERE username=?');$q->execute([$username]);
+        if($q->fetchColumn())throw new RuntimeException('Этот логин уже занят.');
+        throw $e;
+    }
+    $id=(int)$db->lastInsertId();
+    session_regenerate_id(true);
+    $_SESSION=['user_id'=>$id,'user_version'=>1,'admin'=>false];
+}
