@@ -8,6 +8,8 @@ if(!$id){
     try{$g=lessonAccess($db,$u,$id);}catch(RuntimeException $e){http_response_code(403);exit('Группа недоступна.');}
     $tours=$teacher?$db->query('SELECT id,title FROM tours WHERE published=1 ORDER BY title')->fetchAll():[];
 }
+$pickerCounts=[];$pickerStates=[];
+if(!$id){foreach($groups as $group){$gid=(int)$group['id'];$pickerCounts[$gid]=(int)groupQuery($db,'SELECT COUNT(*) FROM teaching_members m JOIN users u ON u.id=m.student_id WHERE m.group_id=? AND u.role=\'student\'',[$gid])->fetchColumn();$pickerStates[$gid]=lessonRead($db,$gid,lessonNow());}}
 $csrf=authCsrf();session_write_close();
 ?><!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Учебная экскурсия MiniVR</title><style>
 *{box-sizing:border-box}body{margin:0;background:#071923;color:#ecfaff;font:15px system-ui}a{color:#8df3ff}button,select,input{background:#153847;color:white;border:1px solid #45859b;border-radius:7px;padding:9px;font:inherit}button{cursor:pointer}button:disabled{opacity:.5}header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;background:#102b39}header h1{font-size:18px;margin:0;flex:1}main{padding:14px}#workspace{display:grid;grid-template-columns:minmax(270px,340px) 1fr;height:calc(100dvh - 58px);gap:8px;padding:8px}#panel{overflow:auto;padding:8px;background:#102b39;border-radius:8px}#screen{position:relative;min-height:0;background:#02090e;display:grid;place-items:center}iframe{border:0;width:100%;height:100%;position:absolute;inset:0}#status{color:#a9dce7}#scene-list{display:grid;gap:6px;margin:12px 0}#scene-list label{display:grid;grid-template-columns:1fr 90px;gap:5px;align-items:center}#scene-list button{text-align:left}#scene-list button.current{border-color:#8df3ff;background:#216073}.actions{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.settings{display:grid;gap:8px}#student-page #workspace{display:block;padding:0;height:calc(100dvh - 48px)}#student-page #screen{height:100%}#student-page.hide-ui header{display:none}#student-page.hide-ui #workspace{height:100dvh}#notice{padding:12px;z-index:2;max-width:90%;background:#163948;border-radius:8px}#notice[hidden]{display:none}@media(max-width:760px){#workspace{display:flex;flex-direction:column;height:auto}#panel{max-height:48dvh}#screen{min-height:52dvh}#student-page #screen{min-height:0}}
@@ -43,8 +45,48 @@ $csrf=authCsrf();session_write_close();
 #panel #scene-list input{width:100%;min-width:0}
 #preview[hidden]{display:none}
 @media(max-width:760px){#teacher-toolbar{gap:3px;padding:3px}#teacher-toolbar .toolset{gap:2px;padding-right:3px}#teacher-toolbar button,#teacher-toolbar .tool-check{padding:4px;min-height:32px}#teacher-toolbar #scene-position{max-width:100px}#teacher-toolbar input[type=range]{width:48px}}
-</style></head><body id="<?=$teacher?'teacher-page':'student-page'?>"><header><a href="/account.php">← Кабинет</a><h1><?=authEscape($id?$g['name']:'Учебные экскурсии')?></h1><span id="status"></span></header>
-<?php if(!$id):?><main><h2>Выберите группу</h2><?php foreach($groups as $group):?><p><a href="/classroom.php?group=<?=(int)$group['id']?>"><?=authEscape($group['name'])?></a></p><?php endforeach;?><?php if(!$groups):?><p>Нет доступных групп.</p><?php endif;?></main>
+/* Standalone group picker uses the same compact visual language as groups.php. */
+body.picker-page{background:#091923;color:#e7f5fa;color-scheme:dark;min-height:100dvh}
+.picker-page>header{display:none}
+.picker{max-width:1200px;margin:auto;padding:22px 24px 48px}
+.picker-nav{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:22px}
+.picker a{text-decoration:none}.picker-nav a:hover{text-decoration:underline}
+.picker-brand{letter-spacing:.16em;font-weight:850;font-size:14px;color:#8deaf4}
+.picker-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:20px}
+.picker-heading h1{font-size:26px;line-height:1.25;margin:0}
+.picker-heading p{font-size:14px;color:#9bb6c3;margin:6px 0 0}
+.picker-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.picker-actions a,.picker-search{border:1px solid #284653;background:#102733;border-radius:7px;padding:8px 12px;color:#e7f5fa;font:14px system-ui}
+.picker-search{width:220px;max-width:100%}
+.picker-actions a:hover{border-color:#8deaf4}
+.picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}
+.picker-card{min-width:0;display:flex;flex-direction:column;gap:12px;border:1px solid #284653;border-radius:10px;background:#102733;padding:15px;color:#e7f5fa;transition:border-color .15s,background .15s}
+.picker-card:hover,.picker-card:focus-visible{border-color:#78c9d5;background:#163744;outline:none}
+.picker-card[hidden],.picker-empty[hidden]{display:none}
+.picker-card-top{display:flex;align-items:center;gap:11px}
+.picker-icon{display:grid;place-items:center;flex-shrink:0;width:40px;height:40px;border-radius:8px;background:#1b4251;color:#8deaf4}
+.picker-card h2{font-size:17px;margin:0;overflow-wrap:anywhere}
+.picker-card small{font-size:12px;color:#9bb6c3}
+.picker-card-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #284653;padding-top:11px;font-size:12px}
+.picker-status{color:#9bb6c3;display:flex;gap:6px;align-items:center}
+.picker-status:before{content:'';width:7px;height:7px;border-radius:50%;background:#7894a0;flex-shrink:0}
+.picker-status.running{color:#8de6bb}.picker-status.running:before{background:#64d49b}
+.picker-status.paused{color:#e9cb91}.picker-status.paused:before{background:#e9cb91}
+.picker-open{font-weight:600;color:#8deaf4}
+.picker-empty{padding:20px;border:1px solid #284653;border-radius:10px;background:#102733;color:#9bb6c3}
+@media(max-width:640px){.picker{padding:15px 12px 32px}.picker-heading h1{font-size:23px}.picker-actions{width:100%}.picker-search{flex:1;min-width:120px;width:auto}.picker-grid{grid-template-columns:1fr}}
+</style></head><body class="<?=$id?'':'picker-page'?>" id="<?=$teacher?'teacher-page':'student-page'?>"><header><a href="/account.php">← Кабинет</a><h1><?=authEscape($id?$g['name']:'Учебные экскурсии')?></h1><span id="status"></span></header>
+<?php if(!$id):?>
+<main class="picker"><nav class="picker-nav"><a href="/account.php">← Личный кабинет</a><a class="picker-brand" href="/">MINIVR</a></nav>
+<div class="picker-heading"><div><h1>Учебные экскурсии</h1><p><?=$teacher?'Выберите группу для управления занятием':'Выберите свою группу, чтобы присоединиться к занятию'?> · Групп: <?=count($groups)?></p></div>
+<div class="picker-actions"><?php if($groups):?><input id="picker-search" class="picker-search" type="search" placeholder="Найти группу…" aria-label="Поиск группы"><?php endif;?><?php if($teacher):?><a href="/groups.php">Учебные группы</a><?php endif;?></div></div>
+<?php if(!$groups):?><div class="picker-empty"><?=$teacher?'Нет учебных групп. Создайте группу на странице «Учебные группы».':'Вы пока не добавлены в учебную группу. Обратитесь к преподавателю.'?></div><?php else:?>
+<div class="picker-grid"><?php foreach($groups as $group):$gid=(int)$group['id'];$lesson=$pickerStates[$gid];$status=$lesson['status']??'none';$labels=['none'=>'Не назначена','ready'=>'Ожидает запуска','running'=>'Экскурсия идёт','paused'=>'На паузе','finished'=>'Завершена'];?>
+<a class="picker-card" href="/classroom.php?group=<?=$gid?>" data-name="<?=authEscape($group['name'])?>">
+<div class="picker-card-top"><span class="picker-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="9" cy="7" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3M16 4a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v2"/></svg></span><div><h2><?=authEscape($group['name'])?></h2><small>Учащихся: <?=$pickerCounts[$gid]?></small></div></div>
+<div class="picker-card-bottom"><span class="picker-status <?=authEscape($status)?>"><?=authEscape($labels[$status]??'Не назначена')?></span><span class="picker-open"><?=$teacher?'Управлять':'Войти'?> →</span></div></a>
+<?php endforeach;?></div><div id="picker-empty" class="picker-empty" hidden>Группы не найдены.</div>
+<script>(()=>{const search=document.getElementById('picker-search'),cards=[...document.querySelectorAll('.picker-card')],empty=document.getElementById('picker-empty');search.addEventListener('input',()=>{const q=search.value.trim().toLocaleLowerCase('ru');let count=0;for(const card of cards){card.hidden=!card.dataset.name.toLocaleLowerCase('ru').includes(q);if(!card.hidden)count++;}empty.hidden=count!==0;});})();</script><?php endif;?></main>
 <?php else:?><div id="workspace">
 <?php if($teacher):?>
 <div id="teacher-toolbar" role="toolbar" aria-label="Управление экскурсией">
