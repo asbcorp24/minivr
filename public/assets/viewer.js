@@ -49,6 +49,10 @@ const root=document.querySelector('#viewer');
 const classroom=Number(root.dataset.classroom||0);
 let classroomInkActive=false;
 let classroomAudio=false, classroomHidden=false, classroomTarget=null, classroomStamp=null, classroomGyroOffset=null;
+let classroomMotion=null,classroomMotionMode=null;
+const classroomEase=t=>t*t*(3-2*t);
+const classroomDelta=(a,b)=>((b-a+180)%360+360)%360-180;
+const classroomDuration=angle=>Math.max(450,Math.min(1600,450+Math.abs(angle)*6));
 const immersiveLaunch=new URLSearchParams(location.search).get('immersive')==='1';
 if(immersiveLaunch){
  document.documentElement.classList.add('minivr-immersive-launch');
@@ -1906,6 +1910,8 @@ renderer.setAnimationLoop((time)=>{
  }
  lastEffectTime=time;
  const mode=getViewerMode();
+ const motionMode=mode+':'+!!orientation;
+ if(classroomMotionMode!==motionMode){classroomMotionMode=motionMode;classroomMotion=null;classroomStamp=null;}
  // A panorama without a depth map temporarily suspends the effect; keep the
  // user's 3D choice for the next scene that has a depth map.
  if(mobileMotion.isActive()&&!mobileMotionSensorSupported())stopMobileMotion();
@@ -1920,8 +1926,15 @@ renderer.setAnimationLoop((time)=>{
   if(classroom){
    if(classroomTarget&&classroomStamp!==classroomTarget.stamp){
     const target=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(),classroomDirection(classroomTarget.yaw,classroomTarget.pitch),new THREE.Vector3(0,1,0)));
-    classroomGyroOffset=target.multiply(camera.quaternion.clone().invert());
+    const from=classroomGyroOffset?.clone()||new THREE.Quaternion();
+    const to=target.multiply(camera.quaternion.clone().invert());
+    classroomMotion={start:time,duration:classroomDuration(THREE.MathUtils.radToDeg(from.angleTo(to))),from,to};
     classroomStamp=classroomTarget.stamp;
+   }
+   if(classroomMotion&&classroomTarget){
+    const t=Math.min(1,Math.max(0,(time-classroomMotion.start)/classroomMotion.duration));
+    classroomGyroOffset=classroomMotion.from.clone().slerp(classroomMotion.to,classroomEase(t));
+    if(t===1)classroomMotion=null;
    }
    if(classroomGyroOffset)camera.quaternion.premultiply(classroomGyroOffset);
   }
@@ -1986,15 +1999,38 @@ renderer.setAnimationLoop((time)=>{
   if((mode===ViewerMode.CARDBOARD&&!legacyCardboard)||(mode===ViewerMode.DESKTOP&&orientation))camera.position.set(0,0,0);
   depthMotionActive=false;
  }
- if(classroom&&mode===ViewerMode.DESKTOP&&!orientation&&classroomTarget&&classroomStamp!==classroomTarget.stamp){
-  lon=classroomTarget.yaw;lat=classroomTarget.pitch;lon0=lon;lat0=lat;down=false;
-  camera.fov=classroomTarget.fov;camera.updateProjectionMatrix();classroomStamp=classroomTarget.stamp;
+ if(classroom&&mode===ViewerMode.DESKTOP&&!orientation&&classroomTarget){
+  if(classroomStamp!==classroomTarget.stamp){
+   const dy=classroomDelta(lon,classroomTarget.yaw),dp=classroomTarget.pitch-lat;
+   classroomMotion={start:time,duration:classroomDuration(Math.hypot(dy,dp)),yaw:lon,pitch:lat,fov:camera.fov,dy,dp,toFov:classroomTarget.fov};
+   classroomStamp=classroomTarget.stamp;down=false;
+  }
+  if(classroomMotion){
+   const t=Math.min(1,Math.max(0,(time-classroomMotion.start)/classroomMotion.duration)),e=classroomEase(t);
+   lon=classroomMotion.yaw+classroomMotion.dy*e;lat=classroomMotion.pitch+classroomMotion.dp*e;lon0=lon;lat0=lat;
+   camera.fov=THREE.MathUtils.lerp(classroomMotion.fov,classroomMotion.toFov,e);camera.updateProjectionMatrix();
+   if(t===1)classroomMotion=null;
+  }
  }
  if(classroom&&classroomHidden){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;}
  if(mode===ViewerMode.DESKTOP&&!orientation){const phi=THREE.MathUtils.degToRad(90-lat),theta=THREE.MathUtils.degToRad(lon);camera.lookAt(500*Math.sin(phi)*Math.cos(theta),500*Math.cos(phi),500*Math.sin(phi)*Math.sin(theta))}
  if(mode===ViewerMode.WEBXR){
-  if(classroomTarget&&classroomStamp!==classroomTarget.stamp&&typeof XRRigidTransform==='function'){
-   try{const space=renderer.xr.getReferenceSpace();const direction=new THREE.Vector3();renderer.xr.getCamera(camera).getWorldDirection(direction);const current=Math.atan2(direction.z,direction.x);const delta=THREE.MathUtils.degToRad(classroomTarget.yaw)-current;const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),delta);if(space)renderer.xr.setReferenceSpace(space.getOffsetReferenceSpace(new XRRigidTransform({},q)));classroomStamp=classroomTarget.stamp;}catch(error){console.warn('Classroom XR recenter',error);classroomStamp=classroomTarget.stamp;}
+  if(classroomTarget&&typeof XRRigidTransform==='function'){
+   try{
+    if(classroomStamp!==classroomTarget.stamp){
+     const direction=new THREE.Vector3();renderer.xr.getCamera(camera).getWorldDirection(direction);
+     const current=THREE.MathUtils.radToDeg(Math.atan2(direction.z,direction.x));
+     const delta=classroomDelta(current,classroomTarget.yaw),space=renderer.xr.getReferenceSpace();
+     classroomMotion=space?{start:time,duration:classroomDuration(delta),space,delta:THREE.MathUtils.degToRad(delta)}:null;
+     classroomStamp=classroomTarget.stamp;
+    }
+    if(classroomMotion){
+     const t=Math.min(1,Math.max(0,(time-classroomMotion.start)/classroomMotion.duration));
+     const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),classroomMotion.delta*classroomEase(t));
+     renderer.xr.setReferenceSpace(classroomMotion.space.getOffsetReferenceSpace(new XRRigidTransform({},q)));
+     if(t===1)classroomMotion=null;
+    }
+   }catch(error){console.warn('Classroom XR recenter',error);classroomMotion=null;classroomStamp=classroomTarget.stamp;}
   }
   syncXREyes();if(isPhoneXR()||classroomHidden){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);}else updateGaze();renderer.render(scene,camera);return}
  if(mode===ViewerMode.CARDBOARD){cardboardMenu.visible=false;cardboardReticle.visible=false;hud.visible=false;if(legacyCardboard)legacyVREffect.render(scene,camera);else renderCardboard();return}
@@ -2029,12 +2065,12 @@ function setupClassroomBridge(){
   if(!d.teacher&&requested!==!!d.cardboard){requested=!!d.cardboard;dismissed=false;if(!requested&&renderer.xr.isPresenting)renderer.xr.getSession()?.end().catch(()=>{});}
   prompt.hidden=!(requested||localRequested)||dismissed||renderer.xr.isPresenting;
   if(!classroomHidden)document.body.classList.remove('classroom-panels-closed');
-  if(!d.view)classroomStamp=null;
+  if(!d.view){classroomStamp=null;classroomMotion=null;}
   classroomTarget=d.view||null;
  }
  async function load(){
   if(switching||!desiredScene||desiredScene.scene===currentScene)return;
-  switching=true;const next=desiredScene;classroomTarget=null;classroomStamp=null;ink.reset();
+  switching=true;const next=desiredScene;classroomTarget=null;classroomStamp=null;classroomMotion=null;ink.reset();
   try{
    document.body.classList.add('scene-loading');
    await switchSceneInPlace('/viewer.php?id='+next.panorama+'&tour='+next.tour+'&scene='+next.scene+'&classroom='+classroom,{pushHistory:false});
