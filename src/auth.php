@@ -3,7 +3,8 @@ declare(strict_types=1);
 require_once __DIR__.'/db.php';
 
 function authSchema(PDO $db):void {
-    $db->exec("CREATE TABLE IF NOT EXISTS users (
+    $db->exec("CREATE TABLE IF NOT EXISTS student_tokens (token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL,session_version INTEGER NOT NULL,created_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS student_tokens_user ON student_tokens(user_id);
+    CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT NOT NULL COLLATE NOCASE UNIQUE,
         display_name TEXT NOT NULL,
@@ -30,6 +31,16 @@ function authCheckCsrf():void {
     if(!is_string($_POST['csrf']??null)||!hash_equals(authCsrf(),$_POST['csrf'])){http_response_code(403);exit('Неверный защитный токен.');}
 }
 function authCurrent(?PDO $connection=null):?array {
+    // Native student tokens are read-only credentials, never web admin sessions.
+    $bearer=$_SERVER['HTTP_AUTHORIZATION']??'';
+    if(in_array(basename($_SERVER['SCRIPT_NAME']??''),['student.php','group-lesson.php','classroom-voice.php'],true)&&str_starts_with($bearer,'Bearer ')){
+        $token=substr($bearer,7);
+        if(!preg_match('/^[a-f0-9]{64}$/D',$token))return null;
+        $db=$connection??db();
+        $q=$db->prepare("SELECT u.id,u.username,u.display_name,u.role,u.active,u.session_version FROM student_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND u.active=1 AND u.role='student' AND u.session_version=t.session_version");
+        $q->execute([hash('sha256',$token)]);
+        return $q->fetch()?:null;
+    }
     authStart();
     if(isset($_SESSION['user_id'])){
         $db=$connection??db();if($connection===null)authSchema($db);
