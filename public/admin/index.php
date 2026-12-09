@@ -50,7 +50,7 @@ function panoramaAdminImageInfo(string $url): string {
 <label>Проекция<?php listSelect('projection',[''=>'Все','360'=>'360°','180'=>'180°','flat'=>'Плоская'],$params['projection']);?></label>
 <label>Стерео<?php listSelect('stereo',[''=>'Все','mono'=>'Mono','sbs'=>'SBS','tb'=>'Top / Bottom'],$params['stereo']);?></label>
 <label>Тег<?php $tagOptions=[0=>'Все теги'];foreach($list['tags'] as $t)$tagOptions[(int)$t['id']]=$t['name'];listSelect('tag',$tagOptions,$params['tag']);?></label>
-<label>Сортировка<?php listSelect('sort',['new'=>'Сначала новые','old'=>'Сначала старые','name'=>'Название А–Я','name_desc'=>'Название Я–А','published'=>'Сначала опубликованные','projection'=>'По проекции'],$params['sort']);?></label>
+<label>Сортировка<?php listSelect('sort',['new'=>'Сначала новые','old'=>'Сначала старые','name'=>'Название А–Я','name_desc'=>'Название Я–А','published'=>'Сначала опубликованные','projection'=>'По проекции','resolution_asc'=>'Разрешение: маленькие сначала','resolution_desc'=>'Разрешение: большие сначала','width_asc'=>'Ширина: маленькие сначала','width_desc'=>'Ширина: большие сначала','bytes_asc'=>'Размер файла: меньшие сначала','bytes_desc'=>'Размер файла: большие сначала'],$params['sort']);?></label>
 <label>На странице<?php listSelect('limit',[10=>'10',25=>'25',50=>'50',100=>'100'],$params['limit']);?></label>
 <div class="pano-filter-actions"><button type="submit">НАЙТИ</button><a href="/admin/#panorama-list">Сбросить</a></div>
 </form>
