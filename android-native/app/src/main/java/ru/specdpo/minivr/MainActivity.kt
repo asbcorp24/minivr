@@ -47,9 +47,47 @@ class MainActivity : Activity(), SensorEventListener {
     private val renderer = PanoramaRenderer()
     private val headsetProfiles by lazy { CardboardProfiles(this) }
     private val ui = Handler(Looper.getMainLooper())
-    private val api by lazy { MiniVrApi(BuildConfig.API_BASE, File(filesDir, "minivr-media")) }
-    private val music by lazy { NativeMusicPlayer { api.url(it) } }
-    private val audio by lazy { NativeAudioGuide({ api.url(it) }) { guideSpeaking=it;music.duck(it||teacherSpeaking) } }
+    private val cachePrefs by lazy{getSharedPreferences("media_cache",MODE_PRIVATE)}
+    private val api by lazy { MiniVrApi(BuildConfig.API_BASE, File(filesDir, "minivr-media")) { cachePrefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT) } }
+    private val prefetchWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val prefetchEpoch=AtomicInteger()
+    private var prefetchKey=""
+    private var preparedTour:TourEntry?=null
+    private fun prepareTour(id:Int,key:String,sceneId:Int=0){
+        if(prefetchKey==key)return
+        prefetchKey=key
+        val token=prefetchEpoch.incrementAndGet()
+        prefetchWorker.execute{
+            val cancelled={token!=prefetchEpoch.get()||Thread.currentThread().isInterrupted}
+            try{
+                if(cancelled())return@execute
+                val loaded=api.tour(id)
+                if(cancelled())return@execute
+                val at=loaded.scenes.indexOfFirst{it.id==sceneId}.coerceAtLeast(0)
+                val order=loaded.scenes.drop(at)+loaded.scenes.take(at)
+                val resources=order.map{api.sceneResources(it)}
+                if(cancelled())return@execute
+                api.pinMedia(resources.flatten())
+                runOnUiThread{if(!cancelled())preparedTour=loaded}
+                for((i,paths) in resources.withIndex()){
+                    if(cancelled())return@execute
+                    for(path in paths){if(cancelled())return@execute;api.prefetch(path,cancelled)}
+                    runOnUiThread{if(!cancelled()&&groupId!=0&&lessonState?.optString("status")=="ready")classroomLabel.text="Подготовка экскурсии: ${i+1}/${resources.size}"}
+                }
+            }catch(e:Exception){if(!cancelled())runOnUiThread{if(prefetchKey==key)prefetchKey=""}}
+        }
+    }
+    private fun cacheSettings(){
+        val labels=arrayOf("2 ГБ","5 ГБ","10 ГБ","Без лимита")
+        val limits=longArrayOf(2L shl 30,5L shl 30,10L shl 30,0L)
+        val selected=limits.indexOf(cachePrefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT)).coerceAtLeast(0)
+        android.app.AlertDialog.Builder(this).setTitle("Кэш · %.2f ГБ".format(api.cacheBytes()/1073741824.0))
+            .setSingleChoiceItems(labels,selected){_,i->cachePrefs.edit().putLong("limit",limits[i]).apply();thread{api.trimCache()}}
+            .setNeutralButton("Очистить свободный кэш"){_,_->thread{api.trimCache(true)}}
+            .setPositiveButton("Закрыть",null).show()
+    }
+    private val music by lazy { NativeMusicPlayer { api.cachedAudio(it) } }
+    private val audio by lazy { NativeAudioGuide({ api.cachedAudio(it) }) { guideSpeaking=it;music.duck(it||teacherSpeaking) } }
     private val student by lazy { StudentSession(BuildConfig.API_BASE, applicationContext) }
     private var signedIn=false
     private var groupId=0
@@ -422,6 +460,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun leaveClassroom(){
+        prefetchEpoch.incrementAndGet();prefetchKey="";preparedTour=null;api.pinMedia(emptyList())
         groupEpoch++;groupId=0;pollBusy=false;ui.removeCallbacks(classroomPoll);generation.incrementAndGet()
         cardboardRequested=false;lessonKey="";lessonState=null;requestedScene=0;loadedLessonTour=0;classroomLoading=false;viewMotion=null;viewStamp="";inkSignature=""
         renderer.classroomInk.setStrokes(null);stopVoice(true);audio.stop();music.stop()
@@ -432,6 +471,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun applyLesson(data:JSONObject){
         val s=data.optJSONObject("state")
+        if(s!=null&&s.optString("status") in listOf("ready","running","paused"))prepareTour(s.optInt("tour"),s.optString("lesson"),s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0)
         if(s==null||s.optString("status") !in listOf("running","paused")){
             if(requestedScene!=0||classroomLoading){generation.incrementAndGet();classroomLoading=false;requestedScene=0;rotationReady=false;audio.stop();music.stop();tileStreamer?.stop();tileStreamer=null;renderer.classroomInk.setStrokes(null)}
             lessonState=s;stopVoice(true);cardboardRequested=false;lessonKey="";loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature=""
@@ -447,7 +487,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(sceneId!=requestedScene&&!classroomLoading){
             requestedScene=sceneId;rotationReady=false;audio.stop();viewStamp="";viewMotion=null;inkSignature="";renderer.classroomInk.setStrokes(null);classroomLoading=true
             val epoch=groupEpoch;val token=generation.incrementAndGet()
-            val cached=tour?.takeIf{loadedLessonTour==tourId}
+            val cached=tour?.takeIf{loadedLessonTour==tourId}?:preparedTour?.takeIf{it.id==tourId}
             classroomCover.visibility=View.VISIBLE;classroomLabel.text="Загрузка панорамы…"
             thread(name="MiniVR-classroom-scene"){
                 val result=runCatching{cached?:api.tour(tourId)}
@@ -650,6 +690,7 @@ class MainActivity : Activity(), SensorEventListener {
                 runOnUiThread {
                     if (token != generation.get()) return@runOnUiThread
                     tour = loaded
+                    prepareTour(id,"solo:$id",loaded.startSceneId?:0)
                     selectedMaterialId = id
                     selectedMaterialIsTour = true
                     val start = loaded.scenes.indexOfFirst { it.id == loaded.startSceneId }
@@ -820,6 +861,7 @@ class MainActivity : Activity(), SensorEventListener {
             title, detail, icon, section, enabled, active, close, tap, toggle)
 
         menus.showControls(listOf(
+            option("Кэш материалов", "Лимит и очистка", "↓", "Хранилище", close=true) { cacheSettings() },
             option("Гироскоп / GYRO", orientationHint(), "◉", "Просмотр",
                 active = { gyro }, toggle = true) { setGyro(!gyro) },
             option("Датчики устройства", "Диагностика ориентации", "i", "Просмотр") {
@@ -1226,6 +1268,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (gyro) setGyro(true)
     }
     override fun onDestroy() {
+        prefetchEpoch.incrementAndGet();prefetchWorker.shutdownNow();api.pinMedia(emptyList())
         foreground=false;groupEpoch++;ui.removeCallbacks(classroomPoll);stopVoice(true)
         generation.incrementAndGet()
         ui.removeCallbacks(rotationTick)
