@@ -1,7 +1,7 @@
 const cfg=JSON.parse(document.querySelector('#classroom-config').textContent);
 const $=id=>document.getElementById(id);
 const frame=$('preview'),notice=$('notice'),status=$('status');
-let state=null,offset=0,loadedTour=null,loadedLesson=null,frameReady=false,sceneKey='',lastView=null,viewAt=0,queue=Promise.resolve(),polling=false,commandPending=0,signature='';
+let state=null,offset=0,loadedTour=null,loadedLesson=null,frameReady=false,sceneKey='',lastView=null,viewAt=0,queue=Promise.resolve(),polling=false,commandPending=0,signature='',commandGeneration=0;
 const endpoint='/api/group-lesson.php?group='+cfg.group;
 function message(type,data={}){if(frameReady)frame.contentWindow.postMessage({classroom:true,type,...data},location.origin);}
 function showNotice(text){notice.textContent=text;notice.hidden=false;}
@@ -15,7 +15,7 @@ async function request(body){
 function command(action,data={}){
  if(!cfg.teacher)return;
  const body={action,lesson:state?.lesson,...data};
- commandPending++;
+ commandPending++;commandGeneration++;
  queue=queue.catch(()=>{}).then(async()=>{try{apply(await request(body));}catch(e){status.textContent=e.message;}finally{commandPending--;}});
 }
 function apply(data){
@@ -24,7 +24,7 @@ function apply(data){
  status.textContent=state?labels[state.status]:'Экскурсия не назначена';
  const visible=!!state&&(cfg.teacher||['running','paused'].includes(state.status));
  document.body.classList.toggle('hide-ui',!cfg.teacher&&visible&&state.hide);
- if(!visible){frame.hidden=true;frameReady=false;loadedTour=null;loadedLesson=null;sceneKey='';frame.removeAttribute('src');showNotice(state?labels[state.status]:'Ожидание назначения экскурсии…');}
+ if(!visible){frame.hidden=true;frameReady=false;loadedTour=null;loadedLesson=null;sceneKey='';if(frame.hasAttribute('src'))frame.removeAttribute('src');showNotice(state?labels[state.status]:'Ожидание назначения экскурсии…');}
  else {
   notice.hidden=true;frame.hidden=false;
   const scene=state.scenes[state.index];
@@ -87,9 +87,9 @@ if(cfg.teacher){
  },250);
 }
 async function poll(){
- if(polling||commandPending)return;polling=true;
- try{const data=await request();if(!commandPending)apply(data);}
- catch(e){status.textContent='Связь: '+e.message;if(!cfg.teacher){frame.hidden=true;showNotice('Связь с преподавателем потеряна. Повторное подключение…');}}
+ if(polling||commandPending)return;polling=true;const generation=commandGeneration;
+ try{const data=await request();if(!commandPending&&generation===commandGeneration)apply(data);}
+ catch(e){status.textContent='Связь: '+e.message;if(!cfg.teacher){message('settings',{audio:false,hide:false,cardboard:false,view:null});frame.hidden=true;frameReady=false;loadedTour=null;loadedLesson=null;frame.removeAttribute('src');document.body.classList.remove('hide-ui');showNotice('Связь с преподавателем потеряна. Повторное подключение…');}}
  finally{polling=false;}
 }
 poll();setInterval(poll,750);
