@@ -411,7 +411,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <div class="gallery-actions"><button type="submit">СОХРАНИТЬ ИЗМЕНЕНИЯ</button><a class="btn" id="gallery-view-link" href="/viewer.php?id=<?=(int)$selected['id']?>" target="_blank" rel="noopener">ОТКРЫТЬ ПРОСМОТР</a></div>
 </form>
 <div class="gallery-side"><small>ДЕЙСТВИЯ С ИЗОБРАЖЕНИЕМ</small><h3 id="gallery-delete-title"><?=galleryH((string)$selected['title'])?></h3>
-<p id="gallery-format">Формат: <?=galleryH((string)$selected['projection'])?> · <?=galleryH((string)$selected['stereo'])?></p>
+<p style="font-size:18px;font-weight:700;color:#baf8ff;margin:8px 0" id="gallery-resolution-detail">Разрешение оригинала: <?=!empty($selected['width'])&&!empty($selected['height'])?((int)$selected['width']).' × '.((int)$selected['height']).' px':'не определено'?></p><p id="gallery-format">Формат: <?=galleryH((string)$selected['projection'])?> · <?=galleryH((string)$selected['stereo'])?></p>
 <form id="gallery-replace-form" method="post" enctype="multipart/form-data" action="/admin/gallery.php">
 <input type="hidden" name="csrf" value="<?=galleryH($_SESSION['panorama_gallery_csrf'])?>">
 <input type="hidden" name="id" value="<?=(int)$selected['id']?>">
@@ -468,7 +468,9 @@ function updateParallaxPanel(item){
  }
 }
 function updateGalleryResolution(item){
- document.getElementById('gallery-resolution').textContent='Разрешение: '+(item.width>0&&item.height>0?item.width+' × '+item.height+' px':'не определено');
+ const value=item.width>0&&item.height>0?item.width+' × '+item.height+' px':'не определено';
+ document.getElementById('gallery-resolution').textContent='Разрешение: '+value;
+ document.getElementById('gallery-resolution-detail').textContent='Разрешение оригинала: '+value;
 }
 function showGalleryItem(index,updateUrl=true){
  if(!galleryItems.length)return;
