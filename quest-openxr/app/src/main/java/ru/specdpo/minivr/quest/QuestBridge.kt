@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  * It deliberately reads only published entries returned by the existing MiniVR mobile API.
  */
 object QuestBridge {
-    @JvmStatic fun editorEnabled(context:Context):Boolean {if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context);return BuildConfig.DEPTH_EDITOR}
+    @JvmStatic fun editorEnabled(context:Context):Boolean {cache(context);if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context) else {QuestClassroom.init(context);QuestClassroom.open(context)};return BuildConfig.DEPTH_EDITOR}
     @JvmStatic fun editorUI(radius:Float,strength:Int,mode:Int,dirty:Boolean,panel:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.ui(radius,strength,mode,dirty,panel)}
     @JvmStatic fun editorReady(ready:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.markReady(ready)}
     @JvmStatic fun editorSave(w:Int,h:Int,pixels:ByteArray):Boolean=BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.save(w,h,pixels)
@@ -64,8 +64,8 @@ object QuestBridge {
                         (0 until levels.length()).map{levels.getJSONObject(it)}.filter{it.optInt("width")<=8192}.minByOrNull{it.optInt("width")}
                     }.getOrNull() else null
                     if(low!=null){
-                        val prefix=manifest.substringBeforeLast('/')
-                        for(y in 0 until low.optInt("rows").coerceIn(0,128))for(x in 0 until low.optInt("cols").coerceIn(0,256))paths.add("$prefix/${low.optInt("level")}/${x}_${y}.jpg")
+                        val prefix=manifest.substringBefore('?').substringBeforeLast('/')
+                        for(y in 0 until low.optInt("rows").coerceIn(0,128))for(x in 0 until low.optInt("cols").coerceIn(0,256))paths.add("$prefix/${low.optInt("level")}/${x}_${y}.jpg"+manifest.substringAfter('?',"").let{if(it.isEmpty())"" else "?$it"})
                     }else paths.add(row.optString("image"))
                     paths.add(row.optString("scene_audio"));paths.add(row.optJSONObject("effects")?.optString("parallaxDepth").orEmpty())
                     paths.filter{it.isNotBlank()&&it!="null"}.map{URL(URL(BASE),it).toString()}.distinct()
@@ -90,7 +90,7 @@ object QuestBridge {
         catalogStatus = "Загрузка каталога…"
         Thread {
             try {
-                val bytes = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.catalog().toString().toByteArray(Charsets.UTF_8) else get(URL(BASE + "api/mobile.php?action=catalog"))
+                val bytes = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.catalog().toString().toByteArray(Charsets.UTF_8) else cachedMetadata("catalog",BASE + "api/mobile.php?action=catalog")
                 android.util.Log.i("MiniVRQuest", "Catalogue payload: ${bytes.size} bytes")
                 val data = JSONObject(bytes.toString(Charsets.UTF_8))
                 require(data.optJSONArray("panoramas") != null && data.optJSONArray("tours") != null) { "Invalid catalogue JSON" }
@@ -108,6 +108,47 @@ object QuestBridge {
         }.start()
     }
 
+    private val classroomWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var classroomKey=""
+    @Volatile private var classroomTarget:IntArray?=null
+    private val classroomPreparing=java.util.concurrent.atomic.AtomicBoolean(false)
+    @JvmStatic fun classroomMode():Int=if(BuildConfig.DEPTH_EDITOR)0 else if(!QuestClassroom.signedIn)1 else if(QuestClassroom.group!=0)2 else 0
+    @JvmStatic fun classroomTarget():IntArray {
+        if(classroomMode()!=2){classroomKey="";classroomTarget=null;return intArrayOf()}
+        val s=QuestClassroom.state?:return intArrayOf()
+        val id=s.optInt("tour");val lesson=s.optString("lesson");val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0
+        val key="$lesson:$scene"
+        if(key!=classroomKey&&classroomPreparing.compareAndSet(false,true)){
+            classroomWorker.execute{
+                try{
+                    val i=tourIds().indexOf(id)
+                    if(i>=0){
+                        val data=tourJson(id);val rows=data.optJSONArray("scenes")
+                        if(rows!=null&&rows.length()>0){
+                            val start=data.optJSONObject("tour")?.optInt("start_scene_id")?:0
+                            val at=(0 until rows.length()).firstOrNull{rows.optJSONObject(it)?.optInt("id")==start}?:0
+                            val pos=(0 until rows.length()).firstOrNull{rows.optJSONObject(it)?.optInt("id")==scene}
+                            if(pos!=null&&QuestClassroom.group!=0&&QuestClassroom.state?.optString("lesson")==lesson){
+                                val ordered=Math.floorMod(pos-at,rows.length())
+                                appContext?.let{prefetchTour(it,i,ordered)}
+                                classroomTarget=intArrayOf(i,ordered);classroomKey=key
+                            }
+                        }
+                    }
+                }finally{classroomPreparing.set(false)}
+            }
+        }
+        val target=classroomTarget
+        if(classroomKey!=key||target==null||s.optString("status") !in listOf("running","paused"))return intArrayOf()
+        return intArrayOf(target[0],target[1],if(s.optBoolean("hide"))1 else 0)
+    }
+    @JvmStatic fun classroomView():FloatArray {
+        if(classroomMode()!=2)return floatArrayOf()
+        val s=QuestClassroom.state?:return floatArrayOf()
+        if(s.optString("status") !in listOf("running","paused"))return floatArrayOf()
+        val v=s.optJSONObject("view")?:return floatArrayOf()
+        return floatArrayOf(v.optDouble("yaw").toFloat(),v.optDouble("pitch").toFloat(),v.optDouble("fov",75.0).toFloat(),(v.optString("stamp").hashCode() and 0xffffff).toFloat())
+    }
     private val sceneToken = ThreadLocal<Int>()
     private val activeConnections = ConcurrentHashMap<HttpURLConnection,Int>()
     private val cancelWorkers = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -116,6 +157,11 @@ object QuestBridge {
             throw java.io.InterruptedIOException("Scene cancelled")
     }
     private fun get(url: URL): ByteArray {
+        val isManifest=url.path.endsWith("/manifest.json")&&!BuildConfig.DEPTH_EDITOR
+        if(isManifest){val c=disk;if(c!=null)return c.get(url.toString()){it.writeBytes(getNetwork(url))}.readBytes()}
+        return getNetwork(url)
+    }
+    private fun getNetwork(url: URL): ByteArray {
         val token=sceneToken.get()
         val attempts=if(url.path.contains("/tiles/") && url.path.endsWith(".jpg")) 2 else 3
         var failure: java.io.IOException? = null
@@ -167,16 +213,26 @@ object QuestBridge {
         }
     }
 
+    private fun cachedMetadata(key:String,url:String):ByteArray{
+        val app=appContext
+        val file=app?.let{File(File(it.filesDir,"minivr-metadata").apply{mkdirs()},"$key.json")}
+        try{
+            val bytes=get(URL(url))
+            JSONObject(bytes.toString(Charsets.UTF_8))
+            if(file!=null){val tmp=File.createTempFile("metadata-",".part",file.parentFile);try{tmp.writeBytes(bytes);check(tmp.renameTo(file))}finally{tmp.delete()}}
+            return bytes
+        }catch(e:java.io.IOException){if(file?.isFile==true)return file.readBytes();throw e}
+    }
     private val panoramaDetails = ConcurrentHashMap<Int, JSONObject>()
     private val tourDetails = ConcurrentHashMap<Int, JSONObject>()
 
     private fun panoramaJson(id: Int): JSONObject = panoramaDetails[id] ?: run {
-        val value = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.detail(id) else JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8)).getJSONObject("panorama")
+        val value = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.detail(id) else JSONObject(cachedMetadata("panorama-$id",BASE + "api/mobile.php?action=panorama&id=$id").toString(Charsets.UTF_8)).getJSONObject("panorama")
         panoramaDetails.putIfAbsent(id, value) ?: value
     }
 
     private fun tourJson(id: Int): JSONObject = tourDetails[id] ?: run {
-        val value = JSONObject(get(URL(BASE + "api/mobile.php?action=tour&id=$id")).toString(Charsets.UTF_8))
+        val value = JSONObject(cachedMetadata("tour-$id",BASE + "api/mobile.php?action=tour&id=$id").toString(Charsets.UTF_8))
         tourDetails.putIfAbsent(id, value) ?: value
     }
 
@@ -314,7 +370,7 @@ object QuestBridge {
                             sceneToken.set(token)
                             try {
                                 checkGeneration(token)
-                                val url=manifest.substringBeforeLast('/')+"/$n/${x}_${y}.jpg"
+                                val url=manifest.substringBefore('?').substringBeforeLast('/')+"/$n/${x}_${y}.jpg"+manifest.substringAfter('?',"").let{if(it.isEmpty())"" else "?$it"}
                                 val key="tile-"+java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString(""){"%02x".format(it)}+".jpg"
                                 downloadBitmap(context,url,key)
                             } finally {sceneToken.remove()}
@@ -343,6 +399,7 @@ object QuestBridge {
         }
     }
     @JvmStatic fun requestMedia(context:Context,index:Int,scene:Int,tour:Boolean):Boolean {
+        if(!BuildConfig.DEPTH_EDITOR&&!QuestClassroom.signedIn)return false
         val token=synchronized(mediaLock){if(!mediaLoading.compareAndSet(false,true))return false;generation.incrementAndGet()}
         cancelWorkers.execute {activeConnections.entries.filter{it.value!=token && it.value!=generation.get()}.forEach{runCatching{it.key.disconnect()}}}
         synchronized(mediaLock){prepared?.image?.recycle();prepared?.depth?.recycle();prepared=null;depthReady=false}
@@ -473,7 +530,7 @@ object QuestBridge {
         if(path.isNullOrBlank()||path=="null")return null
         URL(URL(BASE),path).takeIf{it.protocol=="https"}?.toString()?.let{disk?.cached(it)?.absolutePath?:it}
     }.getOrNull()
-    @JvmStatic fun audioState(state:Int){QuestAudio.state(state)}
+    @JvmStatic fun audioState(state:Int){QuestAudio.state(state);if(!BuildConfig.DEPTH_EDITOR)QuestClassroom.focus(state==1)}
 
     @JvmStatic
     fun emitterData(index:Int, sceneIndex:Int, isTour:Boolean):FloatArray = runCatching {
@@ -687,11 +744,13 @@ object QuestBridge {
         return rows.drop(at)+rows.take(at)
     }
     @JvmStatic fun tourDuration():Int{
+        if(QuestClassroom.group!=0)return 0
         if(!autoTour)return 0
         val rows=tourRows();if(rows.isEmpty())return 0
         return rows[Math.floorMod(activeTourScene,rows.size)].optInt("duration_seconds",20).coerceIn(5,600)
     }
     @JvmStatic fun tourMenuAction(action:Int):Int{
+        if(QuestClassroom.group!=0&&action!=5&&action!=6)return -1
         val rows=tourRows();val count=rows.size
         when(action){
             1->return if(count>0)Math.floorMod(activeTourScene-1,count) else -1
@@ -717,7 +776,7 @@ object QuestBridge {
     private var menuVersion=0
     @Volatile private var deliveredGeometry=0
     @JvmStatic fun menuContentStamp():String =
-        "${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
+        "${QuestClassroom.signedIn}|${QuestClassroom.group}|${QuestClassroom.status}|${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
     @JvmStatic fun requestMenuBitmap(context:Context,selected:Int,tour:Boolean){
         synchronized(menuLock){
             menuRequested=MenuRequest(context.applicationContext,selected,tour,++menuVersion)
@@ -781,6 +840,7 @@ object QuestBridge {
         return (if(tour)tourIds() else panoramaIds()).indexOf(id)
     }
     @JvmStatic fun menuAction(context:Context,action:Int,tour:Boolean,index:Int):Int {
+        if(action==30&&!BuildConfig.DEPTH_EDITOR){QuestClassroom.open(context);return index}
         when(action){
             15,16,17,19 -> {
                 parallaxQuality=if(action==19)3 else action-15
@@ -804,7 +864,7 @@ object QuestBridge {
             2 -> {favoriteOnly=false;settings=false;query="";return 0}
             3 -> {favoriteOnly=!favoriteOnly;settings=false;return 0}
             4 -> {settings=!settings;return index}
-            5 -> {startCatalog();return index}
+            5 -> {if(!BuildConfig.DEPTH_EDITOR)QuestClassroom.open(context) else startCatalog();return index}
             6 -> {val rows=visibleRows(tour);val row=rows.getOrNull(Math.floorMod(index,maxOf(1,rows.size)))?:return index
                 val key=favoriteKey(tour,row.optInt("id"));if(!favorites.add(key))favorites.remove(key)
                 context.getSharedPreferences("minivr-menu",0).edit().putStringSet("favorites",HashSet(favorites)).apply()
@@ -841,6 +901,7 @@ object QuestBridge {
     }
     // Geometry metadata uses the same page and layout as the menu texture.
     @JvmStatic fun menuGeometry(selectedIndex:Int,isTour:Boolean):Int {
+        if(!BuildConfig.DEPTH_EDITOR&&(!QuestClassroom.signedIn||QuestClassroom.group!=0))return 0
         if(BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.panel)return 600
         if(BuildConfig.DEPTH_EDITOR)return 500+minOf(12,(visibleRows(false).size-(selectedIndex/12)*12).coerceAtLeast(0))
         if(extraPanel!=0)return (extraPanel+2)*100
@@ -868,6 +929,13 @@ object QuestBridge {
         val cyan=Color.rgb(83,221,239);val dark=Color.rgb(11,29,42);val active=Color.rgb(20,78,95)
         rect(0f,0f,1024f,512f,Color.argb(245,5,15,24))
         text("MINI VR",18f,28f,24f,cyan)
+        if(!BuildConfig.DEPTH_EDITOR&&(!QuestClassroom.signedIn||QuestClassroom.group!=0)){
+            text("Учебная экскурсия",165f,28f,24f,cyan)
+            text(QuestClassroom.status,40f,165f,30f,Color.WHITE,940f)
+            text(preloadStatus,40f,210f,22f,cyan)
+            rect(40f,280f,450f,70f,dark);text("Вход / учебные группы",58f,325f,24f,cyan)
+            return bitmap
+        }
         if(BuildConfig.DEPTH_EDITOR){
             val rows=visibleRows(false);val page=selectedIndex/12;val pages=maxOf(1,(rows.size+11)/12)
             text("РЕДАКТОР · "+catalogStatus,165f,28f,22f,cyan,835f)
@@ -928,7 +996,7 @@ object QuestBridge {
             rect(660f,460f,250f,38f,dark);text("♫ Музыка",680f,486f,18f,cyan)
             return bitmap
         }
-        val tabs=listOf("Панорамы","Экскурсии","Избранное","Настройки","Обновить")
+        val tabs=listOf("Панорамы","Экскурсии","Избранное","Настройки","Группы")
         tabs.forEachIndexed { i,s->val x=158f+i*166f;rect(x,6f,160f,32f,if((i==0&&!isTour&&!favoriteOnly&&!settings)||(i==1&&isTour&&!favoriteOnly&&!settings)||(i==2&&favoriteOnly)||(i==3&&settings))active else dark);text(s,x+9f,27f,16f,cyan,145f)}
         val rows=visibleRows(isTour);val selected=if(rows.isEmpty())0 else Math.floorMod(selectedIndex,rows.size);val page=selected/12
         if(settings){

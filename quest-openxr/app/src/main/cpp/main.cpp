@@ -75,6 +75,11 @@ struct App {
     int activeTourIndex{0};
     float stickX{0.f},stickY{0.f},lookX{0.f},lookY{0.f};
     float lookYaw{0.f},lookPitch{0.f};
+    int classroomMode{0},classroomTour{-1},classroomScene{-1};
+    bool classroomActive{false},classroomHide{false};
+    float classroomStamp{-1.f},classroomViewYaw{0.f},classroomViewPitch{0.f},classroomViewFov{75.f};
+    bool classroomViewPending{false},classroomTurning{false};
+    float classroomTurnTime{0.f},classroomTurnDuration{1.f},classroomFromYaw{0.f},classroomFromPitch{0.f},classroomToYaw{0.f},classroomToPitch{0.f};
     bool startGazePending{false};
     XrVector2f startGaze{};
     std::vector<float> cameraTrack;
@@ -1147,7 +1152,7 @@ static int menuCall(App& a,const char* name,int arg=0){
             auto m=env->GetStaticMethodID(bridge,name,"(IIZ)V");if(m)env->CallStaticVoidMethod(bridge,m,(jint)(a.inTour?a.activeTourIndex:-1),(jint)a.tourSceneIndex,(jboolean)a.tourMenu);
         }else if(!std::strcmp(name,"tourMenuAction")||!std::strcmp(name,"extraMenuAction")){
             auto m=env->GetStaticMethodID(bridge,name,"(I)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jint)arg);
-        }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")||!std::strcmp(name,"tourDuration")){
+        }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")||!std::strcmp(name,"tourDuration")||!std::strcmp(name,"classroomMode")){
             auto m=env->GetStaticMethodID(bridge,name,"()I");if(m)result=env->CallStaticIntMethod(bridge,m);
         }else if(!std::strcmp(name,"visibleCount")){
             auto m=env->GetStaticMethodID(bridge,name,"(Z)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jboolean)a.browsingTours);
@@ -1265,8 +1270,47 @@ static void editorControls(App& a,bool toggle,bool select){
     if(!a.selectHeld){a.editorDepth.end();a.editorArmed=true;}
     editorBridge(a,0);
 }
+static void pollClassroom(App& a){
+    if(a.editor)return;
+    static auto last=std::chrono::steady_clock::time_point{};
+    auto now=std::chrono::steady_clock::now();if(now-last<std::chrono::milliseconds(180))return;last=now;
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    auto bridge=bridgeClass(a,env);
+    int mode=0;int target[3]={-1,-1,0};float view[4]={0,0,75,-1};
+    if(bridge){
+        auto m=env->GetStaticMethodID(bridge,"classroomMode","()I");if(m)mode=env->CallStaticIntMethod(bridge,m);
+        if(mode==2){
+            auto t=env->GetStaticMethodID(bridge,"classroomTarget","()[I");
+            auto arr=t?(jintArray)env->CallStaticObjectMethod(bridge,t):nullptr;
+            if(arr){if(env->GetArrayLength(arr)==3)env->GetIntArrayRegion(arr,0,3,target);env->DeleteLocalRef(arr);}
+            auto v=env->GetStaticMethodID(bridge,"classroomView","()[F");
+            auto va=v?(jfloatArray)env->CallStaticObjectMethod(bridge,v):nullptr;
+            if(va){if(env->GetArrayLength(va)==4)env->GetFloatArrayRegion(va,0,4,view);env->DeleteLocalRef(va);}
+        }
+        if(env->ExceptionCheck())env->ExceptionClear();
+        env->DeleteLocalRef(bridge);
+    }
+    if(attached)vm->DetachCurrentThread();
+    if(mode!=a.classroomMode){a.classroomMode=mode;a.classroomTour=-1;a.classroomScene=-1;a.classroomStamp=-1;a.classroomTurning=false;a.classroomViewPending=false;a.menuVisible=true;a.tourMenu=false;menuCall(a,"setTourMenu");updateMenuTexture(a);}
+    if(mode==0){a.classroomActive=false;return;}
+    a.classroomActive=mode==2&&target[0]>=0;
+    if(!a.classroomActive){a.menuVisible=true;a.hasPanorama=false;a.classroomTour=-1;a.classroomScene=-1;a.classroomStamp=-1;a.classroomTurning=false;a.classroomViewPending=false;return;}
+    a.classroomHide=target[2]!=0;
+    if(!a.mediaPending&&(target[0]!=a.classroomTour||target[1]!=a.classroomScene)){
+        a.classroomTour=target[0];a.classroomScene=target[1];a.classroomStamp=-1;a.classroomTurning=false;a.classroomViewPending=false;
+        a.browsingTours=true;requestMedia(a,target[0],target[1]);
+        if(!a.mediaPending){a.classroomTour=-1;a.classroomScene=-1;}
+    }
+    if(!a.mediaPending&&a.classroomTour==target[0]&&a.classroomScene==target[1]){
+        if(a.classroomHide)a.menuVisible=false;
+        if(view[3]<0){a.classroomStamp=-1;a.classroomTurning=false;a.classroomViewPending=false;}
+        else if(view[3]!=a.classroomStamp){a.classroomStamp=view[3];a.classroomViewYaw=view[0];a.classroomViewPitch=view[1];a.classroomViewFov=view[2];a.classroomViewPending=true;}
+    }
+}
 static void updateController(App& a) {
     pollMedia(a);
+    pollClassroom(a);
     a.stickX=a.stickY=a.lookX=a.lookY=0.f;
     if(a.actionSet==XR_NULL_HANDLE||!a.sessionRunning)return;
     XrActiveActionSet active{a.actionSet,XR_NULL_PATH};
@@ -1275,6 +1319,11 @@ static void updateController(App& a) {
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
     if(a.editor){editorControls(a,toggle,select);return;}
+    if(a.classroomMode!=0){
+        if(toggle&&a.classroomActive&&!a.classroomHide){a.menuVisible=!a.menuVisible;a.menuAnchored=false;if(a.menuVisible)updateMenuTexture(a);}
+        if(select&&a.menuVisible&&a.menuCursorValid){float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;if(x>=40&&x<=490&&y>=280&&y<=350)menuCall(a,"action",30);}
+        return;
+    }
     if(a.mediaPending){a.grabActive=false;return;}
     if(toggle){a.extraPanel=0;menuCall(a,"extraMenuAction",3);a.menuVisible=!a.menuVisible;a.menuAnchored=false;if(!a.hasPanorama){a.menuVisible=true;startCatalog(a);}a.tourMenu=a.menuVisible&&a.inTour;menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
     a.stickX=0.f;a.stickY=0.f;
@@ -1542,8 +1591,26 @@ static void renderFrame(App& a) {
             a.lookPitch=targetPitch-currentPitch;
             a.startGazePending=false;
         }
-        updateCameraTrack(a);
-        const bool autoRotating=!a.editor&&a.hasPanorama&&!a.menuVisible&&!a.grabActive&&!a.trackWasPlaying&&a.sceneRotationSpeed>0.f&&std::abs(lx)<.1f&&std::abs(ly)<.1f&&std::abs(sx)<.1f&&std::abs(sy)<.1f;
+        if(a.classroomActive&&a.classroomViewPending&&!a.mediaPending){
+            auto forward=rotateVector(views[0].pose.orientation,{0.f,0.f,-1.f});
+            float currentYaw=std::atan2(forward.x,-forward.z);
+            float currentPitch=std::asin(std::clamp(forward.y,-1.f,1.f));
+            float targetYaw=(90.f-a.classroomViewYaw)*.01745329252f;
+            float targetPitch=a.classroomViewPitch*.01745329252f;
+            a.classroomFromYaw=a.lookYaw;a.classroomFromPitch=a.lookPitch;
+            a.classroomToYaw=a.lookYaw+std::remainder(currentYaw-targetYaw-a.lookYaw,6.2831853f);
+            a.classroomToPitch=std::clamp(targetPitch-currentPitch,-1.2f,1.2f);
+            a.classroomTurnDuration=std::clamp(.45f+.344f*std::hypot(a.classroomToYaw-a.lookYaw,a.classroomToPitch-a.lookPitch),.45f,1.6f);
+            a.classroomTurnTime=0.f;a.classroomTurning=true;a.classroomViewPending=false;
+        }
+        if(a.classroomTurning){
+            a.classroomTurnTime+=dt;float t=std::clamp(a.classroomTurnTime/a.classroomTurnDuration,0.f,1.f);float e=t*t*(3.f-2.f*t);
+            a.lookYaw=a.classroomFromYaw+(a.classroomToYaw-a.classroomFromYaw)*e;
+            a.lookPitch=a.classroomFromPitch+(a.classroomToPitch-a.classroomFromPitch)*e;
+            if(t>=1.f)a.classroomTurning=false;
+        }
+        if(!a.classroomActive)updateCameraTrack(a);
+        const bool autoRotating=!a.classroomActive&&!a.editor&&a.hasPanorama&&!a.menuVisible&&!a.grabActive&&!a.trackWasPlaying&&a.sceneRotationSpeed>0.f&&std::abs(lx)<.1f&&std::abs(ly)<.1f&&std::abs(sx)<.1f&&std::abs(sy)<.1f;
         if(autoRotating){a.lookYaw+=a.sceneRotationSpeed*dt*.01745329252f;a.autoRotationPhase=std::remainder(a.autoRotationPhase+dt*.6f,6.2831853f);}
         a.lookYaw=std::remainder(a.lookYaw,6.2831853f);
         a.lookPitch=std::clamp(a.lookPitch,-1.2f,1.2f);

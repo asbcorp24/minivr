@@ -15,11 +15,13 @@ internal object QuestAudio {
  private var voiceReady=false
  private var active=false
  private var userPaused=false
+ private var teacherActive=false
+ fun teacherVoice(value:Boolean){ui.post{teacherActive=value;sync()}}
  private var gain=1f
  @Volatile private var narrationPosition=-1f
  fun sceneTime():Float=narrationPosition
  private fun updateClock(){
-  narrationPosition=if(active&&!userPaused&&voiceReady)runCatching{
+  narrationPosition=if(active&&!userPaused&&!teacherActive&&voiceReady)runCatching{
    val p=voice
    if(p!=null&&p.isPlaying)p.currentPosition/1000f else -1f
   }.getOrDefault(-1f) else -1f
@@ -43,8 +45,8 @@ internal object QuestAudio {
  }}}
  private var request=0
  private fun release(p:MediaPlayer?){runCatching{p?.release()}}
- private fun volume(){runCatching{val v=(if(voiceReady&&active).18f else 1f)*gain;music?.setVolume(v,v);voice?.setVolume(gain,gain)}}
- private fun sync(){runCatching{if(musicReady){if(active&&!userPaused&&!musicPaused)music?.start() else music?.pause()}};runCatching{if(voiceReady){if(active&&!userPaused)voice?.start() else voice?.pause()}};volume();updateClock()}
+ private fun volume(){runCatching{val v=(if((voiceReady&&active)||teacherActive).18f else 1f)*gain;music?.setVolume(v,v);voice?.setVolume(gain,gain)}}
+ private fun sync(){runCatching{if(musicReady){if(active&&!musicPaused)music?.start() else music?.pause()}};runCatching{if(voiceReady){if(active&&!userPaused&&!teacherActive)voice?.start() else voice?.pause()}};volume();updateClock()}
  private fun load(url:String, narration:Boolean){
   val p=MediaPlayer()
   if(narration){release(voice);voice=p;voiceReady=false}else{release(music);music=p;musicReady=false}
