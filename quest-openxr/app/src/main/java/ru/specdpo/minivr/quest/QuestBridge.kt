@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  * It deliberately reads only published entries returned by the existing MiniVR mobile API.
  */
 object QuestBridge {
-    @JvmStatic fun editorEnabled(context:Context):Boolean {if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context) else {QuestClassroom.init(context);QuestClassroom.open(context)};return BuildConfig.DEPTH_EDITOR}
+    @JvmStatic fun editorEnabled(context:Context):Boolean {cache(context);if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context) else {QuestClassroom.init(context);QuestClassroom.open(context)};return BuildConfig.DEPTH_EDITOR}
     @JvmStatic fun editorUI(radius:Float,strength:Int,mode:Int,dirty:Boolean,panel:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.ui(radius,strength,mode,dirty,panel)}
     @JvmStatic fun editorReady(ready:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.markReady(ready)}
     @JvmStatic fun editorSave(w:Int,h:Int,pixels:ByteArray):Boolean=BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.save(w,h,pixels)
@@ -90,7 +90,7 @@ object QuestBridge {
         catalogStatus = "Загрузка каталога…"
         Thread {
             try {
-                val bytes = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.catalog().toString().toByteArray(Charsets.UTF_8) else get(URL(BASE + "api/mobile.php?action=catalog"))
+                val bytes = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.catalog().toString().toByteArray(Charsets.UTF_8) else cachedMetadata("catalog",BASE + "api/mobile.php?action=catalog")
                 android.util.Log.i("MiniVRQuest", "Catalogue payload: ${bytes.size} bytes")
                 val data = JSONObject(bytes.toString(Charsets.UTF_8))
                 require(data.optJSONArray("panoramas") != null && data.optJSONArray("tours") != null) { "Invalid catalogue JSON" }
@@ -157,6 +157,11 @@ object QuestBridge {
             throw java.io.InterruptedIOException("Scene cancelled")
     }
     private fun get(url: URL): ByteArray {
+        val isManifest=url.path.endsWith("/manifest.json")&&!BuildConfig.DEPTH_EDITOR
+        if(isManifest){val c=disk;if(c!=null)return c.get(url.toString()){it.writeBytes(getNetwork(url))}.readBytes()}
+        return getNetwork(url)
+    }
+    private fun getNetwork(url: URL): ByteArray {
         val token=sceneToken.get()
         val attempts=if(url.path.contains("/tiles/") && url.path.endsWith(".jpg")) 2 else 3
         var failure: java.io.IOException? = null
@@ -208,16 +213,26 @@ object QuestBridge {
         }
     }
 
+    private fun cachedMetadata(key:String,url:String):ByteArray{
+        val app=appContext
+        val file=app?.let{File(File(it.filesDir,"minivr-metadata").apply{mkdirs()},"$key.json")}
+        try{
+            val bytes=get(URL(url))
+            JSONObject(bytes.toString(Charsets.UTF_8))
+            if(file!=null){val tmp=File.createTempFile("metadata-",".part",file.parentFile);try{tmp.writeBytes(bytes);check(tmp.renameTo(file))}finally{tmp.delete()}}
+            return bytes
+        }catch(e:java.io.IOException){if(file?.isFile==true)return file.readBytes();throw e}
+    }
     private val panoramaDetails = ConcurrentHashMap<Int, JSONObject>()
     private val tourDetails = ConcurrentHashMap<Int, JSONObject>()
 
     private fun panoramaJson(id: Int): JSONObject = panoramaDetails[id] ?: run {
-        val value = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.detail(id) else JSONObject(get(URL(BASE + "api/mobile.php?action=panorama&id=$id")).toString(Charsets.UTF_8)).getJSONObject("panorama")
+        val value = if(BuildConfig.DEPTH_EDITOR) QuestDepthEditor.detail(id) else JSONObject(cachedMetadata("panorama-$id",BASE + "api/mobile.php?action=panorama&id=$id").toString(Charsets.UTF_8)).getJSONObject("panorama")
         panoramaDetails.putIfAbsent(id, value) ?: value
     }
 
     private fun tourJson(id: Int): JSONObject = tourDetails[id] ?: run {
-        val value = JSONObject(get(URL(BASE + "api/mobile.php?action=tour&id=$id")).toString(Charsets.UTF_8))
+        val value = JSONObject(cachedMetadata("tour-$id",BASE + "api/mobile.php?action=tour&id=$id").toString(Charsets.UTF_8))
         tourDetails.putIfAbsent(id, value) ?: value
     }
 
@@ -355,7 +370,7 @@ object QuestBridge {
                             sceneToken.set(token)
                             try {
                                 checkGeneration(token)
-                                val url=manifest.substringBefore('?').substringBeforeLast('/')+"/$n/${x}_${y}.jpg"
+                                val url=manifest.substringBefore('?').substringBeforeLast('/')+"/$n/${x}_${y}.jpg"+manifest.substringAfter('?',"").let{if(it.isEmpty())"" else "?$it"}
                                 val key="tile-"+java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString(""){"%02x".format(it)}+".jpg"
                                 downloadBitmap(context,url,key)
                             } finally {sceneToken.remove()}
