@@ -12,11 +12,15 @@ try {
         if($raw===false||strlen($raw)>8192)throw new InvalidArgumentException('Неверный запрос.');
         $in=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
         if(!is_array($in)||!is_string($in['username']??null)||!is_string($in['password']??null))throw new InvalidArgumentException('Введите логин и пароль.');
+        unset($_SERVER['HTTP_AUTHORIZATION']);
         if(!authLogin(trim($in['username']),$in['password'])){http_response_code(401);echo json_encode(['error'=>'Неверный логин или пароль либо превышено число попыток.'],JSON_UNESCAPED_UNICODE);exit;}
     }elseif($action==='logout'){
         if($method!=='POST'){http_response_code(405);exit;}
-        if(!hash_equals(authCsrf(),$_SERVER['HTTP_X_CSRF_TOKEN']??'')){http_response_code(403);exit;}
-        authLogout();echo '{"ok":true}';exit;
+        $db=dbConnection();$token=$_SERVER['HTTP_AUTHORIZATION']??'';
+        if(preg_match('/^Bearer ([a-f0-9]{64})$/D',$token,$m)){
+            groupQuery($db,'DELETE FROM student_tokens WHERE token_hash=?',[hash('sha256',$m[1])]);
+        }else{http_response_code(401);exit;}
+        echo '{"ok":true}';exit;
     }elseif($action!=='groups'||$method!=='GET'){http_response_code(405);exit;}
     $db=$action==='login'?db():dbConnection();
     $u=authCurrent($db);
@@ -26,8 +30,15 @@ try {
         http_response_code(403);echo json_encode(['error'=>'В приложении разрешён вход только учащимся.'],JSON_UNESCAPED_UNICODE);exit;
     }
     if($action==='login'){lessonSchema($db);voiceSchema($db);}
-    $csrf=authCsrf();session_write_close();
+    $result=[];
+    if($action==='login'){
+        $token=bin2hex(random_bytes(32));
+        groupQuery($db,'INSERT INTO student_tokens(token_hash,user_id,session_version,created_at) VALUES(?,?,?,?)',[hash('sha256',$token),$u['id'],$u['session_version'],time()]);
+        $result['token']=$token;
+        authLogout();
+    }
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $groups=groupQuery($db,'SELECT g.id,g.name FROM teaching_groups g JOIN teaching_members m ON m.group_id=g.id WHERE m.student_id=? ORDER BY g.name',[$u['id']])->fetchAll();
-    echo json_encode(['name'=>$u['display_name'],'csrf'=>$csrf,'groups'=>$groups],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+    echo json_encode($result+['name'=>$u['display_name'],'groups'=>$groups],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 }catch(InvalidArgumentException|JsonException $e){http_response_code(400);echo json_encode(['error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);}
 catch(Throwable $e){error_log('MiniVR student API: '.$e->getMessage());http_response_code(500);echo '{"error":"Ошибка сервера"}';}
