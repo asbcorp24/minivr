@@ -7,11 +7,12 @@ const KEY='minivr:music:v2',title=root.querySelector('.music-title'),artist=root
 // Voice-over belongs to a tour scene. Keep music playing, just duck its level.
 let normalVolume=audio.volume;
 const volume=root.querySelector(".music-volume");
-let voiceActive=!!window.__minivrVoiceActive;
-function applyNarrationDucking(active){voiceActive=active;audio.volume=active?normalVolume*.18:normalVolume}
+let voiceActive=!!window.__minivrVoiceActive,teacherVoice=!!window.__minivrTeacherVoice;
+function applyNarrationDucking(active){voiceActive=active;audio.volume=(active||teacherVoice)?normalVolume*.18:normalVolume}
 volume?.addEventListener("input",()=>{normalVolume=Number(volume.value)/100;applyNarrationDucking(voiceActive)});
 applyNarrationDucking(!!window.__minivrVoiceActive);
 window.addEventListener('minivr:narration-active',event=>applyNarrationDucking(!!event.detail?.active));
+window.addEventListener('minivr:teacher-voice',e=>{teacherVoice=!!e.detail?.active;applyNarrationDucking(voiceActive)});
 let index=0,wantsPlay=false,restoring=false;
 let state={};try{state=JSON.parse(sessionStorage.getItem(KEY)||'{}')}catch(e){}
 index=Math.max(0,tracks.findIndex(t=>t.file_path===state.file_path));if(index<0)index=0;
