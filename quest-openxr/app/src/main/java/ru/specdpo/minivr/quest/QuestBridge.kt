@@ -64,8 +64,8 @@ object QuestBridge {
                         (0 until levels.length()).map{levels.getJSONObject(it)}.filter{it.optInt("width")<=8192}.minByOrNull{it.optInt("width")}
                     }.getOrNull() else null
                     if(low!=null){
-                        val prefix=manifest.substringBeforeLast('/')
-                        for(y in 0 until low.optInt("rows").coerceIn(0,128))for(x in 0 until low.optInt("cols").coerceIn(0,256))paths.add("$prefix/${low.optInt("level")}/${x}_${y}.jpg")
+                        val prefix=manifest.substringBefore('?').substringBeforeLast('/')
+                        for(y in 0 until low.optInt("rows").coerceIn(0,128))for(x in 0 until low.optInt("cols").coerceIn(0,256))paths.add("$prefix/${low.optInt("level")}/${x}_${y}.jpg"+manifest.substringAfter('?',"").let{if(it.isEmpty())"" else "?$it"})
                     }else paths.add(row.optString("image"))
                     paths.add(row.optString("scene_audio"));paths.add(row.optJSONObject("effects")?.optString("parallaxDepth").orEmpty())
                     paths.filter{it.isNotBlank()&&it!="null"}.map{URL(URL(BASE),it).toString()}.distinct()
@@ -355,7 +355,7 @@ object QuestBridge {
                             sceneToken.set(token)
                             try {
                                 checkGeneration(token)
-                                val url=manifest.substringBeforeLast('/')+"/$n/${x}_${y}.jpg"
+                                val url=manifest.substringBefore('?').substringBeforeLast('/')+"/$n/${x}_${y}.jpg"
                                 val key="tile-"+java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString(""){"%02x".format(it)}+".jpg"
                                 downloadBitmap(context,url,key)
                             } finally {sceneToken.remove()}
