@@ -406,6 +406,7 @@ object QuestBridge {
     @JvmStatic fun requestMedia(context:Context,index:Int,scene:Int,tour:Boolean):Boolean {
         if(!BuildConfig.DEPTH_EDITOR&&!QuestClassroom.signedIn)return false
         offlinePlayback=!BuildConfig.DEPTH_EDITOR&&offlineOnly&&tour&&QuestClassroom.group==0
+        if(offlinePlayback&&offlineTours.entries().none{it.id==tourIds().getOrNull(index)&&it.complete})return false
         val token=synchronized(mediaLock){if(!mediaLoading.compareAndSet(false,true))return false;generation.incrementAndGet()}
         cancelWorkers.execute {activeConnections.entries.filter{it.value!=token && it.value!=generation.get()}.forEach{runCatching{it.key.disconnect()}}}
         synchronized(mediaLock){prepared?.image?.recycle();prepared?.depth?.recycle();prepared=null;depthReady=false}
@@ -743,7 +744,7 @@ object QuestBridge {
     }
     private fun tourRows():List<JSONObject>{
         val id=tourIds().getOrNull(activeTourIndex)?:return emptyList()
-        val data=tourDetails[id]?:return emptyList()
+        val data=if(offlinePlayback)offlineTours.snapshot(id)?:return emptyList() else tourDetails[id]?:return emptyList()
         val arr=data.optJSONArray("scenes")?:return emptyList()
         val rows=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
         val start=data.optJSONObject("tour")?.optInt("start_scene_id")?:0
@@ -868,7 +869,7 @@ object QuestBridge {
             val result=runCatching{
                 val data=JSONObject(getNetwork(URL(BASE+"api/mobile.php?action=tour&id=$id")).toString(Charsets.UTF_8))
                 val rows=data.getJSONArray("scenes");val paths=mutableListOf<String>()
-                val music=runCatching{JSONObject(getNetwork(URL(BASE+"api/mobile.php?action=music")).toString(Charsets.UTF_8)).getJSONArray("tracks")}.getOrDefault(org.json.JSONArray())
+                val music=JSONObject(getNetwork(URL(BASE+"api/mobile.php?action=music")).toString(Charsets.UTF_8)).getJSONArray("tracks")
                 data.put("offline_music",music)
                 for(i in 0 until rows.length()){
                     val row=rows.getJSONObject(i)
