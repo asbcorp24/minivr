@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-session_start();
+require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 require_once __DIR__.'/../../src/db.php';
 require_once __DIR__.'/../../src/panorama-thumbnails.php';
 require_once __DIR__.'/../../src/panorama-cleanup.php';
