@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 import requests
+from site_auth import login_admin
 from local_settings import load_settings, save_settings
 import urllib.request
 from urllib.parse import urljoin, quote
@@ -224,7 +225,7 @@ class App(tk.Tk):
         def task():
             session=requests.Session()
             try:
-                session.post(base+"/admin/",data={"user":user,"pass":password},timeout=30,allow_redirects=False)
+                login_admin(session,base,user,password)
                 d=self.response(session.get(base+"/admin/desktop-description.php",timeout=40,allow_redirects=False))
                 self.events.put(("connected",(session,base,d)))
             except Exception as e:
