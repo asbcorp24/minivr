@@ -17,7 +17,7 @@ function command(action,data={}){
  if(!cfg.teacher)return;
  const body={action,lesson:state?.lesson,...data};
  commandPending++;commandGeneration++;
- queue=queue.catch(()=>{}).then(async()=>{try{lastCommandError='';apply(await request(body));}catch(e){lastCommandError=e.message;status.textContent=e.message;}finally{commandPending--;}});
+ queue=queue.catch(()=>{}).then(async()=>{try{lastCommandError='';apply(await request(body));if(action==='start'&&$('panel')){$('panel').hidden=true;$('panel-toggle').setAttribute('aria-expanded','false');}}catch(e){lastCommandError=e.message;status.textContent=e.message;}finally{commandPending--;}});
 }
 function apply(data){
  state=data.state;offset=data.now-Date.now();
@@ -49,14 +49,17 @@ function syncFrame(){
 function renderControls(){
  for(const id of ['audio','hide','cardboard'])$(id).checked=!!state?.[id];
  document.querySelectorAll('[data-command],#prev,#next,#send-view,#release,#local-vr,#durations,#follow,#ink-mode,#ink-color,#ink-width,#ink-undo,#ink-clear').forEach(el=>el.disabled=!state);
- if(!state){$('scene-list').replaceChildren();signature='';return;}
+ if(!state){$('scene-position').textContent='—';$('scene-position').title='Панорама не выбрана';$('scene-list').replaceChildren();signature='';return;}
+ $('scene-position').textContent=(state.index+1)+' / '+state.scenes.length+' · '+state.scenes[state.index].title;
+ $('scene-position').title=state.scenes[state.index].title;
+ document.querySelectorAll('[data-command]').forEach(b=>{b.setAttribute('aria-pressed',String((b.dataset.command==='start'&&state.status==='running')||(b.dataset.command==='pause'&&state.status==='paused')));});
  $('prev').disabled=state.index===0;$('next').disabled=state.index>=state.scenes.length-1;
  const sig=JSON.stringify([state.lesson,state.scenes.map(s=>s.duration)]);
  if(signature!==sig){
   signature=sig;$('tour').value=String(state.tour);$('scene-list').replaceChildren();
   state.scenes.forEach((s,i)=>{
    const row=document.createElement('label'),button=document.createElement('button'),duration=document.createElement('input');
-   button.textContent=(i+1)+'. '+s.title;button.dataset.index=i;button.onclick=()=>command('scene',{index:i});
+   button.textContent=(i+1)+'. '+s.title;button.title=s.title;button.dataset.index=i;button.onclick=()=>command('scene',{index:i});
    duration.type='number';duration.min='0';duration.max='3600';duration.step='1';duration.value=s.duration;duration.setAttribute('aria-label','Длительность '+s.title);
    row.append(button,duration);$('scene-list').append(row);
   });
@@ -78,7 +81,16 @@ window.addEventListener('message',e=>{
 });
 frame.addEventListener('load',()=>{frameReady=true;sceneKey='';syncFrame();message('hello');});
 if(cfg.teacher){
- $('ink-mode').onclick=()=>{const b=$('ink-mode'),on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',String(on));b.textContent=on?'✎ Кисть включена':'✎ Кисть';inkConfig();};
+ const panel=$('panel'),toggle=$('panel-toggle'),toolbar=$('teacher-toolbar');
+ function setPanel(open){panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));}
+ toggle.onclick=()=>setPanel(panel.hidden);
+ $('panel-close').onclick=()=>{setPanel(false);toggle.focus();};
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){setPanel(false);toggle.focus();}});
+ const measure=()=>$('workspace').style.setProperty('--toolbar-height',toolbar.offsetHeight+'px');
+ if(typeof ResizeObserver==='function')new ResizeObserver(measure).observe(toolbar);
+ else window.addEventListener('resize',measure);
+ measure();setPanel(true);
+ $('ink-mode').onclick=()=>{const b=$('ink-mode'),on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',String(on));b.textContent='✎ Кисть';b.title=on?'Кисть включена — нажмите для поворота':'Рисование на сфере';inkConfig();};
  $('ink-color').oninput=inkConfig;$('ink-width').oninput=inkConfig;
  $('ink-undo').onclick=()=>state&&command('ink-undo',{scene:state.scenes[state.index].id});
  $('ink-clear').onclick=()=>state&&command('ink-clear',{scene:state.scenes[state.index].id});
@@ -92,7 +104,7 @@ if(cfg.teacher){
  $('release').onclick=()=>{$('follow').checked=false;command('release');};
  $('local-vr').onclick=()=>message('request-vr');
  setInterval(()=>{if(state&&$('follow').checked)message('get-view');},450);
- setInterval(()=>{const remaining=state?.status==='paused'?state.remaining:state?.deadline?Math.max(0,state.deadline-Date.now()-offset):0;$('clock').textContent=state?(state.status==='running'&&!state.deadline?'Ручной переход':remaining?'Осталось '+Math.ceil(remaining/1000)+' с':''):'';
+ setInterval(()=>{const remaining=state?.status==='paused'?state.remaining:state?.deadline?Math.max(0,state.deadline-Date.now()-offset):0;$('clock').textContent=state?(state.status==='running'&&!state.deadline?'Вручную':remaining?Math.ceil(remaining/1000)+' с':''):'';
  },250);
 }
 async function poll(){
