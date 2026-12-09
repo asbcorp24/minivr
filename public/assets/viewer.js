@@ -1484,16 +1484,16 @@ function isPhoneXR(){const session=renderer.xr.getSession();if(!session)return f
 async function startImmersiveVR(){
  if(cardboard||renderer.xr.isPresenting)return;
  narration.retryCurrent();
- if(!navigator.xr){await toggleCardboard();return}
+ if(!navigator.xr){showGyroStatus('Штатный VR недоступен в этом браузере.',{error:true});return}
  try{
   const supported=await navigator.xr.isSessionSupported?.('immersive-vr');
-  if(!supported){await toggleCardboard();return}
+  if(!supported){showGyroStatus('Устройство или браузер не поддерживает штатный VR.',{error:true});return}
   xrSession=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor','hand-tracking']});
   xrSession.addEventListener('end',()=>{xrSession=null},{once:true});
   await renderer.xr.setSession(xrSession);
  }catch(err){
-  console.warn('WebXR immersive-vr failed; using Cardboard fallback',err);
-  if(!renderer.xr.isPresenting)await toggleCardboard();
+  console.warn('WebXR immersive-vr failed',err);
+  if(!renderer.xr.isPresenting)showGyroStatus('Не удалось запустить штатный VR.',{error:true});
  }
 }
 vrControl.onclick=startImmersiveVR;
@@ -1542,7 +1542,7 @@ function makeCardboardCalibrationPanel(){
 }
 const cardboardCalibrationUI=makeCardboardCalibrationPanel();
 function syncCardboardCalibrationUI(){
- const visible=cardboard&&!legacyCardboard&&!renderer.xr.isPresenting;
+ const visible=false;
  cardboardCalibrationUI.open.style.display=visible?'block':'none';
  cardboardCalibrationUI.exit.style.display=visible?'block':'none';
  if(!visible)cardboardCalibrationUI.panel.style.display='none';
@@ -1781,7 +1781,7 @@ async function toggleCardboard(){
  cardboardCanvasStyle=renderer.domElement.style.cssText;cardboardPreviousFov=camera.fov;
  setGyroActive(true);cardboard=true;narration.retryCurrent();syncCardboardCalibrationUI();hud.visible=false;closePanels();gazeCursor.visible=false;cardboardMenuPlaced=false;cardboardMenu.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);document.body.classList.add('cardboard');document.querySelector('#controls').style.display='none';document.querySelector('#top').style.display='none';resize();try{await document.documentElement.requestFullscreen?.()}catch{}try{await screen.orientation?.lock?.('landscape')}catch{}resize();
 }
-document.querySelector('#cardboard').onclick=toggleCardboard;
+
 syncCardboardCalibrationUI();
 // Restore only after menu and render state are initialized.
 
@@ -1855,7 +1855,7 @@ renderer.domElement.addEventListener('pointermove',event=>{
 });
 renderer.domElement.addEventListener('pointerleave',()=>depthPointer.set(0,0));
 guidedSetup();
-restoreCardboardAfterNavigation().catch(err=>console.warn('Cardboard restore failed',err));
+try{sessionStorage.removeItem(cardboardRestoreKey)}catch{}
 window.addEventListener('pagehide',()=>{panoramaObjectSystem?.dispose();bloomPipeline?.dispose();},{once:true});
 renderer.setAnimationLoop((time)=>{
  const trackTime=narration.sceneTime();
