@@ -24,6 +24,9 @@ try{
     $s->exec("ALTER TABLE panoramas ADD COLUMN legacy_binary BLOB");
     $s->prepare("UPDATE panoramas SET audio_description=?,description_audio=?,legacy_counter=? WHERE id=17")->execute([str_repeat('Русский текст ',1000),'/uploads/voice.mp3',42]);
     $s->exec("UPDATE panoramas SET legacy_binary=X'0000FF' WHERE id=17");
+    $s->exec("PRAGMA foreign_keys=OFF");
+    $s->exec("INSERT INTO tour_scenes(id,tour_id,panorama_id,title) VALUES(67,21,999999,'Orphan')");
+    $s->exec("INSERT INTO hotspots(id,scene_id,label) VALUES(68,67,'Orphan child')");
     $s->exec("PRAGMA journal_mode=WAL");
     $s->exec("UPDATE panoramas SET description='Committed WAL data' WHERE id=17");
     $s->exec("INSERT INTO panoramas(id,title,slug,image) VALUES(100,'Deleted','deleted','/uploads/deleted.jpg')");
@@ -43,6 +46,12 @@ try{
     checkMysql($counts['panoramas']===1&&$counts['users']===2&&$counts['classroom_voice']===1,'Row counts');
     checkMysql(hash_file('sha256',$path)===$before,'Source SQLite unchanged');
     $db=dbMysqlConnect($config);
+    checkMysql($counts['tour_scenes']===2&&$counts['hotspots']===1,'All source rows accounted for');
+    checkMysql((int)$db->query('SELECT COUNT(*) FROM tour_scenes')->fetchColumn()===1,'Only valid scenes active');
+    checkMysql((int)$db->query('SELECT COUNT(*) FROM hotspots')->fetchColumn()===0,'Orphan descendants archived');
+    checkMysql((int)$db->query('SELECT COUNT(*) FROM migration_orphans')->fetchColumn()===2,'Two archived rows');
+    $saved=json_decode($db->query("SELECT row_data FROM migration_orphans WHERE source_table='tour_scenes' AND source_id=67")->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+    checkMysql($saved['panorama_id']['value']===999999&&base64_decode($saved['title']['base64'])==='Orphan','Original orphan values preserved');
     $legacyRow=$db->query('SELECT audio_description,description_audio,legacy_counter,legacy_binary FROM panoramas WHERE id=17')->fetch();
     checkMysql($legacyRow['audio_description']===str_repeat('Русский текст ',1000)&&$legacyRow['description_audio']==='/uploads/voice.mp3','Preserve legacy audio data');
     checkMysql((int)$legacyRow['legacy_counter']===42&&$legacyRow['legacy_binary']===hex2bin('0000ff'),'Preserve legacy integer and binary data');
