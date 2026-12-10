@@ -25,6 +25,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 $file=$_FILES['apk']??[];
                 if (($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_NO_FILE) {
                     appValidateApk($file);
+                    if($platform==='android-tv'&&dbIsMysql($db))dbMysqlAllowAndroidTv($db);
                     $dir=appDownloadDir();
                     if (!is_dir($dir)&&!mkdir($dir,0770,true)&&!is_dir($dir)) throw new RuntimeException('Не удалось создать каталог APK.');
                     $name=bin2hex(random_bytes(16)).'.apk';
