@@ -7,7 +7,7 @@ function appPlatforms(): array {
 }
 function appDownloadDir(): string { return dirname(DB_PATH).'/applications'; }
 function appDownloads(PDO $db): array {
-    $db->exec("CREATE TABLE IF NOT EXISTS app_downloads (
+    if(!dbIsMysql($db))$db->exec("CREATE TABLE IF NOT EXISTS app_downloads (
         platform TEXT PRIMARY KEY CHECK(platform IN ('android','quest')),
         filename TEXT NOT NULL, version TEXT NOT NULL DEFAULT '',
         notes TEXT NOT NULL DEFAULT '', bytes INTEGER NOT NULL,
