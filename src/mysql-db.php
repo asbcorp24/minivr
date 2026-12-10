@@ -9,6 +9,26 @@ final class MiniVrMysql extends PDO {
         $sql=str_replace(' COLLATE NOCASE',' COLLATE utf8mb4_unicode_ci',$sql);
         $sql=str_replace(' ON CONFLICT(token_hash) DO UPDATE SET label=excluded.label,expires=excluded.expires',
             ' ON DUPLICATE KEY UPDATE label=VALUES(label),expires=VALUES(expires)',$sql);
+        // MySQL 5.7 cannot define defaults for TEXT/LONGTEXT. Supply the
+        // original SQLite defaults explicitly on single-row column-list inserts.
+        $defaults=[
+            'panoramas'=>['description'=>"''",'effects'=>"'{}'"],
+            'tours'=>['description'=>"''"],
+            'tour_scenes'=>['camera_keyframes'=>"'[]'",'scene_audio'=>"''"],
+            'hotspots'=>['content'=>"''"],
+            'embed_links'=>['label'=>"''"],
+            'objects360'=>['description'=>"''",'environment_path'=>"''"],
+            'object360_cylinders'=>['title'=>"''"],
+            'app_downloads'=>['version'=>"''",'notes'=>"''"],
+            'panorama_ai_index'=>['scores'=>"'[]'"],
+            'music_tracks'=>['artist'=>"''"],
+            'panorama_3d_objects'=>['settings'=>"'{}'"],
+        ];
+        if(preg_match('/^(\s*(?:INSERT(?: IGNORE)?|REPLACE)\s+INTO\s+)([a-z_0-9]+)\s*\(([^)]+)\)\s*VALUES\s*\((.*)\)\s*$/isD',$sql,$m)){
+            $columns=array_map(static fn($c)=>strtolower(trim($c," \t\r\n".chr(96))),explode(',',$m[3]));
+            $extra=array_diff_key($defaults[strtolower($m[2])]??[],array_flip($columns));
+            if($extra)$sql=$m[1].$m[2].'('.$m[3].','.implode(',',array_keys($extra)).') VALUES('.$m[4].','.implode(',',$extra).')';
+        }
         return $sql;
     }
     public function prepare(string $query,array $options=[]):PDOStatement|false {
@@ -53,7 +73,14 @@ function dbMysqlInstall(PDO $db):void {
     $sql=file_get_contents(__DIR__.'/mysql-schema.sql');
     if($sql===false)throw new RuntimeException('Schema missing');
     $sql=preg_replace('/^--[^\n]*$/m','',$sql);
-    foreach(explode(';',$sql) as $statement)if(trim($statement)!=='')$db->exec($statement);
+    foreach(explode(';',$sql) as $statement){
+        if(trim($statement)==='')continue;
+        try{$db->exec($statement);}
+        catch(PDOException $e){
+            preg_match('/CREATE TABLE IF NOT EXISTS ([a-z_0-9]+)/i',$statement,$m);
+            throw new RuntimeException('MySQL schema: '.($m[1]??'unknown table').': '.$e->getMessage(),0,$e);
+        }
+    }
 }
 /** Serialize teacher and voice writes for one group, not all groups. */
 function dbBeginGroupWrite(PDO $db,int $group):void {

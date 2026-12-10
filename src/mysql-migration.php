@@ -72,6 +72,7 @@ function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=nul
         if($unknown=array_diff($sourceTables,$tables))throw new RuntimeException('Unrecognized SQLite tables: '.implode(', ',$unknown));
         $existing=$target->query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()")->fetchAll(PDO::FETCH_COLUMN);
         if($unknown=array_diff($existing,array_merge($tables,['minivr_schema'])))throw new RuntimeException('Use a dedicated empty MySQL database; unrelated tables: '.implode(', ',$unknown));
+        $report('Creating MySQL tables (server '.$target->getAttribute(PDO::ATTR_SERVER_VERSION).')...');
         dbMysqlInstall($target);
         foreach(array_merge($tables,['minivr_schema']) as $table){
             if((int)$target->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()!==0)
