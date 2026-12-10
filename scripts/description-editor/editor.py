@@ -15,7 +15,7 @@ from PIL import Image, ImageTk
 
 MODEL = "oxw/saiga_yandexgpt_8b:q4_k_m"
 SYSTEM = """Ты автор увлекательных образовательных VR-экскурсий для школьников 12–17 лет.
-Пиши по-русски, связным живым научно-популярным языком. Ориентир — около 2000 символов с пробелами, но можно подробнее, если это необходимо для раскрытия темы.
+Пиши по-русски, связным живым научно-популярным языком. Соблюдай заданный пользователем ориентир длины текста.
 Объясни, что представляет собой предмет или явление, как оно устроено и работает,
 почему важно, приведи понятные аналогии, ключевые научные факты и интересные примеры.
 Адаптируй содержание к теме: история, биология, техника, искусство, космос и другие области.
@@ -23,12 +23,12 @@ SYSTEM = """Ты автор увлекательных образователь�
 Без заголовков, Markdown, списков, служебных комментариев и опасных инструкций.
 Только готовый текст для чтения или озвучивания, разделенный на абзацы."""
 
-def generate(url, model, title, topic, emit):
-    prompt = f"Название: {title}\nТема и пожелания автора: {topic}\nНапиши около 2000 символов или подробнее, если это необходимо."
+def generate(url, model, title, topic, emit, system_prompt=SYSTEM, target_length=2000):
+    prompt = f"Название: {title}\nТема и пожелания автора: {topic}\nНапиши около {target_length} символов с пробелами. Раскрой тему в пределах этой длины, без повторов и лишних вступлений."
     emit("status", "Генерация описания…")
     payload = {"model": model, "stream": True, "keep_alive": "15m",
-               "messages": [{"role":"system","content":SYSTEM},{"role":"user","content":prompt}],
-               "options":{"temperature":0.55,"num_ctx":4096,"num_predict":1800}}
+               "messages": [{"role":"system","content":system_prompt},{"role":"user","content":prompt}],
+               "options":{"temperature":0.55,"num_ctx":max(4096, min(32768, target_length * 2 + len(system_prompt) + len(topic) + len(title) + 2048)), "num_predict":max(512, min(16000, target_length + 512))}}
     req = urllib.request.Request(url.rstrip("/")+"/api/chat",
              data=json.dumps(payload,ensure_ascii=False).encode(),
              headers={"Content-Type":"application/json"})
@@ -77,6 +77,8 @@ class App(tk.Tk):
         self.site = tk.StringVar(value=cfg.get("site","https://vr.specdpo.ru"))
         self.ollama = tk.StringVar(value=cfg.get("ollama","http://127.0.0.1:11434"))
         self.model = tk.StringVar(value=cfg.get("model",MODEL))
+        self.default_prompt = cfg.get("default_prompt", SYSTEM).strip() or SYSTEM
+        self.target_length = tk.StringVar(value=cfg.get("target_length", "2000"))
         self.search = tk.StringVar()
         self.name = tk.StringVar()
         self.status = tk.StringVar(value="Подключитесь к сайту")
@@ -106,6 +108,13 @@ class App(tk.Tk):
         self.open_btn.grid(row=0,column=2)
         ttk.Button(top,text="Озвучивание экскурсий",command=self.open_tour_audio).grid(row=1,column=2,rowspan=2,padx=5)
         ttk.Button(top,text="Сохранить настройки",command=self.persist_settings).grid(row=3,column=2,rowspan=2,padx=5)
+        generation = ttk.Frame(top)
+        generation.grid(row=5,column=0,columnspan=3,sticky="ew",pady=(6,0))
+        ttk.Button(generation,text="Промпт по умолчанию…",command=self.edit_prompt).pack(side="left",padx=(0,12))
+        ttk.Label(generation,text="Длина текста (символов):").pack(side="left")
+        self.length_entry=ttk.Spinbox(generation,from_=100,to=12000,increment=100,textvariable=self.target_length,width=9)
+        self.length_entry.pack(side="left",padx=5)
+        self.target_length.trace_add("write",lambda *_:self.update_count() if hasattr(self,"desc") else None)
         split = ttk.Panedwindow(self,orient="horizontal")
         split.pack(fill="both",expand=True,padx=8,pady=5)
         left = ttk.Frame(split,width=300)
@@ -155,9 +164,42 @@ class App(tk.Tk):
         ttk.Label(self,textvariable=self.status,padding=6).pack(fill="x")
         self.update_count()
 
+    def edit_prompt(self):
+        dialog=tk.Toplevel(self)
+        dialog.title("Промпт по умолчанию")
+        dialog.geometry("800x500")
+        dialog.transient(self)
+        dialog.grab_set()
+        ttk.Label(dialog,text="Общая инструкция для всех панорам. Название, тема и заданная длина добавляются автоматически.",wraplength=740,padding=10).pack(fill="x")
+        frame=ttk.Frame(dialog,padding=8)
+        frame.pack(fill="both",expand=True)
+        prompt=tk.Text(frame,wrap="word",undo=True,font=("Segoe UI",11))
+        scroll=ttk.Scrollbar(frame,command=prompt.yview)
+        prompt.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y")
+        prompt.pack(fill="both",expand=True)
+        prompt.insert("1.0",self.default_prompt)
+        buttons=ttk.Frame(dialog,padding=8)
+        buttons.pack(fill="x")
+        def reset():
+            prompt.delete("1.0","end")
+            prompt.insert("1.0",SYSTEM)
+        def apply():
+            value=prompt.get("1.0","end-1c").strip()
+            if not value:
+                messagebox.showwarning("Промпт","Введите инструкцию или восстановите исходный промпт.",parent=dialog)
+                return
+            self.default_prompt=value
+            if self.persist_settings(quiet=True):
+                dialog.destroy()
+        ttk.Button(buttons,text="Восстановить исходный",command=reset).pack(side="left")
+        ttk.Button(buttons,text="Отмена",command=dialog.destroy).pack(side="right",padx=4)
+        ttk.Button(buttons,text="Сохранить",command=apply).pack(side="right")
+        prompt.focus_set()
+
     def persist_settings(self, quiet=False):
         try:
-            path=save_settings(site=self.site.get(),user=self.user.get(),password=self.password.get(),ollama=self.ollama.get(),model=self.model.get())
+            path=save_settings(site=self.site.get(),user=self.user.get(),password=self.password.get(),ollama=self.ollama.get(),model=self.model.get(),default_prompt=self.default_prompt,target_length=self.target_length.get())
             if not quiet:self.status.set(f"Настройки сохранены: {path}")
             return True
         except (OSError, ValueError) as e:
@@ -188,7 +230,7 @@ class App(tk.Tk):
             self.update_count()
 
     def update_count(self):
-        self.count.set(f"{len(self.desc.get('1.0','end-1c'))} символов | цель: 2000")
+        self.count.set(f"{len(self.desc.get('1.0','end-1c'))} символов | цель: {self.target_length.get()}")
 
     def allow_leave(self):
         return not self.busy and (not self.dirty or messagebox.askyesno("Несохраненные изменения","Отбросить несохраненные изменения?"))
@@ -313,7 +355,7 @@ class App(tk.Tk):
     def set_busy(self,value):
         self.busy=value
         state="disabled" if value else "normal"
-        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn):
+        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.length_entry):
             w.configure(state=state)
         self.desc.configure(state=state)
         self.topic.configure(state=state)
@@ -325,17 +367,25 @@ class App(tk.Tk):
         topic=self.topic.get("1.0","end-1c").strip()
         model=self.model.get().strip()
         url=self.ollama.get().strip()
+        try:
+            target_length=int(self.target_length.get())
+            if not 100 <= target_length <= 12000: raise ValueError()
+        except ValueError:
+            messagebox.showwarning("Генерация","Укажите длину от 100 до 12000 символов.")
+            return
+        system_prompt=self.default_prompt
         if not title or not topic or not model or not url:
             messagebox.showwarning("Генерация","Заполните название, тему, модель и адрес Ollama")
             return
         if self.desc.get("1.0","end-1c").strip() and not messagebox.askyesno("Генерация","Заменить текущий текст в редакторе?"):
             return
+        if not self.persist_settings(quiet=True): return
         self.previous_text=self.desc.get("1.0","end-1c")
         self.previous_dirty=self.dirty
         self.set_busy(True)
         def task():
             try:
-                result=generate(url,model,title,topic,lambda k,v:self.events.put((k,v)))
+                result=generate(url,model,title,topic,lambda k,v:self.events.put((k,v)),system_prompt,target_length)
                 self.events.put(("result",result))
             except Exception as e:
                 self.events.put(("error",str(e)))
