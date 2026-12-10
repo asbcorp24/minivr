@@ -37,6 +37,8 @@ class App(tk.Tk):
         self.ollama = tk.StringVar(value=cfg.get("ollama","http://127.0.0.1:11434"))
         self.model = tk.StringVar(value=cfg.get("model",MODEL))
         self.default_prompt = cfg.get("default_prompt", SYSTEM).strip() or SYSTEM
+        self.search_key = tk.StringVar(value=cfg.get("vision_search_api_key",""))
+        self.search_folder = tk.StringVar(value=cfg.get("vision_search_folder_id","b1gveqvh0ktms1vf7r6s"))
         self.vision_key = tk.StringVar(value=cfg.get("vision_api_key", ""))
         self.vision_folder = tk.StringVar(value=cfg.get("vision_folder_id", "b1gveqvh0ktms1vf7r6s"))
         self.target_length = tk.StringVar(value=cfg.get("target_length", "2000"))
@@ -128,6 +130,8 @@ class App(tk.Tk):
         self.vision_btn.pack(side="left")
         self.vision_settings_btn=ttk.Button(vision_row,text="Настройки Yandex Vision…",command=self.edit_vision_settings)
         self.vision_settings_btn.pack(side="left",padx=5)
+        self.place_btn=ttk.Button(vision_row,text="Определить место по фото",command=lambda:self.recognize_image(True))
+        self.place_btn.pack(side="left",padx=5)
         self.vision_source=None
         self.auto_topic_btn=ttk.Checkbutton(right,text="Тема автоматически из названия + description",variable=self.auto_topic,command=self.refresh_topic)
         self.auto_topic_btn.pack(anchor="w")
@@ -466,7 +470,7 @@ class App(tk.Tk):
     def set_busy(self,value):
         self.busy=value
         state="disabled" if value else "normal"
-        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.vision_btn,self.vision_settings_btn,self.length_entry,self.batch_btn,self.batch_save_btn,self.auto_topic_btn,self.autosave_btn,self.select_all_btn,self.select_none_btn):
+        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.vision_btn,self.vision_settings_btn,self.place_btn,self.length_entry,self.batch_btn,self.batch_save_btn,self.auto_topic_btn,self.autosave_btn,self.select_all_btn,self.select_none_btn):
             w.configure(state=state)
         self.desc.configure(state=state)
         self.topic.configure(state="disabled" if value or self.auto_topic.get() else "normal")
@@ -491,6 +495,13 @@ class App(tk.Tk):
         show=tk.BooleanVar(value=False)
         ttk.Checkbutton(frame,text="Показать ключ",variable=show,command=lambda:entry.configure(show="" if show.get() else "*")).grid(row=2,column=1,sticky="w")
         ttk.Label(frame,text="Ключ распознавания сохраняется отдельно от ключа SpeechKit.\nНастройки хранятся локально в JSON без шифрования.",wraplength=520).grid(row=3,column=0,columnspan=2,sticky="w",pady=8)
+        search_key=tk.StringVar(value=self.search_key.get())
+        search_folder=tk.StringVar(value=self.search_folder.get())
+        ttk.Label(frame,text="API-ключ Search API").grid(row=4,column=0,sticky="w",pady=5)
+        ttk.Entry(frame,textvariable=search_key,show="*",width=58).grid(row=4,column=1,sticky="ew",padx=5)
+        ttk.Label(frame,text="Folder ID поиска").grid(row=5,column=0,sticky="w",pady=5)
+        ttk.Entry(frame,textvariable=search_folder,width=58).grid(row=5,column=1,sticky="ew",padx=5)
+        ttk.Label(frame,text="Для поиска по фото нужен ключ с правами Search API.").grid(row=6,column=0,columnspan=2,sticky="w",pady=5)
         def copy_audio():
             try:
                 cfg=load_settings()
@@ -501,30 +512,37 @@ class App(tk.Tk):
         def apply():
             new_key,new_folder=key.get().strip(),folder.get().strip() or DEFAULT_FOLDER
             try:
-                save_settings(vision_api_key=new_key,vision_folder_id=new_folder)
+                save_settings(vision_api_key=new_key,vision_folder_id=new_folder,vision_search_api_key=search_key.get().strip(),vision_search_folder_id=search_folder.get().strip() or DEFAULT_FOLDER)
             except (OSError,ValueError):
                 messagebox.showerror("Yandex","Не удалось сохранить настройки.",parent=dialog);return
+            self.search_key.set(search_key.get().strip())
+            self.search_folder.set(search_folder.get().strip() or DEFAULT_FOLDER)
             self.vision_key.set(new_key)
             self.vision_folder.set(new_folder)
             self.status.set("Настройки Yandex Vision сохранены")
             dialog.destroy()
         buttons=ttk.Frame(frame)
-        buttons.grid(row=4,column=0,columnspan=2,sticky="ew")
+        buttons.grid(row=7,column=0,columnspan=2,sticky="ew")
         ttk.Button(buttons,text="Скопировать ключ озвучки",command=copy_audio).pack(side="left")
         ttk.Button(buttons,text="Отмена",command=dialog.destroy).pack(side="right",padx=4)
         ttk.Button(buttons,text="Сохранить",command=apply).pack(side="right")
         entry.focus_set()
 
-    def recognize_image(self):
+    def recognize_image(self, with_search=False):
         if self.busy or not self.session or self.current is None:return
-        from vision import DEFAULT_FOLDER, load_panorama_jpeg, recognize
+        from vision import DEFAULT_FOLDER, load_panorama_jpeg, recognize, search_similar
         key=self.vision_key.get().strip()
         folder=self.vision_folder.get().strip() or DEFAULT_FOLDER
         if not key:
             messagebox.showwarning("Yandex","Укажите отдельный API-ключ распознавания.")
             self.edit_vision_settings()
             return
-        if not messagebox.askyesno("Распознавание изображения","Отправить миниатюру выбранной панорамы в Yandex Cloud? Запрос может быть платным. Название и описание в редакторе будут заменены. На сайте ничего не изменится до сохранения."):return
+        search_key=self.search_key.get().strip()
+        search_folder=self.search_folder.get().strip() or DEFAULT_FOLDER
+        if with_search and not search_key:
+            messagebox.showwarning("Yandex Search","Укажите ключ Search API в настройках Yandex Vision.")
+            self.edit_vision_settings();return
+        if not messagebox.askyesno("Распознавание изображения",("Поиск похожих фото и распознавание (два потенциально платных запроса). " if with_search else "Отправить миниатюру в Yandex Cloud? Запрос может быть платным. ")+"Название и описание в редакторе будут заменены. На сайте ничего не изменится до сохранения."):return
         row=dict(next(r for r in self.rows if r["id"]==self.current))
         base=self.base
         self.set_busy(True)
@@ -532,10 +550,28 @@ class App(tk.Tk):
         def task():
             try:
                 jpeg=load_panorama_jpeg(base,row)
-                self.events.put(("vision_result",(row["id"],recognize(jpeg,key,folder))))
+                matches=None
+                if with_search:
+                    self.events.put(("status","Yandex Search: поиск похожих изображений…"))
+                    matches=search_similar(jpeg,search_key,search_folder)
+                    self.events.put(("status",f"Найдено источников: {len(matches)}. Определение места…"))
+                self.events.put(("vision_result",(row["id"],recognize(jpeg,key,folder,matches),matches)))
             except Exception as e:
                 self.events.put(("vision_error",str(e)))
         threading.Thread(target=task,daemon=True).start()
+
+    def show_search_matches(self,matches):
+        dialog=tk.Toplevel(self)
+        dialog.title("Источники определения места")
+        dialog.geometry("800x420")
+        box=tk.Text(dialog,wrap="word")
+        box.pack(fill="both",expand=True,padx=8,pady=8)
+        box.insert("end","Поисковые совпадения не подтверждают точное место автоматически. Проверьте источники.\n\n")
+        for i,m in enumerate(matches,1):
+            box.insert("end",f"{i}. {m['title']}\n{m['passage']}\n{m['url']}\n\n")
+        if not matches:box.insert("end","Совпадений нет. Использовано только визуальное распознавание.")
+        box.configure(state="disabled")
+        ttk.Button(dialog,text="Закрыть",command=dialog.destroy).pack(pady=5)
 
     def start(self):
         if self.current is None or self.busy:
@@ -626,7 +662,7 @@ class App(tk.Tk):
                     if self.batch_errors:messagebox.showwarning("Пакетная обработка","\n".join(self.batch_errors[:20]))
                 elif k=="vision_result":
                     self.set_busy(False)
-                    rid,(title,desc,prompt_tokens,completion_tokens)=v
+                    rid,(title,desc,prompt_tokens,completion_tokens),matches=v
                     if self.current==rid:
                         self.vision_source=desc
                         self.name.set(title)
@@ -634,6 +670,7 @@ class App(tk.Tk):
                         self.dirty=True
                         self.refresh_topic()
                         self.status.set(f"Распознано. Токены: {prompt_tokens or 0} / {completion_tokens or 0}. Проверьте и сохраните.")
+                        if matches is not None:self.show_search_matches(matches)
                 elif k=="vision_error":
                     self.set_busy(False)
                     self.status.set("Ошибка распознавания")
