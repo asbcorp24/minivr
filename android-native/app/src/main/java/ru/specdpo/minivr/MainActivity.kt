@@ -1114,18 +1114,33 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun showHeadsetProfiles() {
         val saved=headsetProfiles.all()
-        val options=listOf("Сканировать QR-код","Вставить ссылку QR","Ручная настройка","Без коррекции")+saved.map{it.name}
+        val options=listOf("Shinecon — выбрать модель","Сканировать QR-код","Вставить ссылку QR","Ручная настройка","Без коррекции")+saved.map{it.name}
         android.app.AlertDialog.Builder(this).setTitle("VR-очки").setItems(options.toTypedArray()){_,i->
             when(i){
-                0 -> openQrScanner()
-                1 -> {val edit=android.widget.EditText(this);edit.hint="https://…?p=…"
+                0 -> showShineconProfiles()
+                1 -> openQrScanner()
+                2 -> {val edit=android.widget.EditText(this);edit.hint="https://…?p=…"
                     android.app.AlertDialog.Builder(this).setTitle("Ссылка Cardboard").setView(edit)
                         .setPositiveButton("Импорт"){_,_->importHeadset(edit.text.toString())}.setNegativeButton("Отмена",null).show()}
-                2 -> editHeadset(headsetProfiles.active())
-                3 -> {headsetProfiles.select(CardboardProfile());renderer.cardboardProfile=headsetProfiles.active()}
-                else -> {headsetProfiles.select(saved[i-4]);renderer.cardboardProfile=saved[i-4]}
+                3 -> editHeadset(headsetProfiles.active())
+                4 -> {headsetProfiles.select(CardboardProfile());renderer.cardboardProfile=headsetProfiles.active()}
+                else -> {headsetProfiles.select(saved[i-5]);renderer.cardboardProfile=saved[i-5]}
             }
         }.setNegativeButton("Закрыть",null).show()
+    }
+
+    private fun showShineconProfiles(){
+        val saved=headsetProfiles.all().associateBy{it.name}
+        val presets=ShineconProfiles.all.map{saved[it.name]?:it}
+        android.app.AlertDialog.Builder(this).setTitle("Shinecon — модель очков")
+            .setItems(presets.map{it.name}.toTypedArray()){_,i->
+                val p=presets[i]
+                android.app.AlertDialog.Builder(this).setTitle(p.name)
+                    .setMessage("Начальный профиль, не заводская калибровка. Проверьте совмещение изображений и при необходимости настройте линзы под свой телефон.")
+                    .setPositiveButton("Выбрать"){_,_->headsetProfiles.select(p);renderer.cardboardProfile=p}
+                    .setNeutralButton("Настроить"){_,_->editHeadset(p)}
+                    .setNegativeButton("Отмена",null).show()
+            }.setNegativeButton("Назад"){_,_->showHeadsetProfiles()}.show()
     }
 
     private fun openQrScanner(){
@@ -1147,6 +1162,8 @@ class MainActivity : Activity(), SensorEventListener {
         thread(name="Cardboard-QR"){
             val result=runCatching {
                 var url=raw.trim()
+                if(url.startsWith("wwgc.page.link/"))url="https://"+url
+                if(android.net.Uri.parse(url).host?.endsWith(".page.link")==true)error("Ссылка Google устарела. Выберите модель в разделе Shinecon или настройте оптику вручную.")
                 repeat(5){
                     val uri=android.net.Uri.parse(url)
                     if(uri.getQueryParameter("p")!=null)return@runCatching CardboardProfile.parseQr(url)
