@@ -45,6 +45,45 @@ function sqliteMigrationSnapshot(string $source,string $destination,bool $forceL
     finally{$db->exec('DETACH DATABASE source_db');}
 }
 
+
+/** Preserve additional columns from historical installations without guessing
+ * length limits or executing source-controlled SQL on MySQL. SQLite permits
+ * mixed storage classes; use a binary column if any BLOB is present, and
+ * reject mixed BLOB/non-BLOB values rather than silently changing their type.
+ * Legacy columns are nullable so current application inserts still work.
+ */
+function mysqlPreserveLegacyColumns(PDO $source,PDO $target,string $table,callable $report):void {
+    $quote=static function(string $name):string{
+        if(!preg_match('/^[a-z_0-9]{1,64}$/Di',$name))throw new RuntimeException('Unsupported legacy identifier: '.$name);
+        return chr(96).$name.chr(96);
+    };
+    $t=$quote($table);
+    $existing=array_column($target->query('SHOW COLUMNS FROM '.$t)->fetchAll(),'Field');
+    foreach($source->query('PRAGMA table_info('.$t.')')->fetchAll() as $column){
+        $name=$column['name'];
+        if(in_array($name,$existing,true))continue;
+        $c=$quote($name);
+        if(in_array(strtolower($name),array_map('strtolower',$existing),true))throw new RuntimeException('Case-conflicting legacy column: '.$table.'.'.$name);
+        if((int)$column['pk']!==0)throw new RuntimeException('Unsupported additional primary key column: '.$table.'.'.$name);
+        $types=$source->query('SELECT DISTINCT typeof('.$c.') FROM '.$t.' WHERE '.$c.' IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN);
+        if(in_array('blob',$types,true)){
+            if(count($types)>1)throw new RuntimeException('Mixed binary and non-binary legacy data: '.$table.'.'.$name);
+            $type='LONGBLOB';
+        }elseif($types===['integer']){
+            $type='BIGINT';
+        }elseif($types===['real']){
+            $type='DOUBLE';
+        }else{
+            // Text (including empty columns and mixed numeric/text values)
+            // is retained without truncation; no unsupported TEXT DEFAULT.
+            $type='LONGTEXT';
+        }
+        $target->exec('ALTER TABLE '.$t.' ADD COLUMN '.$c.' '.$type.' NULL');
+        $existing[]=$name;
+        $report('Preserving legacy column '.$table.'.'.$name.' ('.$type.')');
+    }
+}
+
 /** Copy a stable, independently upgraded SQLite snapshot to an empty MySQL database. */
 function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=null):array {
     if(!is_file($source)||!is_readable($source))throw new RuntimeException('SQLite source not found');
@@ -77,6 +116,11 @@ function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=nul
         foreach(array_merge($tables,['minivr_schema']) as $table){
             if((int)$target->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()!==0)
                 throw new RuntimeException('Target already contains data: '.$table.'; refusing to overwrite');
+        }
+        // DDL implicitly commits on MySQL. Extend only a verified empty
+        // target, before beginning the all-or-nothing data transaction.
+        foreach($tables as $table){
+            if(in_array($table,$sourceTables,true))mysqlPreserveLegacyColumns($sqlite,$target,$table,$report);
         }
         $sequences=dbTableExists($sqlite,'sqlite_sequence')?$sqlite->query('SELECT name,seq FROM sqlite_sequence')->fetchAll():[];
         foreach($sequences as $seq){
