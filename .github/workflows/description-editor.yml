@@ -14,5 +14,5 @@ jobs:
           python-version: '3.12'
       - working-directory: scripts/description-editor
         run: |
-          python -m unittest test_site_auth
+          python -m unittest test_site_auth test_description_generation
           python -m compileall -q .
