@@ -6,6 +6,7 @@
  <uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false"/>
  <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
  <application android:label="MiniVR" android:icon="@drawable/ic_minivr" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false" android:allowBackup="false">
+  <activity android:name=".CardboardQrActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden"/>
   <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="unspecified"
       android:configChanges="orientation|screenSize|keyboardHidden">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
