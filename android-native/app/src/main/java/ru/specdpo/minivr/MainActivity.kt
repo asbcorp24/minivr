@@ -308,7 +308,8 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        renderer.depthEnabled=stereoPrefs.getBoolean("enabled",true)
+        renderer.vrDepthEnabled=stereoPrefs.getBoolean("enabled",true)
+        renderer.depthEnabled=stereoPrefs.getBoolean("parallax_enabled",true)
         renderer.cardboardRaySteps=stereoPrefs.getInt("steps",12).coerceIn(8,32)
         renderer.cardboardStereoStrength=stereoPrefs.getFloat("strength",1f).coerceIn(0f,1.5f)
         window.statusBarColor = MiniVrStyle.background
@@ -858,7 +859,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         val depth = settings.optString("parallaxDepth").takeIf {
-            settings.optBoolean("parallaxEnabled") && it.isNotBlank() && it != "null"
+            it.isNotBlank() && it != "null"
         }
         if (depth != null) thread(name = "MiniVR-depth") {
             runCatching {
@@ -934,7 +935,12 @@ class MainActivity : Activity(), SensorEventListener {
                     .setMessage(sensorInfo() + "\n\nАктивный режим: " + (if (gyro) orientationSource else "выключен"))
                     .setPositiveButton("OK", null).show()
             },
-            option("Карта глубины (Ray Marching)",cardboardDepthLabel(),"3D","Просмотр",close=true){showCardboardDepth()},
+            option("Сферический параллакс", "Объём в обычном просмотре", "3D", "Просмотр",
+                enabled = { !renderer.cardboard && depthAvailable() }, active = { renderer.depthEnabled }, toggle = true) {
+                renderer.depthEnabled = !renderer.depthEnabled
+                stereoPrefs.edit().putBoolean("parallax_enabled",renderer.depthEnabled).apply()
+            },
+            option("Карта глубины VR (Ray Marching)",cardboardDepthLabel(),"VR","Просмотр",close=true){showCardboardDepth()},
             option("Графические эффекты", "Вода, частицы, освещение", "FX", "Просмотр",
                 active = { renderer.effectsEnabled }, toggle = true) {
                 renderer.effectsEnabled = !renderer.effectsEnabled
@@ -1120,7 +1126,7 @@ class MainActivity : Activity(), SensorEventListener {
         baseline = null
     }
 
-    private fun cardboardDepthLabel()=if(renderer.depthEnabled)"Включено · Ray Marching" else "Выключено"
+    private fun cardboardDepthLabel()=if(renderer.vrDepthEnabled)"Включено · Ray Marching" else "Выключено"
     private fun showCardboardControls(){
         android.app.AlertDialog.Builder(this).setTitle("Cardboard VR")
             .setItems(arrayOf("Объём: "+cardboardDepthLabel(),"Оптика: "+headsetProfiles.active().name)){_,i->
@@ -1129,10 +1135,10 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun showCardboardDepth(){
         val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8))}
-        val enabled=android.widget.CheckBox(this).apply{text="Включить объём по карте глубины";isChecked=renderer.depthEnabled}
+        val enabled=android.widget.CheckBox(this).apply{text="Включить объём по карте глубины";isChecked=renderer.vrDepthEnabled}
         content.addView(enabled)
         val info=TextView(this).apply{text=when{
-            !renderer.cardboardRaySupported->"GPU: Ray Marching недоступен, используется совместимый режим."
+            !renderer.cardboardRaySupported->"GPU: Ray Marching недоступен, используется обычное стерео без объёма по карте глубины."
             !renderer.cardboardHasDepth->"Для объёма нужна загруженная карта глубины моно-панорамы 360°."
             else->"Карта глубины загружена. Начните с низкого качества и небольшой силы."
         }}
@@ -1148,8 +1154,8 @@ class MainActivity : Activity(), SensorEventListener {
                 })
             })
         }
-        fun persist(){stereoPrefs.edit().putBoolean("enabled",renderer.depthEnabled).putInt("steps",renderer.cardboardRaySteps).putFloat("strength",renderer.cardboardStereoStrength).apply();surface.requestRender()}
-        enabled.setOnCheckedChangeListener{_,checked->renderer.depthEnabled=checked;persist()}
+        fun persist(){stereoPrefs.edit().putBoolean("enabled",renderer.vrDepthEnabled).putInt("steps",renderer.cardboardRaySteps).putFloat("strength",renderer.cardboardStereoStrength).apply();surface.requestRender()}
+        enabled.setOnCheckedChangeListener{_,checked->renderer.vrDepthEnabled=checked;persist()}
         slider("Качество (шаги)",24,renderer.cardboardRaySteps-8,8){renderer.cardboardRaySteps=it+8;persist()}
         slider("Сила объёма, %",150,(renderer.cardboardStereoStrength*100).toInt()){renderer.cardboardStereoStrength=it/100f;persist()}
         val scroll=android.widget.ScrollView(this).apply{addView(content)}
