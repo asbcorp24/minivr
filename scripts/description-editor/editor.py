@@ -120,6 +120,9 @@ class App(tk.Tk):
         self.name_entry=ttk.Entry(right,textvariable=self.name)
         self.name_entry.pack(fill="x",pady=3)
         self.name.trace_add("write",lambda *_:self.mark_dirty())
+        self.vision_btn=ttk.Button(right,text="Распознать изображение ИИ (Yandex)",command=self.recognize_image)
+        self.vision_btn.pack(anchor="w",pady=3)
+        self.vision_source=None
         self.auto_topic_btn=ttk.Checkbutton(right,text="Тема автоматически из названия + description",variable=self.auto_topic,command=self.refresh_topic)
         self.auto_topic_btn.pack(anchor="w")
         ttk.Label(right,text="Тема и дополнительные пожелания (не сохраняются в БД)").pack(anchor="w")
@@ -269,6 +272,7 @@ class App(tk.Tk):
         self.rows=d["panoramas"]
         self.drafts.clear()
         self.current=None
+        self.vision_source=None
         self.dirty=False
         self.image_token+=1
         self.picture.configure(image="",text="Выберите панораму")
@@ -316,6 +320,7 @@ class App(tk.Tk):
             return
         r=next(x for x in self.rows if x["id"]==rid)
         self.current=rid
+        self.vision_source=None
         self.loading=True
         self.name.set(r["title"])
         self.desc.delete("1.0","end")
@@ -348,7 +353,7 @@ class App(tk.Tk):
         self.topic.configure(state="normal")
         if self.auto_topic.get():
             row=next((r for r in self.rows if r["id"]==self.current),None)
-            value=panorama_topic(self.name.get(),row["description"] if row else "", "",True)
+            value=panorama_topic(self.name.get(),self.vision_source if self.vision_source is not None else (row["description"] if row else ""), "",True)
             self.topic.delete("1.0","end")
             self.topic.insert("1.0",value)
             self.topic.configure(state="disabled")
@@ -455,17 +460,45 @@ class App(tk.Tk):
     def set_busy(self,value):
         self.busy=value
         state="disabled" if value else "normal"
-        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.length_entry,self.batch_btn,self.batch_save_btn,self.auto_topic_btn,self.autosave_btn,self.select_all_btn,self.select_none_btn):
+        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.vision_btn,self.length_entry,self.batch_btn,self.batch_save_btn,self.auto_topic_btn,self.autosave_btn,self.select_all_btn,self.select_none_btn):
             w.configure(state=state)
         self.desc.configure(state=state)
         self.topic.configure(state="disabled" if value or self.auto_topic.get() else "normal")
+
+    def recognize_image(self):
+        if self.busy or not self.session or self.current is None:return
+        from vision import DEFAULT_FOLDER, load_panorama_jpeg, recognize
+        try:
+            cfg=load_settings()
+        except (OSError,ValueError):
+            messagebox.showerror("Yandex","Не удалось прочитать настройки озвучки.");return
+        key=cfg.get("api_key","").strip()
+        folder=cfg.get("folder_id","").strip() or DEFAULT_FOLDER
+        child=getattr(self,"tour_audio",None)
+        if child is not None and child.winfo_exists():
+            key=child.key.get().strip()
+            folder=child.folder.get().strip() or DEFAULT_FOLDER
+        if not key:
+            messagebox.showwarning("Yandex","Укажите API-ключ в окне озвучивания экскурсий.");return
+        if not messagebox.askyesno("Распознавание изображения","Отправить миниатюру выбранной панорамы в Yandex Cloud? Запрос может быть платным. Название и описание в редакторе будут заменены. На сайте ничего не изменится до сохранения."):return
+        row=dict(next(r for r in self.rows if r["id"]==self.current))
+        base=self.base
+        self.set_busy(True)
+        self.status.set("Yandex: распознавание миниатюры…")
+        def task():
+            try:
+                jpeg=load_panorama_jpeg(base,row)
+                self.events.put(("vision_result",(row["id"],recognize(jpeg,key,folder))))
+            except Exception as e:
+                self.events.put(("vision_error",str(e)))
+        threading.Thread(target=task,daemon=True).start()
 
     def start(self):
         if self.current is None or self.busy:
             return
         title=self.name.get().strip()
         old=next(r for r in self.rows if r["id"]==self.current)
-        topic=panorama_topic(title,old["description"],self.topic.get("1.0","end-1c"),self.auto_topic.get())
+        topic=panorama_topic(title,self.vision_source if self.vision_source is not None else old["description"],self.topic.get("1.0","end-1c"),self.auto_topic.get())
         model=self.model.get().strip()
         url=self.ollama.get().strip()
         try:
@@ -547,6 +580,20 @@ class App(tk.Tk):
                     if not self.batch_cancel.is_set():self.progress.configure(value=self.progress["maximum"])
                     self.status.set(f"{'Остановлено' if self.batch_cancel.is_set() else 'Готово'}: создано {generated}, сохранено {saved}, ошибок {failed}")
                     if self.batch_errors:messagebox.showwarning("Пакетная обработка","\n".join(self.batch_errors[:20]))
+                elif k=="vision_result":
+                    self.set_busy(False)
+                    rid,(title,desc,prompt_tokens,completion_tokens)=v
+                    if self.current==rid:
+                        self.vision_source=desc
+                        self.name.set(title)
+                        self.write_text(desc)
+                        self.dirty=True
+                        self.refresh_topic()
+                        self.status.set(f"Распознано. Токены: {prompt_tokens or 0} / {completion_tokens or 0}. Проверьте и сохраните.")
+                elif k=="vision_error":
+                    self.set_busy(False)
+                    self.status.set("Ошибка распознавания")
+                    messagebox.showerror("Yandex Vision",v)
                 elif k=="clear":
                     self.write_text("")
                 elif k=="chunk":
@@ -597,7 +644,9 @@ class App(tk.Tk):
     def saved(self,row):
         self.rows=[row if r["id"]==row["id"] else r for r in self.rows]
         self.drafts.pop(row["id"],None)
-        if self.current==row["id"]:self.dirty=False
+        if self.current==row["id"]:
+            self.dirty=False
+            self.vision_source=None
         if self.tree.exists(str(row["id"])):
             self.tree.item(str(row["id"]),values=(row["id"],row["title"],"Сохранено"))
         self.refresh_topic()
