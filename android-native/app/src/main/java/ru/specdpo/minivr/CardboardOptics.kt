@@ -80,6 +80,7 @@ class CardboardOptics {
         fun u(name:String)=G.glGetUniformLocation(program,name)
         G.glUniform1i(u("image"),0);G.glUniform2f(u("coeff"),p.k1,p.k2);G.glUniform1f(u("scale"),p.scale)
         val pos=G.glGetAttribLocation(program,"position");quad.position(0)
+        G.glBindBuffer(G.GL_ARRAY_BUFFER,0)
         G.glVertexAttribPointer(pos,2,G.GL_FLOAT,false,0,quad);G.glEnableVertexAttribArray(pos)
         val sy=2f*tan(Math.toRadians(p.fov/2.0)).toFloat()
         for(eye in 0..1){
