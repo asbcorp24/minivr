@@ -79,3 +79,20 @@
 #minivr-mobile-tour-map{font-size:21px!important;color:#86eeff}
 .cardboard #minivr-tour-geo-map,.xr-presenting #minivr-tour-geo-map{display:none!important}
 @media(max-width:767px){.minivr-tour-geo-panel{padding:12px;gap:8px;max-height:calc(100dvh - 20px)}.minivr-tour-geo-frame{height:min(46dvh,310px);min-height:160px}.minivr-tour-geo-header strong{font-size:16px}#minivr-mobile-tour-map{width:33px!important;min-width:33px!important}}
+
+/* Independent compact restore control; keep it outside the hidden controls. */
+#minivr-interface-toggle{position:fixed;z-index:10003;left:calc(env(safe-area-inset-left,0px) + 12px);bottom:calc(env(safe-area-inset-bottom,0px) + 12px);width:36px;height:36px;padding:0;display:grid;place-items:center;border-radius:9px;background:#061b29ba;color:#d5faff;font:22px/1 system-ui;cursor:pointer;touch-action:manipulation}
+#minivr-interface-toggle:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.minivr-interface-hidden #minivr-interface-toggle{opacity:.72}
+body.minivr-interface-hidden :is(#top,#controls,#viewer-help,#music-player,#minivr-tour-rail,#minivr-mobile-tour-nav,#minivr-guided-points,#minivr-install-button,#minivr-viewer-quality,#minivr-parallax-quality,#minivr-gyro-diagnostic,#mobile-motion-parallax,#minivr-effects-diagnostics){display:none!important}
+#mobile-motion-parallax,.cardboard #minivr-interface-toggle,.xr-presenting #minivr-interface-toggle,.classroom-hidden #minivr-interface-toggle{display:none!important}
+.cardboard #minivr-viewer-quality,.xr-presenting #minivr-viewer-quality,.classroom-hidden #minivr-viewer-quality{display:none!important}
+@media(max-width:767px){
+ #minivr-interface-toggle{left:calc(env(safe-area-inset-left,0px) + 10px);bottom:calc(env(safe-area-inset-bottom,0px) + 64px)}
+ .minivr-interface-hidden #minivr-interface-toggle{bottom:calc(env(safe-area-inset-bottom,0px) + 10px)}
+ #minivr-viewer-quality{bottom:calc(env(safe-area-inset-bottom,0px) + 118px)!important;font-size:11px!important;max-width:150px!important}
+}
+@media(pointer:coarse) and (orientation:landscape){
+ #minivr-interface-toggle{bottom:calc(env(safe-area-inset-bottom,0px) + 64px)}
+ .minivr-interface-hidden #minivr-interface-toggle{bottom:calc(env(safe-area-inset-bottom,0px) + 10px)}
+}
