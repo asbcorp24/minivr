@@ -4,7 +4,7 @@ require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 require_once __DIR__.'/../../src/db.php';
 if (empty($_SESSION['admin'])) { header('Location: /admin/'); exit; }
 $db=db();
-$db->exec("CREATE TABLE IF NOT EXISTS music_tracks (id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,artist TEXT NOT NULL DEFAULT '',file_path TEXT NOT NULL,sort_order INTEGER NOT NULL DEFAULT 0,is_active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+if(!dbIsMysql($db))$db->exec("CREATE TABLE IF NOT EXISTS music_tracks (id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,artist TEXT NOT NULL DEFAULT '',file_path TEXT NOT NULL,sort_order INTEGER NOT NULL DEFAULT 0,is_active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
 $token=$_SESSION['music_csrf']??=bin2hex(random_bytes(24));
 $error='';
 if ($_SERVER['REQUEST_METHOD']==='POST') {
