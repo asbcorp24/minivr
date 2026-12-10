@@ -12,11 +12,11 @@ try {
         if($raw===false||strlen($raw)>8192)throw new InvalidArgumentException('Неверный запрос.');
         $in=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
         if(!is_array($in)||!is_string($in['username']??null)||!is_string($in['password']??null))throw new InvalidArgumentException('Введите логин и пароль.');
-        unset($_SERVER['HTTP_AUTHORIZATION']);
+        authClearBearer();
         if(!authLogin(trim($in['username']),$in['password'])){http_response_code(401);echo json_encode(['error'=>'Неверный логин или пароль либо превышено число попыток.'],JSON_UNESCAPED_UNICODE);exit;}
     }elseif($action==='logout'){
         if($method!=='POST'){http_response_code(405);exit;}
-        $db=dbConnection();$token=$_SERVER['HTTP_AUTHORIZATION']??'';
+        $db=dbConnection();$token=authBearerHeader();
         if(preg_match('/^Bearer ([a-f0-9]{64})$/D',$token,$m)){
             groupQuery($db,'DELETE FROM student_tokens WHERE token_hash=?',[hash('sha256',$m[1])]);
         }else{http_response_code(401);exit;}
@@ -24,7 +24,7 @@ try {
     }elseif($action!=='groups'||$method!=='GET'){http_response_code(405);exit;}
     $db=$action==='login'?db():dbConnection();
     $u=authCurrent($db);
-    if(!$u){http_response_code(401);exit;}
+    if(!$u){http_response_code(401);echo json_encode(['error'=>'Сессия учащегося недоступна.','code'=>authBearerHeader()===''?'authorization_missing':'session_invalid'],JSON_UNESCAPED_UNICODE);exit;}
     if($u['role']!=='student'){
         if($action==='login')authLogout();
         http_response_code(403);echo json_encode(['error'=>'В приложении разрешён вход только учащимся.'],JSON_UNESCAPED_UNICODE);exit;

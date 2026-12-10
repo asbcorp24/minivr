@@ -180,8 +180,10 @@ class MainActivity : Activity(), SensorEventListener {
                         if(!foreground)return@runOnUiThread
                         result.onSuccess{applyLesson(it)}.onFailure{
                             stopVoice(false);audio.pause();classroomCover.visibility=View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
-                            if(it is StudentSession.Failure&&(it.code==401||it.code==403)){
-                                leaveClassroom();classroomCover.visibility=View.GONE;signedIn=false;student.forget();showStudentLogin()
+                            if(it is StudentSession.Failure&&it.sessionInvalid){
+                                leaveClassroom();classroomCover.visibility=View.GONE;signedIn=false;student.forget();notifyUser("Сессия завершена. Войдите через Группы.")
+                            }else if(it is StudentSession.Failure&&it.code==403){
+                                leaveClassroom();classroomCover.visibility=View.GONE;notifyUser("Группа недоступна. Выберите другую группу.")
                             }
                         }
                     }
@@ -497,7 +499,7 @@ class MainActivity : Activity(), SensorEventListener {
             val result=runCatching{student.groups()}
             runOnUiThread{
                 if(isDestroyed||isFinishing||epoch!=groupEpoch)return@runOnUiThread
-                result.onSuccess{presentGroups(it)}.onFailure{notifyUser("Нет связи с преподавателем");if(it is StudentSession.Failure&&(it.code==401||it.code==403)){leaveClassroom();signedIn=false;student.forget();showStudentLogin()}}
+                result.onSuccess{presentGroups(it)}.onFailure{notifyUser(if(it is StudentSession.Failure&&it.reason=="authorization_missing")"Сервер не получил токен авторизации" else it.message?:"Нет связи с преподавателем");if(it is StudentSession.Failure&&it.sessionInvalid){leaveClassroom();signedIn=false;student.forget();showStudentLogin()}}
             }
         }
     }

@@ -1,5 +1,7 @@
 Options -Indexes
 RewriteEngine On
+# Preserve bearer authorization through Apache CGI/FastCGI and internal rewrites.
+RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
 # If the browser explicitly requested /public/..., redirect once to the clean URL.
 # THE_REQUEST contains only the original HTTP request and is not changed by internal rewrites.

@@ -6,7 +6,7 @@ try{
     $db=dbConnection();
     // The classroom page initializes the schema before polling begins.
     // Do not run catalog migrations or schema DDL on every 750 ms poll.
-    $u=authCurrent($db);if(!$u){http_response_code(401);echo '{"error":"Войдите в систему."}';exit;}
+    $u=authCurrent($db);if(!$u){http_response_code(401);echo json_encode(['error'=>'Войдите в систему.','code'=>authBearerHeader()===''?'authorization_missing':'session_invalid'],JSON_UNESCAPED_UNICODE);exit;}
     $method=$_SERVER['REQUEST_METHOD'];$id=(int)($_GET['group']??0);
     if($method==='POST'){
         $token=$_SERVER['HTTP_X_CSRF_TOKEN']??'';
