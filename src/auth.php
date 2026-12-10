@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/db.php';
 
 function authSchema(PDO $db):void {
+    if(dbIsMysql($db))return;
     $db->exec("CREATE TABLE IF NOT EXISTS student_tokens (token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL,session_version INTEGER NOT NULL,created_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS student_tokens_user ON student_tokens(user_id);
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
