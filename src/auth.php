@@ -31,9 +31,18 @@ function authCsrf():string {authStart();return $_SESSION['auth_csrf']??=bin2hex(
 function authCheckCsrf():void {
     if(!is_string($_POST['csrf']??null)||!hash_equals(authCsrf(),$_POST['csrf'])){http_response_code(403);exit('Неверный защитный токен.');}
 }
+function authBearerHeader():string {
+    foreach(['HTTP_AUTHORIZATION','REDIRECT_HTTP_AUTHORIZATION','HTTP_X_MINIVR_AUTHORIZATION','REDIRECT_HTTP_X_MINIVR_AUTHORIZATION'] as $key){
+        if(isset($_SERVER[$key])&&is_string($_SERVER[$key])&&$_SERVER[$key]!=='')return $_SERVER[$key];
+    }
+    return '';
+}
+function authClearBearer():void {
+    foreach(['HTTP_AUTHORIZATION','REDIRECT_HTTP_AUTHORIZATION','HTTP_X_MINIVR_AUTHORIZATION','REDIRECT_HTTP_X_MINIVR_AUTHORIZATION'] as $key)unset($_SERVER[$key]);
+}
 function authCurrent(?PDO $connection=null):?array {
     // Native student tokens are read-only credentials, never web admin sessions.
-    $bearer=$_SERVER['HTTP_AUTHORIZATION']??'';
+    $bearer=authBearerHeader();
     if(in_array(basename($_SERVER['SCRIPT_NAME']??''),['student.php','group-lesson.php','classroom-voice.php'],true)&&str_starts_with($bearer,'Bearer ')){
         $token=substr($bearer,7);
         if(!preg_match('/^[a-f0-9]{64}$/D',$token))return null;
