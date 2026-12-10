@@ -6,8 +6,8 @@ if(!($_SESSION['admin']??false)){http_response_code(403);exit('Доступ за
 if(empty($_SESSION['ai_catalog_csrf']))$_SESSION['ai_catalog_csrf']=bin2hex(random_bytes(32));
 $csrf=$_SESSION['ai_catalog_csrf'];session_write_close();
 $db=db();
-$db->exec("CREATE TABLE IF NOT EXISTS panorama_ai_index(panorama_id INTEGER PRIMARY KEY,image TEXT NOT NULL,model TEXT NOT NULL,vectors TEXT NOT NULL,tags TEXT NOT NULL,category TEXT NOT NULL,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)");
-if(!in_array('scores',array_column($db->query('PRAGMA table_info(panorama_ai_index)')->fetchAll(),'name'),true))$db->exec("ALTER TABLE panorama_ai_index ADD COLUMN scores TEXT NOT NULL DEFAULT '[]'");
+if(!dbIsMysql($db))$db->exec("CREATE TABLE IF NOT EXISTS panorama_ai_index(panorama_id INTEGER PRIMARY KEY,image TEXT NOT NULL,model TEXT NOT NULL,vectors TEXT NOT NULL,tags TEXT NOT NULL,category TEXT NOT NULL,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+if(!dbIsMysql($db)&&!in_array('scores',array_column($db->query('PRAGMA table_info(panorama_ai_index)')->fetchAll(),'name'),true))$db->exec("ALTER TABLE panorama_ai_index ADD COLUMN scores TEXT NOT NULL DEFAULT '[]'");
 $db->exec("DELETE FROM panorama_ai_index WHERE NOT EXISTS(SELECT 1 FROM panoramas p WHERE p.id=panorama_id AND p.image=panorama_ai_index.image)");
 if(isset($_GET['api'])){
  header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');
