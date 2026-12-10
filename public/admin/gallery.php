@@ -7,7 +7,17 @@ require_once __DIR__.'/../../src/panorama-cleanup.php';
 require_once __DIR__.'/../../src/upload.php';
 require_once __DIR__.'/../../src/tiles.php';
 
-if (!($_SESSION['admin'] ?? false)) { header('Location:/admin/'); exit; }
+$ajaxSave=$_SERVER['REQUEST_METHOD']==='POST'&&($_POST['action']??'')==='save'&&($_POST['async']??'')==='1';
+function gallerySaveReply(array $payload,int $status=200):void {
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;
+}
+if (!($_SESSION['admin'] ?? false)) {
+    if($ajaxSave)gallerySaveReply(['ok'=>false,'error'=>'Сеанс истёк. Войдите в админку повторно.'],403);
+    header('Location:/admin/'); exit;
+}
 if (empty($_SESSION['panorama_gallery_csrf'])) $_SESSION['panorama_gallery_csrf']=bin2hex(random_bytes(32));
 $db=db();
 $message='';
@@ -15,6 +25,7 @@ $error='';
 
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     if (!hash_equals($_SESSION['panorama_gallery_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        if($ajaxSave)gallerySaveReply(['ok'=>false,'error'=>'Неверный защитный токен. Обновите страницу после сохранения своих правок.'],403);
         http_response_code(403); exit('Неверный защитный токен');
     }
     $id=(int)($_POST['id'] ?? 0);
@@ -57,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     $find=$db->prepare('SELECT id,title,description,image,effects,projection,stereo FROM panoramas WHERE id=?');
     $find->execute([$id]);
     $current=$find->fetch();
-    if (!$current) { http_response_code(404); exit('Панорама не найдена'); }
+    if (!$current) { if($ajaxSave)gallerySaveReply(['ok'=>false,'error'=>'Панорама не найдена'],404); http_response_code(404); exit('Панорама не найдена'); }
 
     if ($action==='save') {
         $title=trim((string)($_POST['title'] ?? ''));
@@ -111,6 +122,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 }
                 $db->exec('DELETE FROM panorama_tags WHERE id NOT IN (SELECT tag_id FROM panorama_tag_map)');
                 $db->commit();
+                if($ajaxSave)gallerySaveReply(['ok'=>true,'id'=>$id,'title'=>$title,'description'=>$description,'tags'=>$tags,'effects'=>$effects]);
                 header('Location:/admin/gallery.php?id='.$id.'&saved=1'); exit;
             } catch(Throwable $e) {
                 if($db->inTransaction())$db->rollBack();
@@ -118,6 +130,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 $error='Не удалось сохранить панораму и её теги.';
             }
         }
+        if($ajaxSave)gallerySaveReply(['ok'=>false,'error'=>$error?:'Не удалось сохранить изменения.'],422);
+        $_GET['id']=$id;
     } elseif ($action==='replace_image') {
         $pending=null;
         $async=($_POST['async']??'')==='1';
@@ -408,7 +422,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <small>При включении просмотрщик разворачивает направление автоповорота у безопасной границы шва. Ручное управление сохраняется.</small>
 </fieldset>
 <div class="gallery-side" id="gallery-parallax-unavailable" hidden>Настройки параллакса доступны только для панорам 360° mono.</div>
-<div class="gallery-actions"><button type="submit">СОХРАНИТЬ ИЗМЕНЕНИЯ</button><a class="btn" id="gallery-view-link" href="/viewer.php?id=<?=(int)$selected['id']?>" target="_blank" rel="noopener">ОТКРЫТЬ ПРОСМОТР</a></div>
+<div class="gallery-actions"><button type="submit" id="gallery-save-button">СОХРАНИТЬ ИЗМЕНЕНИЯ</button><span id="gallery-save-status" role="status" aria-live="polite" style="color:#a6d2df"></span><a class="btn" id="gallery-view-link" href="/viewer.php?id=<?=(int)$selected['id']?>" target="_blank" rel="noopener">ОТКРЫТЬ ПРОСМОТР</a></div>
 </form>
 <div class="gallery-side"><small>ДЕЙСТВИЯ С ИЗОБРАЖЕНИЕМ</small><h3 id="gallery-delete-title"><?=galleryH((string)$selected['title'])?></h3>
 <p style="font-size:18px;font-weight:700;color:#baf8ff;margin:8px 0" id="gallery-resolution-detail">Разрешение оригинала: <?=!empty($selected['width'])&&!empty($selected['height'])?((int)$selected['width']).' × '.((int)$selected['height']).' px':'не определено'?></p><p id="gallery-format">Формат: <?=galleryH((string)$selected['projection'])?> · <?=galleryH((string)$selected['stereo'])?></p>
@@ -449,6 +463,8 @@ let galleryIndex=<?=$selectedIndex?>;
 const image=document.getElementById('gallery-image'),title=document.getElementById('gallery-title'),editTitle=document.getElementById('gallery-edit-title'),editDescription=document.getElementById('gallery-edit-description'),editTags=document.getElementById('gallery-edit-tags'),deleteTitle=document.getElementById('gallery-delete-title'),format=document.getElementById('gallery-format'),viewLink=document.getElementById('gallery-view-link'),deleteForm=document.getElementById('gallery-delete-form'),position=document.getElementById('gallery-position'),prev=document.getElementById('gallery-prev'),next=document.getElementById('gallery-next'),dots=document.getElementById('gallery-dots');
 const parallaxFieldset=document.getElementById('gallery-parallax-fieldset'),parallaxUnavailable=document.getElementById('gallery-parallax-unavailable'),depthPanel=document.querySelector('[data-depth-panel]'),depthStatus=depthPanel?.querySelector('[data-depth-status]'),depthSaved=depthPanel?.querySelector('[data-depth-saved]'),depthPreview=depthPanel?.querySelector('[data-depth-preview]'),depthDownload=depthPanel?.querySelector('[data-depth-download]');
 const form=document.querySelector('.gallery-form');
+const saveButton=document.getElementById('gallery-save-button'),saveStatus=document.getElementById('gallery-save-status');
+let saving=false;
 function setField(name,value){const el=form?.elements.namedItem(name);if(!el)return;if(el.type==='checkbox')el.checked=!!value;else el.value=value??'';if(el.type==='range'&&el.nextElementSibling?.tagName==='OUTPUT')el.nextElementSibling.textContent=el.value+'%';}
 function updateParallaxPanel(item){
  const supported=item.projection==='360'&&item.stereo==='mono';
@@ -473,7 +489,8 @@ function updateGalleryResolution(item){
  document.getElementById('gallery-resolution-detail').textContent='Разрешение оригинала: '+value;
 }
 function showGalleryItem(index,updateUrl=true){
- if(!galleryItems.length)return;
+ if(!galleryItems.length||saving)return;
+ saveStatus.textContent='';
  galleryIndex=(index+galleryItems.length)%galleryItems.length;
  const item=galleryItems[galleryIndex];
  updateGalleryResolution(item);
@@ -498,6 +515,27 @@ prev.addEventListener('click',()=>showGalleryItem(galleryIndex-1));next.addEvent
 document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,button'))return;if(e.key==='ArrowLeft')showGalleryItem(galleryIndex-1);if(e.key==='ArrowRight')showGalleryItem(galleryIndex+1);});
 let touchX=null;image.addEventListener('touchstart',e=>{touchX=e.changedTouches[0].clientX},{passive:true});image.addEventListener('touchend',e=>{if(touchX===null)return;const dx=e.changedTouches[0].clientX-touchX;if(Math.abs(dx)>45)showGalleryItem(galleryIndex+(dx<0?1:-1));touchX=null},{passive:true});
 showGalleryItem(galleryIndex,false);
+form.addEventListener('submit',async e=>{
+ e.preventDefault();
+ if(saving)return;
+ const item=galleryItems[galleryIndex],body=new FormData(form);
+ if(replacementJobs.some(j=>j.id===item.id&&['queued','upload','processing'].includes(j.state))){saveStatus.textContent='Дождитесь завершения замены изображения.';return;}
+ body.set('async','1');
+ saving=true;saveButton.disabled=true;saveStatus.textContent='Сохранение…';saveStatus.style.color='#a6d2df';
+ const controls=[...form.querySelectorAll('input:not([type=hidden]),textarea,select,button'),...deleteForm.querySelectorAll('button'),...replacementForm.querySelectorAll('input:not([type=hidden]),button')].map(el=>[el,el.disabled]);
+ controls.forEach(([el])=>el.disabled=true);
+ try{
+  const response=await fetch(form.action,{method:'POST',body,credentials:'same-origin',headers:{Accept:'application/json'}});
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data?.ok||Number(data.id)!==item.id)throw Error(data?.error||'Сайт не подтвердил сохранение (HTTP '+response.status+').');
+  Object.assign(item,{title:data.title,description:data.description,tags:data.tags,effects:data.effects});
+  title.textContent=item.title;deleteTitle.textContent=item.title;image.alt=item.title;
+  editTitle.value=item.title;editDescription.value=item.description;editTags.value=item.tags.join(', ');
+  if(dots.children[galleryIndex])dots.children[galleryIndex].title=item.title;
+  saveStatus.style.color='#a6f5d8';saveStatus.textContent='Изменения сохранены ✓';
+ }catch(error){saveStatus.style.color='#ffc2cb';saveStatus.textContent='Ошибка: '+error.message;}
+ finally{saving=false;controls.forEach(([el,wasDisabled])=>el.disabled=wasDisabled);saveButton.disabled=false;}
+});
 const replacementForm=document.getElementById('gallery-replace-form');
 const replacementJobs=[];let replacing=false;
 const replacementPanel=document.getElementById('replacement-queue');
@@ -539,7 +577,7 @@ replacementForm.addEventListener('submit',e=>{
  replacementJobs.push({id,title:item.title,filename:file.name,file,csrf:replacementForm.elements.namedItem('csrf').value,state:'queued',percent:0,error:''});
  replacementForm.reset();replacementForm.elements.namedItem('id').value=id;renderReplacementJobs();pumpReplacement();
 });
-window.addEventListener('beforeunload',e=>{if(replacing||replacementJobs.some(j=>j.state==='queued')){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(saving||replacing||replacementJobs.some(j=>j.state==='queued')){e.preventDefault();e.returnValue='';}});
 
 document.addEventListener('minivr:depth-saved',event=>{
  const detail=event.detail||{},item=galleryItems[galleryIndex];
