@@ -104,8 +104,10 @@ class NativeTileStreamer(
         thread(name = "MiniVR-tiles") {
             try {
                 var last: Region? = null
+                var contextRevision = renderer.contextRevision
                 while (active && !Thread.currentThread().isInterrupted) {
                     if (paused) { Thread.sleep(240L); continue }
+                    if(contextRevision!=renderer.contextRevision){contextRevision=renderer.contextRevision;last=null}
                     val next = region()
                     if (next != last && next.level != manifest.levels.minByOrNull { it.width }) {
                         val composed = Bitmap.createBitmap(ATLAS_SIZE, ATLAS_SIZE, Bitmap.Config.ARGB_8888)
