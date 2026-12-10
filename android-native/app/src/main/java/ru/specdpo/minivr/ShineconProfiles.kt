@@ -5,11 +5,12 @@ package ru.specdpo.minivr
  * Nominal IPD/focal length: https://www.shinecon.com/vr-glasses/hot-sales-shinecon-vr-headsets.html
  * Focal length is only a starting estimate for screen-to-lens distance.
  * Published total FOV is not a verified vertical FOV. Use conservative vertical
- * estimates and zero distortion until the user calibrates their own phone.
+ * estimates and zero radial distortion until the user calibrates their own phone.
+ * Physical lens centering and screen distance are enabled by default.
  */
 object ShineconProfiles {
     private fun group(models:String,distance:Float,fov:Float)=models.split(" ").map{
-        CardboardProfile("Shinecon "+it,lensMm=62f,screenMm=distance,fov=fov,physical=false)
+        CardboardProfile("Shinecon "+it,lensMm=62f,screenMm=distance,fov=fov,physical=true)
     }
     val all:List<CardboardProfile> = (
         group("G01 G02 G02ED G02EF",51f,85f)+
