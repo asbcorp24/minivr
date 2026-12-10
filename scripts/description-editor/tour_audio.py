@@ -74,6 +74,13 @@ class TourAudio(tk.Toplevel):
         self.generated_text=None
         self.generated_settings=None
         self.busy=False
+        self.batch_running=False
+        self.batch_cancel=threading.Event()
+        self.batch_events=queue.Queue()
+        self.batch_drafts={}
+        self.batch_autosave=tk.BooleanVar(value=cfg.get("audio_batch_autosave","0")=="1")
+        self.batch_missing=tk.BooleanVar(value=True)
+        self.batch_count=tk.StringVar(value="Выбрано: 0")
         self.events=queue.Queue()
         self.temp=tempfile.TemporaryDirectory(prefix="minivr_audio_")
         self.file=Path(self.temp.name)/"speech.ogg"
@@ -108,6 +115,23 @@ class TourAudio(tk.Toplevel):
         self.scenebox=ttk.Combobox(self,state="readonly")
         self.scenebox.pack(fill="x",padx=10)
         self.scenebox.bind("<<ComboboxSelected>>",self.choose_scene)
+        batch=ttk.LabelFrame(self,text="Пакетная озвучка",padding=5);batch.pack(fill="x",padx=10,pady=3)
+        row=ttk.Frame(batch);row.pack(fill="x")
+        self.batch_list=tk.Listbox(row,height=5,selectmode="extended",exportselection=False)
+        scroll=ttk.Scrollbar(row,command=self.batch_list.yview);scroll.pack(side="right",fill="y")
+        self.batch_list.configure(yscrollcommand=scroll.set);self.batch_list.pack(side="left",fill="both",expand=True)
+        self.batch_list.bind("<<ListboxSelect>>",lambda e:self.update_batch_count())
+        row=ttk.Frame(batch);row.pack(fill="x",pady=2)
+        self.all_btn=ttk.Button(row,text="Выбрать все",command=self.select_all_batch);self.all_btn.pack(side="left")
+        self.none_btn=ttk.Button(row,text="Снять",command=lambda:self.batch_list.selection_clear(0,"end"));self.none_btn.pack(side="left")
+        self.missing_btn=ttk.Checkbutton(row,text="Пропускать с аудио",variable=self.batch_missing);self.missing_btn.pack(side="left")
+        self.auto_btn=ttk.Checkbutton(row,text="Сразу на сайт",variable=self.batch_autosave);self.auto_btn.pack(side="left")
+        ttk.Label(row,textvariable=self.batch_count).pack(side="right")
+        row=ttk.Frame(batch);row.pack(fill="x")
+        self.batch_btn=ttk.Button(row,text="Озвучить выбранные",command=self.start_batch);self.batch_btn.pack(side="left")
+        self.batch_save_btn=ttk.Button(row,text="Отправить выбранные OGG",command=lambda:self.start_batch(True));self.batch_save_btn.pack(side="left",padx=4)
+        self.batch_stop_btn=ttk.Button(row,text="Остановить",command=self.stop_batch);self.batch_stop_btn.pack(side="right")
+        self.batch_progress=ttk.Progressbar(batch,mode="determinate");self.batch_progress.pack(fill="x",pady=2)
         self.picture=ttk.Label(self,text="Выберите панораму",anchor="center")
         self.picture.pack(fill="x",pady=4)
         ttk.Label(self,text="Текст аудиокомментария (можно менять)").pack(anchor="w",padx=10)
@@ -147,6 +171,9 @@ class TourAudio(tk.Toplevel):
         for w in (self.tourbox,self.scenebox):
             w.configure(state="disabled" if self.busy else "readonly")
         self.text.configure(state="disabled" if self.busy else "normal")
+        for w in (self.batch_list,self.all_btn,self.none_btn,self.missing_btn,self.auto_btn,self.batch_btn,self.batch_save_btn):
+            w.configure(state="normal" if self.scenes and not self.busy else "disabled")
+        self.batch_stop_btn.configure(state="normal" if self.batch_running else "disabled")
 
     def run(self,label,fn,done):
         if self.busy:return
@@ -157,6 +184,7 @@ class TourAudio(tk.Toplevel):
         threading.Thread(target=worker,daemon=True).start()
 
     def poll(self):
+        self.poll_batch()
         try:
             done,result,error=self.events.get_nowait()
             self.busy=False
@@ -179,7 +207,7 @@ class TourAudio(tk.Toplevel):
 
     def persist_settings(self, quiet=False):
         try:
-            path=save_settings(api_key=self.key.get(),folder_id=self.folder.get(),voice=self.voice.get(),role=self.role.get(),speed=self.speed.get(),site=self.site.get(),user=self.user.get(),password=self.password.get())
+            path=save_settings(api_key=self.key.get(),folder_id=self.folder.get(),voice=self.voice.get(),role=self.role.get(),speed=self.speed.get(),audio_batch_autosave="1" if self.batch_autosave.get() else "0",site=self.site.get(),user=self.user.get(),password=self.password.get())
             self.parent_app.site.set(self.site.get())
             self.parent_app.user.set(self.user.get())
             self.parent_app.password.set(self.password.get())
@@ -190,6 +218,7 @@ class TourAudio(tk.Toplevel):
             return False
 
     def connect_site(self):
+        if not self.confirm_discard_batch():return
         base=self.site.get().strip().rstrip("/")
         if not base.startswith("https://"):
             messagebox.showwarning("Сайт","Используйте HTTPS",parent=self);return
@@ -209,6 +238,7 @@ class TourAudio(tk.Toplevel):
             if self.session:self.session.close()
             self.session,d=v;self.base=base;self.csrf=d["csrf"]
             self.tours=d["tours"];self.scenes=[];self.scene=None;self.audio=None
+            self.batch_drafts.clear();self.refresh_batch_list()
             self.tourbox["values"]=[f'{x["id"]}: {x["title"]}' for x in self.tours]
             self.tourbox.set("");self.scenebox.set("");self.scenebox["values"]=[]
             self.status.set(f"Экскурсий: {len(self.tours)}")
@@ -217,14 +247,18 @@ class TourAudio(tk.Toplevel):
     def choose_tour(self,event=None):
         i=self.tourbox.current()
         if i<0:return
+        if not self.confirm_discard_batch():
+            self.tourbox.current(next((j for j,t in enumerate(self.tours) if t["id"]==getattr(self,"tour_id",None)),0));return
         tid=self.tours[i]["id"]
         self.stop();self.scene=None;self.audio=None
+        self.batch_drafts.clear();self.scenes=[];self.refresh_batch_list()
         self.scenebox.set("");self.scenebox["values"]=[]
         def work():
             return self.response(self.session.get(self.base+"/admin/desktop-tour-audio.php",params={"tour_id":tid},timeout=30,allow_redirects=False))
         def done(d):
             self.csrf=d["csrf"];self.scenes=d["scenes"];self.tour_id=tid
             self.scenebox["values"]=[f'{x["id"]}: {x["title"]}'+(" [есть аудио]" if x["scene_audio"] else "") for x in self.scenes]
+            self.refresh_batch_list()
             self.status.set(f"Панорам: {len(self.scenes)}")
         self.run("Загрузка сцен…",work,done)
 
@@ -234,6 +268,9 @@ class TourAudio(tk.Toplevel):
         self.stop();self.scene=self.scenes[i];self.audio=None
         self.text.delete("1.0","end")
         self.text.insert("1.0",self.scene.get("audio_description") or self.scene.get("description") or "")
+        draft=self.batch_drafts.get(self.scene["id"])
+        if draft:
+            self.audio=Path(draft[0]).read_bytes();self.generated_text=draft[1];self.generated_settings=draft[2]
         self.picture.configure(image="",text="Загрузка изображения…")
         scene=self.scene
         def work():
@@ -319,13 +356,131 @@ class TourAudio(tk.Toplevel):
         def done(d):
             if int(d["scene_id"])!=int(scene["id"]) or int(d["tour_id"])!=int(tid):raise RuntimeError("Сервер вернул другой ID")
             scene["scene_audio"]=d["scene_audio"]
+            self.refresh_batch_list()
             i=self.scenebox.current()
             self.scenebox["values"]=[f'{x["id"]}: {x["title"]}'+(" [есть аудио]" if x["scene_audio"] else "") for x in self.scenes]
             self.scenebox.current(i)
             self.status.set("Сохранено на сайте: "+d["scene_audio"])
         self.run("Отправка OGG на сайт…",work,done)
 
+    def confirm_discard_batch(self):
+        return not self.batch_drafts or messagebox.askyesno("Черновики OGG","Несохранённые пакетные OGG будут потеряны. Продолжить?",parent=self)
+
+    def update_batch_count(self):
+        self.batch_count.set(f"Выбрано: {len(self.batch_list.curselection())}")
+
+    def select_all_batch(self):
+        self.batch_list.selection_set(0,"end")
+        self.update_batch_count()
+
+    def refresh_batch_list(self):
+        selected=set(self.batch_list.curselection())
+        self.batch_list.configure(state="normal")
+        self.batch_list.delete(0,"end")
+        for i,scene in enumerate(self.scenes):
+            state=" [OGG готов]" if scene["id"] in self.batch_drafts else (" [есть аудио]" if scene.get("scene_audio") else "")
+            self.batch_list.insert("end",f'{scene["id"]}: {scene["title"]}'+state)
+            if i in selected:self.batch_list.selection_set(i)
+        self.update_batch_count()
+        if self.busy:self.batch_list.configure(state="disabled")
+
+    def stop_batch(self):
+        self.batch_cancel.set()
+        self.status.set("Остановка после текущего запроса…")
+
+    def start_batch(self, upload_only=False):
+        if self.busy or not self.session:return
+        rows=[dict(self.scenes[i]) for i in self.batch_list.curselection()]
+        if upload_only:
+            rows=[r for r in rows if r["id"] in self.batch_drafts]
+        elif self.batch_missing.get():
+            rows=[r for r in rows if not r.get("scene_audio")]
+        if not rows:
+            messagebox.showwarning("Озвучка","Нет выбранных сцен для обработки.",parent=self);return
+        key,folder=self.key.get().strip(),self.folder.get().strip()
+        settings=self.settings()
+        voice,role,speed=settings
+        if not upload_only:
+            try:
+                if not key or not voice or not 0.1<=float(speed)<=3:raise ValueError()
+            except ValueError:
+                messagebox.showwarning("SpeechKit","Укажите API-ключ, голос и скорость 0.1–3.0",parent=self);return
+        save_now=upload_only or self.batch_autosave.get()
+        msg=f"Обработать {len(rows)} сцен?"
+        if not upload_only:msg+="\nСинтез SpeechKit платный."
+        if save_now:msg+="\nСуществующие записи выбранных сцен могут быть заменены."
+        if not messagebox.askyesno("Пакетная озвучка",msg,parent=self):return
+        if not self.persist_settings(quiet=True):return
+        self.stop()
+        session,base,csrf,tid=self.session,self.base,self.csrf,self.tour_id
+        drafts=dict(self.batch_drafts)
+        self.batch_cancel.clear();self.batch_running=True;self.busy=True
+        self.batch_progress.configure(maximum=len(rows),value=0)
+        self.refresh()
+        def worker():
+            generated=saved=failed=0
+            errors=[]
+            for i,row in enumerate(rows,1):
+                if self.batch_cancel.is_set():break
+                rid=row["id"]
+                self.batch_events.put(("progress",(i,len(rows),row["title"])))
+                try:
+                    if upload_only:
+                        path,text,params=drafts[rid]
+                        audio=Path(path).read_bytes()
+                    else:
+                        text=(row.get("audio_description") or row.get("description") or "").strip()
+                        if not text or len(text)>5000:raise ValueError("Нет текста или превышен лимит 5000 символов")
+                        audio=synthesize_v3(text,key,folder,voice,role,speed)
+                        path=Path(self.temp.name)/f"scene-{rid}.ogg"
+                        path.write_bytes(audio)
+                        self.batch_events.put(("draft",(rid,(path,text,settings))))
+                        generated+=1
+                    if self.batch_cancel.is_set():break
+                    if save_now:
+                        d=self.response(session.post(base+"/admin/desktop-tour-audio.php",data={"csrf":csrf,"tour_id":tid,"scene_id":rid,"expected_audio":row.get("scene_audio") or ""},files={"audio":("speech.ogg",audio,"audio/ogg")},timeout=120,allow_redirects=False))
+                        if int(d["scene_id"])!=int(rid) or int(d["tour_id"])!=int(tid):raise RuntimeError("Сервер вернул другой ID")
+                        self.batch_events.put(("saved",(rid,d["scene_audio"])))
+                        saved+=1
+                except Exception as e:
+                    failed+=1
+                    errors.append(f'{rid}: {row["title"]}: {e}')
+                self.batch_events.put(("completed",i))
+            self.batch_events.put(("done",(generated,saved,failed,errors)))
+        threading.Thread(target=worker,daemon=True).start()
+
+    def poll_batch(self):
+        try:
+            while True:
+                kind,value=self.batch_events.get_nowait()
+                if kind=="progress":
+                    i,total,title=value
+                    self.status.set(f"{i}/{total}: {title}")
+                elif kind=="draft":
+                    rid,draft=value;self.batch_drafts[rid]=draft
+                    self.refresh_batch_list()
+                elif kind=="saved":
+                    rid,path=value
+                    for row in self.scenes:
+                        if row["id"]==rid:row["scene_audio"]=path
+                    self.batch_drafts.pop(rid,None)
+                    self.refresh_batch_list()
+                    i=self.scenebox.current()
+                    self.scenebox["values"]=[f'{x["id"]}: {x["title"]}'+(" [есть аудио]" if x["scene_audio"] else "") for x in self.scenes]
+                    if i>=0:self.scenebox.current(i)
+                elif kind=="completed":self.batch_progress.configure(value=value)
+                elif kind=="done":
+                    generated,saved,failed,errors=value
+                    self.batch_running=False;self.busy=False
+                    self.refresh()
+                    self.status.set(f"{'Остановлено' if self.batch_cancel.is_set() else 'Готово'}: создано {generated}, загружено {saved}, ошибок {failed}")
+                    if errors:messagebox.showwarning("Пакетная озвучка","\n".join(errors[:20]),parent=self)
+        except queue.Empty:pass
+
     def close(self):
+        if self.batch_running:
+            self.stop_batch();return
+        if not self.busy and not self.confirm_discard_batch():return
         if self.busy:
             messagebox.showinfo("MiniVR","Дождитесь окончания текущего запроса",parent=self);return
         if not self.persist_settings(quiet=True):
