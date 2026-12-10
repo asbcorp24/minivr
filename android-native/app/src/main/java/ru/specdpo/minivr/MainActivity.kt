@@ -313,6 +313,14 @@ class MainActivity : Activity(), SensorEventListener {
                 return true
             }
         })
+        renderer.onContextRestored={
+            val token=generation.get()
+            ui.post{
+                if(!isDestroyed&&!isFinishing&&token==generation.get()&&rotationReady){
+                    current?.let{loadDepthAndMasks(it,token)}
+                }
+            }
+        }
         surface = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setPreserveEGLContextOnPause(true)
@@ -924,8 +932,8 @@ class MainActivity : Activity(), SensorEventListener {
                 renderer.effectsEnabled = !renderer.effectsEnabled
             },
             option("VR-очки", headsetProfiles.active().name, "⚙", "Просмотр", close = true) { showHeadsetProfiles() },
-            option("Режим VR / SBS", "Два изображения для гарнитуры", "▣", "Просмотр",
-                active = { renderer.cardboard }, close = true, toggle = true) {
+            option("Cardboard VR / SBS", "Два изображения для гарнитуры", "▣", "Просмотр",
+                enabled = { current != null && rotationReady }, active = { renderer.cardboard }, close = true, toggle = true) {
                 setCardboard(!renderer.cardboard)
             },
             option("Приблизить", "Уменьшить угол обзора", "+", "Просмотр") {
@@ -1191,11 +1199,21 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun setCardboard(active: Boolean) {
+        if(active&&current==null){
+            Toast.makeText(this,"Сначала откройте панораму",Toast.LENGTH_SHORT).show()
+            return
+        }
         renderer.cardboardProfile=headsetProfiles.active()
         val dm=android.util.DisplayMetrics();windowManager.defaultDisplay.getRealMetrics(dm)
-        val a=dm.widthPixels/dm.xdpi*25.4f;val b=dm.heightPixels/dm.ydpi*25.4f
+        val xdpi=dm.xdpi.takeIf{it.isFinite()&&it>0f}?:dm.densityDpi.toFloat().coerceAtLeast(1f)
+        val ydpi=dm.ydpi.takeIf{it.isFinite()&&it>0f}?:dm.densityDpi.toFloat().coerceAtLeast(1f)
+        val a=dm.widthPixels/xdpi*25.4f;val b=dm.heightPixels/ydpi*25.4f
         renderer.screenWidthMm=maxOf(a,b);renderer.screenHeightMm=minOf(a,b)
         renderer.cardboard = active
+        window.decorView.systemUiVisibility=if(active)
+            (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+            else 0
+        surface.requestRender()
         requestedOrientation = if (active) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         topBar.visibility = if (active || (groupId!=0&&lessonState?.optBoolean("hide")==true)) View.GONE else View.VISIBLE
@@ -1318,6 +1336,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (gyro) setGyro(true)
     }
     override fun onDestroy() {
+        renderer.onContextRestored=null
         prefetchEpoch.incrementAndGet();prefetchWorker.shutdownNow();api.pinMedia(emptyList())
         foreground=false;groupEpoch++;ui.removeCallbacks(classroomPoll);stopVoice(true)
         generation.incrementAndGet()
