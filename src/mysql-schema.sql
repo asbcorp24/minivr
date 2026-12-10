@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS classroom_voice (
  token VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,mime VARCHAR(64) NOT NULL,created BIGINT NOT NULL,INDEX(group_id,lesson,id),INDEX(created)
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE IF NOT EXISTS app_downloads (
- platform VARCHAR(16) PRIMARY KEY CHECK(platform IN ('android','quest')),filename TEXT NOT NULL,version TEXT NOT NULL,notes LONGTEXT NOT NULL,
+ platform VARCHAR(16) PRIMARY KEY CHECK(platform IN ('android','android-tv','quest')),filename TEXT NOT NULL,version TEXT NOT NULL,notes LONGTEXT NOT NULL,
  bytes BIGINT NOT NULL,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE IF NOT EXISTS push_subscriptions (
