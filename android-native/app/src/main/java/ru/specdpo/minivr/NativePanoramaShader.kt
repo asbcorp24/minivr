@@ -327,4 +327,48 @@ object NativePanoramaShader {
             gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
         }
     """.trimIndent()
+    /** Optional GLES2 ray-march variant. Preserve the original shader as a GPU fallback. */
+    val rayMarchFragment = fragment.replace("uniform int depthFill;", """
+        uniform int depthFill;
+        uniform int stereoDepthMode;
+        uniform int raySteps;
+        uniform float eyeOffset;
+        uniform float stereoStrength;
+    """.trimIndent()).replace("vec3 shellInfo(vec2 uv) {", """
+        float radialDepth(vec3 point) {
+            float d=texture2D(depthMap,sourceUv(sphereUv(normalize(point)))).r;
+            d=mix(d,pow(clamp(d,0.0,1.0),0.55),depthParams.x);
+            return 1.0/mix(0.045,1.25,d*d);
+        }
+        vec2 marchDepth(vec3 ray,vec3 origin,vec2 originalUv) {
+            float b=dot(origin,ray), oo=dot(origin,origin);
+            float nearT=0.0;
+            float farT=0.0;
+            bool hit=false;
+            for(int i=0;i<=32;i++){
+                if(i>raySteps)break;
+                float radius=1.0/mix(1.25,0.045,float(i)/float(raySteps));
+                float t=-b+sqrt(max(0.0001,b*b+radius*radius-oo));
+                if(radius>=radialDepth(origin+ray*t)){farT=t;hit=true;break;}
+                nearT=t;
+            }
+            if(!hit)return originalUv;
+            for(int j=0;j<4;j++){
+                float t=(nearT+farT)*0.5;
+                vec3 point=origin+ray*t;
+                if(length(point)>=radialDepth(point))farT=t;else nearT=t;
+            }
+            return sphereUv(normalize(origin+ray*farT));
+        }
+        vec3 shellInfo(vec2 uv) {
+    """.trimIndent()).replace(
+        "if (hasDepth == 1 && shellCount > 0 && dot(parallaxOffset, parallaxOffset) > 0.000001) {",
+        """if (hasDepth == 1 && sourceStereo == 0 && stereoDepthMode == 2) {
+            vec3 origin=right*eyeOffset*stereoStrength;
+            origin+=(right*parallaxOffset.x+up*parallaxOffset.y)*0.025;
+            origin*=min(1.0,0.15/max(length(origin),0.0001));
+            uv=marchDepth(ray,origin,uv);
+        } else if (hasDepth == 1 && shellCount > 0 && dot(parallaxOffset, parallaxOffset) > 0.000001) {"""
+    )
+
 }
