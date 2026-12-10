@@ -79,7 +79,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private var offlineDownload=false
     private fun showOfflineTours(){
-        if(!signedIn||groupId!=0){notifyUser("Войдите как учащийся и завершите групповое занятие");return}
+        if(groupId!=0){notifyUser("Сначала завершите групповое занятие");return}
         val entries=api.offlineTours.entries()
         val labels=entries.map{it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
         android.app.AlertDialog.Builder(this).setTitle("Скачанные экскурсии")
@@ -177,7 +177,7 @@ class MainActivity : Activity(), SensorEventListener {
                         result.onSuccess{applyLesson(it)}.onFailure{
                             stopVoice(false);audio.pause();classroomCover.visibility=View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
                             if(it is StudentSession.Failure&&(it.code==401||it.code==403)){
-                                leaveClassroom();signedIn=false;student.forget();showStudentLogin()
+                                leaveClassroom();classroomCover.visibility=View.GONE;signedIn=false;student.forget();showStudentLogin()
                             }
                         }
                     }
@@ -439,23 +439,20 @@ class MainActivity : Activity(), SensorEventListener {
         classroomCover.addView(button("Выйти из аккаунта") { logoutStudent() })
         root.addView(classroomCover,FrameLayout.LayoutParams(-1,-1))
         setContentView(root)
-        restoreStudentLogin()
+        signedIn=student.hasLogin()
+        classroomCover.visibility=View.GONE
+        openCatalog()
     }
 
-    private fun restoreStudentLogin(){
-        if(!student.hasLogin()){showStudentLogin();return}
-        signedIn=true;classroomLabel.text="Восстановление входа…";showStudentGroups()
-    }
 
     private fun showStudentLogin(){
         if(isFinishing||isDestroyed)return
-        classroomCover.visibility=View.VISIBLE;classroomLabel.text="Вход учащегося"
         val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),0,dp(20),0)}
         val user=android.widget.EditText(this).apply{hint="Логин";isSingleLine=true}
         val pass=android.widget.EditText(this).apply{hint="Пароль";inputType=129;isSingleLine=true}
         form.addView(user);form.addView(pass)
         val dialog=android.app.AlertDialog.Builder(this).setTitle("MiniVR — учащийся").setView(form).setCancelable(false)
-            .setNegativeButton("Закрыть"){_,_->finish()}.setPositiveButton("Войти",null).create()
+            .setNegativeButton("Отмена",null).setPositiveButton("Войти",null).create()
         dialog.setOnShowListener{
             val login=dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
             login.setOnClickListener{
@@ -465,7 +462,7 @@ class MainActivity : Activity(), SensorEventListener {
                 thread(name="MiniVR-login"){
                     val result=runCatching{student.login(name,password)}
                     runOnUiThread{
-                        if(isDestroyed||isFinishing)return@runOnUiThread
+                        if(isDestroyed||isFinishing||!dialog.isShowing)return@runOnUiThread
                         login.isEnabled=true
                         result.onSuccess{signedIn=true;pass.text.clear();dialog.dismiss();presentGroups(it)}
                             .onFailure{pass.error=it.message?:"Ошибка входа"}
@@ -481,7 +478,7 @@ class MainActivity : Activity(), SensorEventListener {
             val result=runCatching{student.groups()}
             runOnUiThread{
                 if(isDestroyed||isFinishing||epoch!=groupEpoch)return@runOnUiThread
-                result.onSuccess{presentGroups(it)}.onFailure{classroomLabel.text="Нет связи. Доступны скачанные экскурсии";if(it is StudentSession.Failure&&(it.code==401||it.code==403)){leaveClassroom();signedIn=false;student.forget();showStudentLogin()}}
+                result.onSuccess{presentGroups(it)}.onFailure{notifyUser("Нет связи с преподавателем");if(it is StudentSession.Failure&&(it.code==401||it.code==403)){leaveClassroom();signedIn=false;student.forget();showStudentLogin()}}
             }
         }
     }
@@ -495,8 +492,8 @@ class MainActivity : Activity(), SensorEventListener {
         if(labels.isEmpty())classroomLabel.text="Вы пока не добавлены в учебную группу"
     }
     private fun logoutStudent(){
-        leaveClassroom();signedIn=false
-        thread(name="MiniVR-logout"){runCatching{student.logout()};runOnUiThread{showStudentLogin()}}
+        leaveClassroom();signedIn=false;classroomCover.visibility=View.GONE
+        thread(name="MiniVR-logout"){runCatching{student.logout()};runOnUiThread{openCatalog()}}
     }
     private fun joinClassroom(id:Int,name:String){
         leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false
@@ -660,7 +657,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun openCatalog() {
-        if(!signedIn||groupId!=0)return
+        if(groupId!=0)return
         api.offlinePlayback=false
         if (catalog.isEmpty()) loadCatalog() else showCatalogDialog()
     }
@@ -709,7 +706,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun openPanorama(id: Int, offline: Boolean = false) {
-        if(!signedIn||groupId!=0)return
+        if(groupId!=0)return
         api.offlinePlayback=false
         val token = generation.incrementAndGet()
         ui.removeCallbacks(nextScene)
@@ -730,7 +727,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun openTour(id: Int, saved:Boolean=false) {
-        if(!signedIn||groupId!=0)return
+        if(groupId!=0)return
         api.offlinePlayback=saved
         val token = generation.incrementAndGet()
         ui.removeCallbacks(nextScene)
@@ -1340,7 +1337,7 @@ class MainActivity : Activity(), SensorEventListener {
     @Deprecated("Use system Back navigation")
     override fun onBackPressed() {
         if (renderer.cardboard) setCardboard(false)
-        else if (groupId!=0) { leaveClassroom();showStudentGroups() }
+        else if (groupId!=0) { leaveClassroom();classroomCover.visibility=View.GONE;openCatalog() }
         else if (tour != null) { tour = null; index = -1; updateNavigationButtons(); openCatalog() }
         else super.onBackPressed()
     }

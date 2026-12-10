@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  * It deliberately reads only published entries returned by the existing MiniVR mobile API.
  */
 object QuestBridge {
-    @JvmStatic fun editorEnabled(context:Context):Boolean {cache(context);if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context) else {QuestClassroom.init(context);QuestClassroom.open(context)};return BuildConfig.DEPTH_EDITOR}
+    @JvmStatic fun editorEnabled(context:Context):Boolean {cache(context);if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context) else QuestClassroom.init(context);return BuildConfig.DEPTH_EDITOR}
     @JvmStatic fun editorUI(radius:Float,strength:Int,mode:Int,dirty:Boolean,panel:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.ui(radius,strength,mode,dirty,panel)}
     @JvmStatic fun editorReady(ready:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.markReady(ready)}
     @JvmStatic fun editorSave(w:Int,h:Int,pixels:ByteArray):Boolean=BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.save(w,h,pixels)
@@ -118,7 +118,7 @@ object QuestBridge {
     @Volatile private var classroomKey=""
     @Volatile private var classroomTarget:IntArray?=null
     private val classroomPreparing=java.util.concurrent.atomic.AtomicBoolean(false)
-    @JvmStatic fun classroomMode():Int=if(BuildConfig.DEPTH_EDITOR)0 else if(!QuestClassroom.signedIn)1 else if(QuestClassroom.group!=0)2 else 0
+    @JvmStatic fun classroomMode():Int=if(!BuildConfig.DEPTH_EDITOR&&QuestClassroom.group!=0&&QuestClassroom.signedIn)2 else 0
     @JvmStatic fun classroomTarget():IntArray {
         if(classroomMode()!=2){classroomKey="";classroomTarget=null;return intArrayOf()}
         val s=QuestClassroom.state?:return intArrayOf()
@@ -404,7 +404,6 @@ object QuestBridge {
         }
     }
     @JvmStatic fun requestMedia(context:Context,index:Int,scene:Int,tour:Boolean):Boolean {
-        if(!BuildConfig.DEPTH_EDITOR&&!QuestClassroom.signedIn)return false
         offlinePlayback=!BuildConfig.DEPTH_EDITOR&&offlineOnly&&tour&&QuestClassroom.group==0
         if(offlinePlayback&&offlineTours.entries().none{it.id==tourIds().getOrNull(index)&&it.complete})return false
         val token=synchronized(mediaLock){if(!mediaLoading.compareAndSet(false,true))return false;generation.incrementAndGet()}
@@ -834,7 +833,7 @@ object QuestBridge {
     private fun favoriteKey(tour:Boolean,id:Int)= "${if(tour)"t" else "p"}:$id"
     private fun showOfflineLibrary(context:Context){
         val activity=context as? android.app.Activity?:return
-        if(!QuestClassroom.signedIn||QuestClassroom.group!=0)return
+        if(QuestClassroom.group!=0)return
         cache(context)
         activity.runOnUiThread{
             val entries=offlineTours.entries()
@@ -966,7 +965,7 @@ object QuestBridge {
     }
     // Geometry metadata uses the same page and layout as the menu texture.
     @JvmStatic fun menuGeometry(selectedIndex:Int,isTour:Boolean):Int {
-        if(!BuildConfig.DEPTH_EDITOR&&(!QuestClassroom.signedIn||QuestClassroom.group!=0))return 0
+        if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0))return 0
         if(BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.panel)return 600
         if(BuildConfig.DEPTH_EDITOR)return 500+minOf(12,(visibleRows(false).size-(selectedIndex/12)*12).coerceAtLeast(0))
         if(extraPanel!=0)return (extraPanel+2)*100
@@ -994,7 +993,7 @@ object QuestBridge {
         val cyan=Color.rgb(83,221,239);val dark=Color.rgb(11,29,42);val active=Color.rgb(20,78,95)
         rect(0f,0f,1024f,512f,Color.argb(245,5,15,24))
         text("MINI VR",18f,28f,24f,cyan)
-        if(!BuildConfig.DEPTH_EDITOR&&(!QuestClassroom.signedIn||QuestClassroom.group!=0)){
+        if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0)){
             text("Учебная экскурсия",165f,28f,24f,cyan)
             text(QuestClassroom.status,40f,165f,30f,Color.WHITE,940f)
             text(preloadStatus,40f,210f,22f,cyan)
