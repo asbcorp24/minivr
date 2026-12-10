@@ -4,6 +4,7 @@ require_once __DIR__.'/../src/classroom-voice.php';
 require_once __DIR__.'/../src/mysql-migration.php';
 require_once __DIR__.'/../src/admin-panorama-list.php';
 require_once __DIR__.'/../src/app-downloads.php';
+require_once __DIR__.'/../src/gallery-save.php';
 function checkMysql(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);}
 $path=tempnam(sys_get_temp_dir(),'minivr-sqlite-');
 try{
@@ -84,6 +85,21 @@ try{
     checkMysql(lessonRead($db,11,1001)['status']==='running','Classroom transaction');
     $db->exec("INSERT OR IGNORE INTO panorama_tags(name) VALUES('Космос')");
     checkMysql((int)$db->query('SELECT COUNT(*) FROM panorama_tags')->fetchColumn()===1,'Duplicate insert');
+    $db->beginTransaction();
+    $db->prepare('UPDATE panoramas SET title=?,description=?,effects=? WHERE id=?')->execute(['Новое название','Описание','{}',17]);
+    $tags=galleryReplaceTags($db,17,['космос','Космос','Планета']);
+    $db->commit();
+    checkMysql(count($tags)===2&&in_array('Космос',$tags,true)&&in_array('Планета',$tags,true),'Gallery canonical Cyrillic tags');
+    checkMysql((int)$db->query('SELECT COUNT(*) FROM panorama_tag_map WHERE panorama_id=17')->fetchColumn()===2,'Gallery tag links');
+    $db->beginTransaction();
+    galleryReplaceTags($db,17,[]);
+    $db->rollBack();
+    checkMysql((int)$db->query('SELECT COUNT(*) FROM panorama_tag_map WHERE panorama_id=17')->fetchColumn()===2,'Gallery tag rollback');
+    $db->beginTransaction();
+    galleryReplaceTags($db,17,[]);
+    $db->commit();
+    checkMysql((int)$db->query('SELECT COUNT(*) FROM panorama_tags')->fetchColumn()===0,'Gallery remove unused tags');
+
     $db->exec("INSERT INTO panoramas(title,slug,image) VALUES('New','new','/uploads/new.jpg')");
     $newId=(int)$db->lastInsertId();
     checkMysql($newId>100,'Auto increment');
