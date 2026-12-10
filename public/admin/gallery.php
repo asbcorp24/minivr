@@ -525,7 +525,7 @@ form.addEventListener('submit',async e=>{
  const controls=[...form.querySelectorAll('input:not([type=hidden]),textarea,select,button'),...deleteForm.querySelectorAll('button'),...replacementForm.querySelectorAll('input:not([type=hidden]),button')].map(el=>[el,el.disabled]);
  controls.forEach(([el])=>el.disabled=true);
  try{
-  const response=await fetch(form.action,{method:'POST',body,credentials:'same-origin',headers:{Accept:'application/json'}});
+  const response=await fetch('/admin/gallery.php',{method:'POST',body,credentials:'same-origin',headers:{Accept:'application/json'}});
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data?.ok||Number(data.id)!==item.id)throw Error(data?.error||'Сайт не подтвердил сохранение (HTTP '+response.status+').');
   Object.assign(item,{title:data.title,description:data.description,tags:data.tags,effects:data.effects});
