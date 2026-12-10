@@ -104,7 +104,7 @@ function dbMysqlAllowAndroidTv(PDO $db):void {
     $rows=$db->query("SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE FROM information_schema.TABLE_CONSTRAINTS tc JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA=tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME=tc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA=DATABASE() AND tc.TABLE_NAME='app_downloads' AND tc.CONSTRAINT_TYPE='CHECK'")->fetchAll();
     foreach($rows as $row){
         $clause=strtolower($row['CHECK_CLAUSE']);
-        if(!str_contains($clause,'platform')||!str_contains($clause,"'android'")||!str_contains($clause,"'quest'")||str_contains($clause,"'android-tv'"))continue;
+        if(!str_contains($clause,'platform')||!str_contains($clause,'android')||!str_contains($clause,'quest')||str_contains($clause,'android-tv'))continue;
         $name=chr(96).str_replace(chr(96),chr(96).chr(96),$row['CONSTRAINT_NAME']).chr(96);
         $db->exec('ALTER TABLE app_downloads '.($maria?'DROP CONSTRAINT ':'DROP CHECK ').$name.", ADD CHECK (platform IN ('android','android-tv','quest'))");
     }
