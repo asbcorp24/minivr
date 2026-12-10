@@ -9,6 +9,7 @@ import io
 import base64
 import json
 import requests
+from request_log import request as logged_request, open_window
 from site_auth import login_admin
 from local_settings import load_settings, save_settings
 from PIL import Image, ImageTk
@@ -25,23 +26,28 @@ def synthesize_v3(text,key,folder,voice,role,speed):
     if folder:
         headers["x-folder-id"]=folder
     audio=bytearray()
-    with requests.post(SPEECHKIT_URL,headers=headers,json=payload,stream=True,timeout=180,allow_redirects=False) as r:
-        if r.status_code!=200:
-            raise RuntimeError(f"SpeechKit v3 HTTP {r.status_code}: {r.text[:500]}")
-        for line in r.iter_lines():
-            if not line:
-                continue
-            chunk=json.loads(line)
-            if chunk.get("error"):
-                raise RuntimeError("SpeechKit v3: "+str(chunk["error"])[:500])
-            result=chunk.get("result") or {}
-            data=(result.get("audioChunk") or {}).get("data")
-            if data:
-                audio.extend(base64.b64decode(data,validate=True))
-                if len(audio)>20*1024*1024:
-                    raise RuntimeError("Аудио превышает 20 МБ")
-    if not audio.startswith(b"OggS") or b"OpusHead" not in audio[:256]:
-        raise RuntimeError("Ответ не является OGG Opus")
+    with logged_request("SpeechKit",SPEECHKIT_URL,payload,(key,)) as report:
+        with requests.post(SPEECHKIT_URL,headers=headers,json=payload,stream=True,timeout=180,allow_redirects=False) as r:
+            report(r.status_code)
+            if r.status_code!=200:
+                report(r.status_code,r.text)
+                raise RuntimeError(f"SpeechKit v3 HTTP {r.status_code}: {r.text[:500]}")
+            for line in r.iter_lines():
+                if not line:
+                    continue
+                chunk=json.loads(line)
+                if chunk.get("error"):
+                    report(r.status_code,chunk)
+                    raise RuntimeError("SpeechKit v3: "+str(chunk["error"])[:500])
+                result=chunk.get("result") or {}
+                data=(result.get("audioChunk") or {}).get("data")
+                if data:
+                    audio.extend(base64.b64decode(data,validate=True))
+                    if len(audio)>20*1024*1024:
+                        raise RuntimeError("Аудио превышает 20 МБ")
+        if not audio.startswith(b"OggS") or b"OpusHead" not in audio[:256]:
+            raise RuntimeError("Ответ не является OGG Opus")
+        report(200,{"format":"OGG_OPUS","bytes":len(audio)})
     return bytes(audio)
 
 class TourAudio(tk.Toplevel):
@@ -86,6 +92,7 @@ class TourAudio(tk.Toplevel):
             self.after(100,self.connect_site)
 
     def build(self):
+        ttk.Button(self,text="Журнал запросов",command=lambda:open_window(self.parent_app)).pack(anchor="e",padx=10,pady=3)
         f=ttk.Frame(self,padding=10);f.pack(fill="x")
         f.columnconfigure(1,weight=1)
         for i,(label,var,secret) in enumerate([
