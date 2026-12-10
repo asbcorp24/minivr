@@ -5,7 +5,7 @@ require_once __DIR__.'/../src/push-config.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 $db=db();
-$db->exec("CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, subscription_json TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+if(!dbIsMysql($db))$db->exec("CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, subscription_json TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
 if($_SERVER['REQUEST_METHOD']==='GET'){
  $key=minivrPushConfig()['publicKey'];
  echo json_encode(['publicKey'=>$key],JSON_UNESCAPED_SLASHES);exit;

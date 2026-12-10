@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/teaching-groups.php';
 function lessonSchema(PDO $db):void{
+    if(dbIsMysql($db))return;
     groupsSchema($db);
     $db->exec("CREATE TABLE IF NOT EXISTS group_lessons(group_id INTEGER PRIMARY KEY, state TEXT NOT NULL)");
 }
@@ -37,7 +38,7 @@ function lessonDuration($value):int{
     return (int)$value;
 }
 function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
-    $db->exec('BEGIN IMMEDIATE');
+    dbBeginGroupWrite($db,$id);
     try{
         lessonAccess($db,$u,$id,true);
         $s=lessonRead($db,$id,$now);$cmd=$in['action']??'';
@@ -100,8 +101,8 @@ function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
         }
         $s['revision']++;
         groupQuery($db,'INSERT OR REPLACE INTO group_lessons(group_id,state) VALUES(?,?)',[$id,json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
-        $db->exec('COMMIT');return $s;
-    }catch(Throwable $e){$db->exec('ROLLBACK');throw $e;}
+        dbCommitGroupWrite($db);return $s;
+    }catch(Throwable $e){dbRollbackGroupWrite($db);throw $e;}
 }
 
 function lessonInkStroke($input):array{

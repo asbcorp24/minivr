@@ -1,0 +1,43 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../src/classroom-voice.php';
+require_once __DIR__.'/../src/mysql-migration.php';
+require_once __DIR__.'/../src/admin-panorama-list.php';
+function checkMysql(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);}
+$path=tempnam(sys_get_temp_dir(),'minivr-sqlite-');
+try{
+    $s=new PDO('sqlite:'.$path,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+    dbInitializeSqlite($s);lessonSchema($s);voiceSchema($s);
+    $s->exec("INSERT INTO panoramas(id,title,slug,image) VALUES(17,'ЮПИТЕР','jupiter','/uploads/jupiter.jpg')");
+    $s->exec("INSERT INTO tours(id,title,slug) VALUES(21,'Космос','space')");
+    $s->exec("INSERT INTO tour_scenes(id,tour_id,panorama_id,duration_seconds) VALUES(31,21,17,10)");
+    $s->exec("INSERT INTO panorama_tags(id,name) VALUES(9,'Космос')");
+    $s->exec("INSERT INTO panorama_tag_map VALUES(17,9)");
+    authCreateUser($s,'test_teacher','Учитель','test-password-123','teacher');
+    authCreateUser($s,'test_student','Ученик','test-password-123','student');
+    $s->exec("INSERT INTO teaching_groups(id,owner_id,name) VALUES(11,1,'10А')");
+    $s->exec("INSERT INTO teaching_members VALUES(11,2)");
+    $s->exec("INSERT INTO classroom_voice(group_id,lesson,token,mime,created) VALUES(11,'lesson','abcdef','audio/ogg',1790000000000)");
+    $s=null;$before=hash_file('sha256',$path);
+    $config=['host'=>getenv('MYSQL_HOST')?:'127.0.0.1','database'=>getenv('MYSQL_DATABASE')?:'minivr','user'=>getenv('MYSQL_USER')?:'minivr','password'=>getenv('MYSQL_PASSWORD')?:'test-password'];
+    $db=dbMysqlConnect($config,false);$counts=migrateSqliteToMysql($path,$db);
+    checkMysql($counts['panoramas']===1&&$counts['users']===2&&$counts['classroom_voice']===1,'Row counts');
+    checkMysql(hash_file('sha256',$path)===$before,'Source SQLite unchanged');
+    $db=dbMysqlConnect($config);
+    checkMysql(password_verify('test-password-123',$db->query("SELECT password_hash FROM users WHERE id=2")->fetchColumn()),'Password preserved');
+    checkMysql((int)$db->query('SELECT created FROM classroom_voice')->fetchColumn()===1790000000000,'Millisecond timestamp');
+    $r=adminPanoramaPage($db,['q'=>'юпитер','tag'=>9,'sort'=>'bytes_desc']);
+    checkMysql($r['total']===1&&(int)$r['items'][0]['id']===17,'Gallery search and file sorting');
+    $teacher=['id'=>1,'role'=>'teacher'];$student=['id'=>2,'role'=>'student'];
+    lessonAccess($db,$student,11);
+    $state=lessonCommand($db,$teacher,11,['action'=>'assign','tour'=>21],1000);
+    lessonCommand($db,$teacher,11,['action'=>'start','lesson'=>$state['lesson']],1000);
+    checkMysql(lessonRead($db,11,1001)['status']==='running','Classroom transaction');
+    $db->exec("INSERT OR IGNORE INTO panorama_tags(name) VALUES('Космос')");
+    checkMysql((int)$db->query('SELECT COUNT(*) FROM panorama_tags')->fetchColumn()===1,'Duplicate insert');
+    $db->exec("INSERT INTO panoramas(title,slug,image) VALUES('New','new','/uploads/new.jpg')");
+    checkMysql((int)$db->lastInsertId()>17,'Auto increment');
+    try{migrateSqliteToMysql($path,$db);throw new LogicException('Migration should reject nonempty target');}
+    catch(RuntimeException $e){checkMysql(str_contains($e->getMessage(),'already contains data'),'Reject overwrite');}
+    echo "MySQL migration and integration OK\n";
+}finally{@unlink($path);}

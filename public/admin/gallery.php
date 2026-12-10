@@ -194,7 +194,7 @@ if (isset($_GET['deleted'])) $message='Панорама удалена.';
 $panos=$db->query('SELECT id,title,description,image,preview,published,projection,stereo,effects FROM panoramas ORDER BY id DESC')->fetchAll();
 $tagRows=$db->query('SELECT m.panorama_id,t.name FROM panorama_tag_map m JOIN panorama_tags t ON t.id=m.tag_id ORDER BY t.name COLLATE NOCASE')->fetchAll();
 $aiByPanorama=[];
-if($db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='panorama_ai_index'")->fetchColumn()){
+if(dbTableExists($db,'panorama_ai_index')){
  foreach($db->query('SELECT a.panorama_id,a.category,a.tags FROM panorama_ai_index a JOIN panoramas p ON p.id=a.panorama_id AND p.image=a.image')->fetchAll() as $ai){
   $aiByPanorama[(int)$ai['panorama_id']]=['category'=>(string)$ai['category'],'tags'=>json_decode($ai['tags'],true)?:[]];
  }

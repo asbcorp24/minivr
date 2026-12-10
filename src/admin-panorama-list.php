@@ -22,7 +22,8 @@ function adminPanoramaPage(PDO $db,array $input):array {
         if(function_exists('mb_strtolower'))return mb_strtolower($s,'UTF-8');
         return strtolower(strtr($s,array_combine(preg_split('//u','АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ',-1,PREG_SPLIT_NO_EMPTY),preg_split('//u','абвгдеёжзийклмнопрстуфхцчшщъыьэюя',-1,PREG_SPLIT_NO_EMPTY))));
     };
-    $db->sqliteCreateFunction('minivr_fold',$fold,1);
+    $mysql=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+    if(!$mysql)$db->sqliteCreateFunction('minivr_fold',$fold,1);
     $cache=[];
     $info=static function($url)use(&$cache):array{
         $url=(string)$url;
@@ -38,11 +39,14 @@ function adminPanoramaPage(PDO $db,array $input):array {
         }
         return $cache[$url]=$out;
     };
-    foreach(['pixels','width','bytes'] as $field)$db->sqliteCreateFunction('minivr_'.$field,static fn($url)=>$info($url)[$field],1);
+    if(!$mysql)foreach(['pixels','width','bytes'] as $field)$db->sqliteCreateFunction('minivr_'.$field,static fn($url)=>$info($url)[$field],1);
     $sorts['name']='minivr_fold(p.title) ASC,p.id ASC';$sorts['name_desc']='minivr_fold(p.title) DESC,p.id DESC';
+    if($mysql){$sorts['name']='LOWER(p.title) COLLATE utf8mb4_unicode_ci ASC,p.id ASC';$sorts['name_desc']='LOWER(p.title) COLLATE utf8mb4_unicode_ci DESC,p.id DESC';}
+    $fileSort=$mysql&&preg_match('/^(resolution|width|bytes)_(asc|desc)$/D',$sort,$sortParts);
     $where=[];$args=[];
     if($q!==''){
         $where[]="(instr(minivr_fold(p.title),?)>0 OR instr(minivr_fold(p.slug),?)>0 OR instr(minivr_fold(COALESCE(p.description,'')),?)>0 OR EXISTS(SELECT 1 FROM panorama_tag_map m JOIN panorama_tags t ON t.id=m.tag_id WHERE m.panorama_id=p.id AND instr(minivr_fold(t.name),?)>0))";
+        if($mysql)$where[array_key_last($where)]=str_replace('minivr_fold(', 'LOWER(', $where[array_key_last($where)]);
         $needle=$fold($q);$args=array_merge($args,array_fill(0,4,$needle));
     }
     foreach(['published'=>$published,'projection'=>$projection,'stereo'=>$stereo] as $col=>$value)if($value!==''){$where[]='p.'.$col.'=?';$args[]=$col==='published'?(int)$value:$value;}
@@ -50,11 +54,24 @@ function adminPanoramaPage(PDO $db,array $input):array {
     $clause=$where?' WHERE '.implode(' AND ',$where):'';
     $stmt=$db->prepare('SELECT COUNT(*) FROM panoramas p'.$clause);$stmt->execute($args);$total=(int)$stmt->fetchColumn();
     $pages=max(1,(int)ceil($total/$limit));$page=min($pages,max(1,(int)$str('page','1')));$offset=($page-1)*$limit;
-    $stmt=$db->prepare("SELECT p.id,p.title,p.slug,p.image,p.published,p.projection,p.stereo,p.created_at,(SELECT group_concat(t.name,', ') FROM panorama_tags t JOIN panorama_tag_map m ON m.tag_id=t.id WHERE m.panorama_id=p.id) AS tags FROM panoramas p".$clause.' ORDER BY '.$sorts[$sort].' LIMIT '.(int)$limit.' OFFSET '.(int)$offset);
+    $tagAggregate=$mysql?"GROUP_CONCAT(t.name SEPARATOR ', ')":"group_concat(t.name,', ')";
+    $select="SELECT p.id,p.title,p.slug,p.image,p.published,p.projection,p.stereo,p.created_at,(SELECT $tagAggregate FROM panorama_tags t JOIN panorama_tag_map m ON m.tag_id=t.id WHERE m.panorama_id=p.id) AS tags FROM panoramas p".$clause;
+    $stmt=$db->prepare($select.' ORDER BY '.($fileSort?'p.id ASC':$sorts[$sort]).($fileSort?'':' LIMIT '.(int)$limit.' OFFSET '.(int)$offset));
     $stmt->execute($args);
+    $items=$stmt->fetchAll();
+    if($fileSort){
+        $field=$sortParts[1]==='resolution'?'pixels':$sortParts[1];$desc=$sortParts[2]==='desc';
+        usort($items,static function($a,$b)use($info,$field,$desc){
+            $x=$info($a['image'])[$field];$y=$info($b['image'])[$field];
+            if($x===null||$y===null){if($x!==$y)return $x===null?1:-1;}
+            elseif($x!==$y)return ($x<=>$y)*($desc?-1:1);
+            return (int)$a['id']<=>(int)$b['id'];
+        });
+        $items=array_slice($items,$offset,$limit);
+    }
     $params=compact('q','published','projection','stereo','tag','sort','limit','page');
-    return ['items'=>$stmt->fetchAll(),'total'=>$total,'pages'=>$pages,'page'=>$page,'limit'=>$limit,'offset'=>$offset,'params'=>$params,
-        'tags'=>$db->query('SELECT id,name FROM panorama_tags ORDER BY minivr_fold(name),id')->fetchAll(),
+    return ['items'=>$items,'total'=>$total,'pages'=>$pages,'page'=>$page,'limit'=>$limit,'offset'=>$offset,'params'=>$params,
+        'tags'=>$db->query('SELECT id,name FROM panorama_tags ORDER BY '.($mysql?'LOWER(name) COLLATE utf8mb4_unicode_ci':'minivr_fold(name)').',id')->fetchAll(),
         'all'=>(int)$db->query('SELECT COUNT(*) FROM panoramas')->fetchColumn(),
         'online'=>(int)$db->query('SELECT COUNT(*) FROM panoramas WHERE published=1')->fetchColumn()];
 }

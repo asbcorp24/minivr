@@ -10,7 +10,7 @@ if(!is_file($autoload)){fwrite(STDERR,"Install dependency: composer require mini
 require $autoload;
 $id=(int)($argv[1]??0);
 $db=db();
-$db->exec("CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, subscription_json TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+if(!dbIsMysql($db))$db->exec("CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, subscription_json TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
 $q=$db->prepare('SELECT id,title FROM panoramas WHERE id=? AND published=1');$q->execute([$id]);$p=$q->fetch();
 if(!$p){fwrite(STDERR,"Published panorama not found\n");exit(1);}
 $public=getenv('MINIVR_VAPID_PUBLIC_KEY');$private=getenv('MINIVR_VAPID_PRIVATE_KEY');$subject=getenv('MINIVR_VAPID_SUBJECT');

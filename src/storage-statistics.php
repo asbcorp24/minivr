@@ -9,9 +9,8 @@ function storageBytes(int $n): string {
     return number_format($n/1024,1,',',' ').' КБ';
 }
 function storageRows(PDO $db,string $table): array {
-    $q=$db->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
-    $q->execute([$table]); if(!$q->fetchColumn())return [];
-    return $db->query('SELECT * FROM "'.$table.'"')->fetchAll();
+    if(!preg_match('/^[a-z_0-9]+$/D',$table)||!dbTableExists($db,$table))return [];
+    return $db->query('SELECT * FROM '.$table)->fetchAll();
 }
 function storageUrl($value): ?string {
     if(!is_string($value)||!preg_match('~^/uploads/[a-zA-Z0-9_./-]+$~D',$value)||in_array('..',explode('/',$value),true))return null;

@@ -28,12 +28,12 @@ if($embedded){
     header('Cache-Control: private, no-store');
     header('Referrer-Policy: no-referrer');
 }
-$db=db();$db->exec("CREATE TABLE IF NOT EXISTS panorama_3d_objects(id INTEGER PRIMARY KEY AUTOINCREMENT,panorama_id INTEGER NOT NULL,name TEXT NOT NULL,file_url TEXT NOT NULL,format TEXT NOT NULL,settings TEXT NOT NULL DEFAULT '{}',sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+$db=db();if(!dbIsMysql($db))$db->exec("CREATE TABLE IF NOT EXISTS panorama_3d_objects(id INTEGER PRIMARY KEY AUTOINCREMENT,panorama_id INTEGER NOT NULL,name TEXT NOT NULL,file_url TEXT NOT NULL,format TEXT NOT NULL,settings TEXT NOT NULL DEFAULT '{}',sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
 $q=db()->prepare("SELECT * FROM panoramas WHERE id=?");$q->execute([$id]);$p=$q->fetch();
 if(!$p){http_response_code(404);exit('Asset not found');}
 $hotspots=[];$tourScenes=[];$currentIndex=-1;
 $objectQuery=$db->prepare('SELECT id,name,file_url,format,settings FROM panorama_3d_objects WHERE panorama_id=? ORDER BY sort_order,id');$objectQuery->execute([$id]);$panoramaObjects=array_map(static function($o){$settings=json_decode($o['settings']??'{}',true)?:[];return array_merge($settings,['id'=>(int)$o['id'],'name'=>$o['name'],'url'=>$o['file_url'],'format'=>$o['format']]);},$objectQuery->fetchAll());
-try{db()->exec('ALTER TABLE tour_scenes ADD COLUMN duration_seconds INTEGER DEFAULT NULL');}catch(Throwable $ignored){}
+
 if($tour&&$sceneId){
     $q=db()->prepare("SELECT h.*,ts.panorama_id target_panorama_id FROM hotspots h LEFT JOIN tour_scenes ts ON ts.id=h.target_scene_id WHERE h.scene_id=?");
     $q->execute([$sceneId]);$hotspots=$q->fetchAll();

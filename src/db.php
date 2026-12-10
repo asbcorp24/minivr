@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config.php';
+require_once __DIR__ . '/mysql-db.php';
 
 function dbConnection(): PDO
 {
@@ -10,6 +11,9 @@ function dbConnection(): PDO
     if ($db instanceof PDO) {
         return $db;
     }
+
+    $config=dbMysqlConfig();
+    if(($config['driver']??'sqlite')==='mysql')return $db=dbMysqlConnect($config);
 
     $dir = dirname(DB_PATH);
     if (!is_dir($dir)) {
@@ -35,7 +39,14 @@ function db(): PDO
 {
     static $initialized = false;
     $db = dbConnection();
-    if ($initialized) return $db;
+    if ($initialized || dbIsMysql($db)) return $db;
+    dbInitializeSqlite($db);
+    $initialized=true;
+    return $db;
+}
+
+function dbInitializeSqlite(PDO $db):void
+{
     $db->exec("
         CREATE TABLE IF NOT EXISTS panoramas (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -255,6 +266,4 @@ function db(): PDO
     if ($db->query("SELECT 1 FROM tour_scenes WHERE guided_points IS NULL LIMIT 1")->fetchColumn()) {
         $db->exec("UPDATE tour_scenes SET guided_points='[]' WHERE guided_points IS NULL");
     }
-    $initialized = true;
-    return $db;
 }

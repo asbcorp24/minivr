@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/db.php';
 function questDepthSchema(PDO $db):void {
+ if(dbIsMysql($db))return;
  $db->exec("CREATE TABLE IF NOT EXISTS quest_depth_devices(token_hash TEXT PRIMARY KEY,label TEXT NOT NULL,expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS quest_depth_versions(id INTEGER PRIMARY KEY AUTOINCREMENT,panorama_id INTEGER NOT NULL,image TEXT NOT NULL,filename TEXT NOT NULL UNIQUE,settings TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
  CREATE INDEX IF NOT EXISTS quest_depth_versions_panorama ON quest_depth_versions(panorama_id,id)");

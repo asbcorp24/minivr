@@ -37,7 +37,7 @@ function tilesManifest(?string $image,string $projection,string $stereo):?string
  return is_file(__DIR__.'/..'.$relative)?versionedMedia($relative):null;
 }
 function sceneObjects(PDO $db,int $panoramaId):array {
- $exists=$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='panorama_3d_objects'")->fetchColumn();
+ $exists=dbTableExists($db,'panorama_3d_objects');
  if(!$exists)return [];
  $q=$db->prepare('SELECT id,name,file_url,format,settings,sort_order FROM panorama_3d_objects WHERE panorama_id=? ORDER BY sort_order,id');
  $q->execute([$panoramaId]);$items=[];
@@ -56,7 +56,7 @@ if($action==='catalog'){
  output(['version'=>1,'panoramas'=>$panoramas,'tours'=>$tours]);
 }
 if($action==='music'){
- $exists=$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='music_tracks'")->fetchColumn();
+ $exists=dbTableExists($db,'music_tracks');
  $tracks=$exists?$db->query('SELECT id,title,artist,file_path FROM music_tracks WHERE is_active=1 ORDER BY sort_order,id')->fetchAll(PDO::FETCH_ASSOC):[];
  foreach($tracks as &$track)$track['file_path']=versionedMedia($track['file_path']);unset($track);
  output(['version'=>1,'tracks'=>$tracks]);

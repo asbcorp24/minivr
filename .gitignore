@@ -2,3 +2,7 @@
 /public/uploads/*
 !/public/uploads/.gitkeep
 .env
+
+/data/mysql.php
+/data/mysql-migration.php
+/data/*.sqlite-*

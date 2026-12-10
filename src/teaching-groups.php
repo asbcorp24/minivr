@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/auth.php';
 
 function groupsSchema(PDO $db): void {
+    if(dbIsMysql($db))return;
     authSchema($db);
     $db->exec("CREATE TABLE IF NOT EXISTS teaching_groups (
         id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER NOT NULL,
