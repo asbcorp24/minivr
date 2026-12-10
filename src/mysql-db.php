@@ -41,7 +41,7 @@ function dbMysqlConnect(array $config,bool $ready=true):PDO {
         PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_STRINGIFY_FETCHES=>false,PDO::ATTR_TIMEOUT=>5,
         PDO::MYSQL_ATTR_MULTI_STATEMENTS=>false
     ]);
-    $db->exec("SET SESSION sql_mode='STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY'");
+    $db->exec("SET SESSION sql_mode='STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY,NO_AUTO_VALUE_ON_ZERO'");
     $db->exec("SET SESSION innodb_lock_wait_timeout=10");
     $db->exec("SET SESSION group_concat_max_len=1048576");
     if($ready&&(!dbTableExists($db,'minivr_schema')||(int)$db->query('SELECT MAX(version) FROM minivr_schema')->fetchColumn()!==1))
