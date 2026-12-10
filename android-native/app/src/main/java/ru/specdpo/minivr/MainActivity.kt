@@ -43,6 +43,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var musicButton: Button
     private lateinit var exitVr: Button
     private lateinit var vrOpticsButton: Button
+    private val stereoPrefs by lazy{getSharedPreferences("cardboard_depth",MODE_PRIVATE)}
     private lateinit var interfaceToggle: Button
     private var interfaceHidden=false
     private val thumbnails by lazy { NativeThumbnailLoader(this, api) }
@@ -305,6 +306,9 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        renderer.cardboardDepthMode=stereoPrefs.getInt("mode",1).coerceIn(0,2)
+        renderer.cardboardRaySteps=stereoPrefs.getInt("steps",12).coerceIn(8,32)
+        renderer.cardboardStereoStrength=stereoPrefs.getFloat("strength",1f).coerceIn(0f,1.5f)
         window.statusBarColor = MiniVrStyle.background
         window.navigationBarColor = MiniVrStyle.background
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -442,7 +446,7 @@ class MainActivity : Activity(), SensorEventListener {
             topMargin = dp(10)
             rightMargin = dp(10)
         })
-        vrOpticsButton=button("⚙ Оптика"){showHeadsetProfiles()}.apply{visibility=View.GONE}
+        vrOpticsButton=button("⚙ VR"){showCardboardControls()}.apply{visibility=View.GONE}
         root.addView(vrOpticsButton,FrameLayout.LayoutParams(-2,dp(42),Gravity.TOP or Gravity.LEFT).apply{topMargin=dp(10);leftMargin=dp(10)})
         interfaceToggle=button("−"){interfaceHidden=!interfaceHidden;syncViewerInterface()}.apply{textSize=18f;setPadding(0,0,0,0);alpha=.78f;contentDescription="Скрыть интерфейс"}
         root.addView(interfaceToggle,FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER_VERTICAL or Gravity.LEFT).apply{leftMargin=dp(6)})
@@ -936,6 +940,7 @@ class MainActivity : Activity(), SensorEventListener {
                 active = { renderer.effectsEnabled }, toggle = true) {
                 renderer.effectsEnabled = !renderer.effectsEnabled
             },
+            option("Объём Cardboard",cardboardDepthLabel(),"3D","Просмотр",close=true){showCardboardDepth() },
             option("VR-очки", headsetProfiles.active().name, "⚙", "Просмотр", close = true) { showHeadsetProfiles() },
             option("Cardboard VR / SBS", "Два изображения для гарнитуры", "▣", "Просмотр",
                 enabled = { current != null && rotationReady }, active = { renderer.cardboard }, close = true, toggle = true) {
@@ -1115,6 +1120,49 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.yaw = 0f; renderer.pitch = 0f
         renderer.motionX = 0f; renderer.motionY = 0f
         baseline = null
+    }
+
+    private fun cardboardDepthLabel()=when(renderer.cardboardDepthMode){
+        0->"Обычный SBS"
+        1->"Параллакс"
+        else->"Карта глубины (Ray Marching)"
+    }
+    private fun showCardboardControls(){
+        android.app.AlertDialog.Builder(this).setTitle("Cardboard VR")
+            .setItems(arrayOf("Объём: "+cardboardDepthLabel(),"Оптика: "+headsetProfiles.active().name)){_,i->
+                if(i==0)showCardboardDepth() else showHeadsetProfiles()
+            }.setNegativeButton("Закрыть",null).show()
+    }
+    private fun showCardboardDepth(){
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8))}
+        val modes=android.widget.RadioGroup(this)
+        listOf("Обычный SBS","Параллакс","Карта глубины (Ray Marching)").forEachIndexed{i,label->
+            modes.addView(android.widget.RadioButton(this).apply{id=100+i;text=label})
+        }
+        modes.check(100+renderer.cardboardDepthMode);content.addView(modes)
+        val info=TextView(this).apply{text=when{
+            !renderer.cardboardRaySupported->"GPU: Ray Marching недоступен, используется совместимый режим."
+            !renderer.cardboardHasDepth->"Для объёма нужна загруженная карта глубины моно-панорамы 360°."
+            else->"Карта глубины загружена. Начните с низкого качества и небольшой силы."
+        }}
+        content.addView(info)
+        fun slider(label:String,max:Int,value:Int,onChange:(Int)->Unit){
+            val caption=TextView(this);caption.text="$label: $value";content.addView(caption)
+            content.addView(android.widget.SeekBar(this).apply{
+                this.max=max;progress=value
+                setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
+                    override fun onStartTrackingTouch(bar:android.widget.SeekBar){}
+                    override fun onStopTrackingTouch(bar:android.widget.SeekBar){}
+                    override fun onProgressChanged(bar:android.widget.SeekBar,p:Int,fromUser:Boolean){caption.text="$label: $p";onChange(p)}
+                })
+            })
+        }
+        fun persist(){stereoPrefs.edit().putInt("mode",renderer.cardboardDepthMode).putInt("steps",renderer.cardboardRaySteps).putFloat("strength",renderer.cardboardStereoStrength).apply();surface.requestRender()}
+        modes.setOnCheckedChangeListener{_,id->renderer.cardboardDepthMode=(id-100).coerceIn(0,2);persist()}
+        slider("Качество (шаги + 8)",24,renderer.cardboardRaySteps-8){renderer.cardboardRaySteps=it+8;persist()}
+        slider("Сила стерео, %",150,(renderer.cardboardStereoStrength*100).toInt()){renderer.cardboardStereoStrength=it/100f;persist()}
+        val scroll=android.widget.ScrollView(this).apply{addView(content)}
+        android.app.AlertDialog.Builder(this).setTitle("Объём Cardboard").setView(scroll).setPositiveButton("Готово",null).show()
     }
 
     private fun showHeadsetProfiles() {
