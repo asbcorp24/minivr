@@ -1,0 +1,35 @@
+name: MySQL integration
+on:
+  pull_request:
+    paths: ['src/**', 'public/**', 'scripts/**', 'tests/**', 'config/**', '.github/workflows/mysql.yml']
+  push:
+    branches: [main]
+    paths: ['src/**', 'public/**', 'scripts/**', 'tests/**', 'config/**', '.github/workflows/mysql.yml']
+permissions:
+  contents: read
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root-test-password
+          MYSQL_DATABASE: minivr
+          MYSQL_USER: minivr
+          MYSQL_PASSWORD: test-password
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring
+      - run: find src public scripts tests config -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: php tests/mysql-migration.php
+      - run: php tests/admin-panorama-list.php && php tests/teaching-groups.php && php tests/group-lessons.php
