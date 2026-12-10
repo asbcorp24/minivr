@@ -13,6 +13,12 @@ class NativeMediaCache(private val root:File, private val budget:()->Long) {
     }
     private val locks=Array(32){Any()}
     @Volatile private var pinned:Set<String> = emptySet()
+    @Volatile private var offline:Set<String> = emptySet()
+    @Volatile private var downloading:Set<String> = emptySet()
+    fun retainOffline(urls:Collection<String>){offline=urls.map{digest(it)}.toSet()}
+    fun retainDownload(urls:Collection<String>){downloading=urls.map{digest(it)}.toSet()}
+    private fun protected(key:String)=key in pinned||key in offline||key in downloading||key in busy
+    fun removeUnretained(urls:Collection<String>)=synchronized(maintenance){for(url in urls){val key=digest(url);if(!protected(key))file(url).delete()}}
     private val busy=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val maintenance=Any()
     fun pin(urls:Collection<String>){pinned=urls.map{digest(it)}.toSet()}
@@ -37,12 +43,12 @@ class NativeMediaCache(private val root:File, private val budget:()->Long) {
     }
     fun bytes():Long=root.listFiles()?.filter{it.isFile&&it.extension=="media"}?.sumOf{it.length()}?:0
     fun trim(clear:Boolean=false)=synchronized(maintenance){
-        val files=root.listFiles()?.filter{it.isFile&&it.extension!="part"}?.sortedBy{it.lastModified()}?:emptyList()
+        val files=root.listFiles()?.filter{it.isFile&&it.extension=="media"}?.sortedBy{it.lastModified()}?:emptyList()
         var size=files.sumOf{it.length()}
         val limit=budget().coerceAtLeast(0)
         for(f in files){
             if(!clear&&(limit==0L||size<=limit))break
-            if(f.nameWithoutExtension in pinned||f.nameWithoutExtension in busy||System.currentTimeMillis()-f.lastModified()<30000)continue
+            if(protected(f.nameWithoutExtension)||System.currentTimeMillis()-f.lastModified()<30000)continue
             val n=f.length();if(f.delete())size-=n
         }
     }

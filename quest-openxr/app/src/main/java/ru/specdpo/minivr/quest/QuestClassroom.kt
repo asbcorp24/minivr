@@ -82,7 +82,7 @@ internal object QuestClassroom {
                 dialogOpen=false
                 if(activity.isFinishing)return@post
                 result.onSuccess{present(activity,it)}.onFailure{
-                    status="Нет связи: "+it.message
+                    status="Нет связи · доступны скачанные экскурсии"
                     if(it is StudentSession.Failure&&(it.code==401||it.code==403)){session.forget();signedIn=false;leave();login(activity)}
                 }
             }
