@@ -38,10 +38,10 @@ def parse_result(content):
 
 
 def load_panorama_jpeg(base, row):
-    # Original first: preserve detail across the whole panorama, not a cropped viewport.
+    # Use only the existing preview; never download the full-size original.
     last = None
-    for path in dict.fromkeys((row.get("image"), row.get("preview"))):
-        if not path:
+    for path in (row.get("preview"),):
+        if not path or path == row.get("image"):
             continue
         try:
             url = urljoin(base.rstrip("/")+"/", quote(path, safe=":/%?=&"))
@@ -51,17 +51,17 @@ def load_panorama_jpeg(base, row):
             with urllib.request.urlopen(req, timeout=45) as resp:
                 if urlsplit(resp.geturl()).scheme != "https":
                     raise ValueError("Небезопасное перенаправление")
-                raw = resp.read(64*1024*1024+1)
+                raw = resp.read(8*1024*1024+1)
             if len(raw)>64*1024*1024:
                 raise ValueError("Изображение слишком большое")
             with Image.open(io.BytesIO(raw)) as im:
-                im.thumbnail((2048,2048), Image.Resampling.LANCZOS)
+                im.thumbnail((1536,1536), Image.Resampling.LANCZOS)
                 buf = io.BytesIO()
                 im.convert("RGB").save(buf, format="JPEG", quality=88)
                 return buf.getvalue()
         except Exception as exc:
             last = exc
-    raise RuntimeError("Не удалось загрузить панораму для распознавания") from last
+    raise RuntimeError("Не удалось загрузить миниатюру панорамы. Создайте превью на сайте.") from last
 
 
 def recognize(jpeg, key, folder):
