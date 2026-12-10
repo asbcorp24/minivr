@@ -31,6 +31,13 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     @Volatile var screenHeightMm=0f
     private val optics=CardboardOptics()
     @Volatile var depthEnabled = true
+    @Volatile var cardboardDepthMode=1
+    @Volatile var cardboardRaySteps=12
+    @Volatile var cardboardStereoStrength=1f
+    @Volatile var cardboardRaySupported=false
+        private set
+    @Volatile var cardboardHasDepth=false
+        private set
     @Volatile var effectsEnabled = true
     @Volatile var advancedSupported = true
         private set
@@ -156,22 +163,26 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             return shader
         }
         val vertex = compile(GLES20.GL_VERTEX_SHADER, vertexShader)
-        val fragment = runCatching {
-            advancedSupported = true
-            compile(GLES20.GL_FRAGMENT_SHADER, NativePanoramaShader.fragment)
-        }.getOrElse {
-            advancedSupported = false
-            compile(GLES20.GL_FRAGMENT_SHADER, NativePanoramaShader.fallback)
+        fun link(source:String):Int {
+            val fragment=compile(GLES20.GL_FRAGMENT_SHADER,source)
+            val p=GLES20.glCreateProgram()
+            GLES20.glAttachShader(p,vertex);GLES20.glAttachShader(p,fragment);GLES20.glLinkProgram(p)
+            GLES20.glDeleteShader(fragment)
+            val ok=IntArray(1);GLES20.glGetProgramiv(p,GLES20.GL_LINK_STATUS,ok,0)
+            if(ok[0]==0){val log=GLES20.glGetProgramInfoLog(p);GLES20.glDeleteProgram(p);error(log)}
+            return p
         }
-        program = GLES20.glCreateProgram()
-        GLES20.glAttachShader(program, vertex)
-        GLES20.glAttachShader(program, fragment)
-        GLES20.glLinkProgram(program)
-        val result = IntArray(1)
-        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, result, 0)
-        check(result[0] != 0) { GLES20.glGetProgramInfoLog(program) }
+        cardboardRaySupported=true
+        advancedSupported=true
+        program=runCatching{link(NativePanoramaShader.rayMarchFragment)}.getOrElse{
+            Log.w("MiniVR","Cardboard ray marching unavailable",it)
+            cardboardRaySupported=false
+            runCatching{link(NativePanoramaShader.fragment)}.getOrElse{
+                advancedSupported=false
+                link(NativePanoramaShader.fallback)
+            }
+        }
         GLES20.glDeleteShader(vertex)
-        GLES20.glDeleteShader(fragment)
         environmentProgram = runCatching {
             val ev = compile(GLES20.GL_VERTEX_SHADER, vertexShader)
             val ef = compile(GLES20.GL_FRAGMENT_SHADER, NativeEnvironmentShader.fragment)
@@ -283,7 +294,10 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             val loadedD = upload(masks.flow, environmentTextures[3], 3)
             hasEnvironment = loadedA && loadedB && loadedC && loadedD
         }
+        cardboardHasDepth=hasDepth&&format.projection=="360"&&format.stereo=="mono"
         val stereoFrame=cardboard
+        val stereoMode=if(stereoFrame)cardboardDepthMode else 1
+        val useRay=stereoFrame&&stereoMode==2&&cardboardRaySupported&&cardboardHasDepth
         val profile=cardboardProfile
         val optical=stereoFrame&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&hasTexture&&optics.begin(width,height)
         val renderFov=if(stereoFrame&&profile.name!="Без коррекции")profile.fov else fieldOfView
@@ -307,7 +321,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1fv(location("shellCenters[0]"),12,shellCenters,0)
         GLES20.glUniform1i(location("shellCount"),shellCount)
         GLES20.glUniform1i(location("depthFill"),if(sceneEffects.depthFill)1 else 0)
-        GLES20.glUniform1i(location("hasDepth"), if (hasDepth && depthEnabled && sceneEffects.depthStrength > 0f) 1 else 0)
+        GLES20.glUniform1i(location("hasDepth"), if (hasDepth && depthEnabled && sceneEffects.depthStrength > 0f && (!stereoFrame||stereoMode!=0) && format.stereo=="mono") 1 else 0)
         GLES20.glUniform1i(location("hasAtlas"), if (hasAtlas) 1 else 0)
         GLES20.glUniform1i(location("hasWaterMask"), if (hasWater) 1 else 0)
         GLES20.glUniform1i(location("hasFoliageMask"), if (hasFoliage) 1 else 0)
@@ -358,6 +372,9 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1i(location("sourceStereo"), when (format.stereo.lowercase()) { "sbs" -> 1; "tb", "top-bottom" -> 2; else -> 0 })
         GLES20.glUniform1f(location("imageAspect"), format.imageAspect)
         GLES20.glUniform1i(location("mirrorImage"), if (format.mirror) 1 else 0)
+        GLES20.glUniform1i(location("stereoDepthMode"),if(useRay)2 else 1)
+        GLES20.glUniform1i(location("raySteps"),cardboardRaySteps.coerceIn(8,32))
+        GLES20.glUniform1f(location("stereoStrength"),(cardboardStereoStrength*fx.depthStrength).coerceIn(0f,1.5f))
         val eyes = if (stereoFrame) 2 else 1
         for (eye in 0 until eyes) {
             val left = eye * width / eyes
@@ -366,6 +383,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             GLES20.glViewport(left, 0, viewWidth, height)
             GLES20.glUniform1f(location("aspect"), viewWidth.toFloat() / height)
             GLES20.glUniform1i(location("eye"), eye)
+            GLES20.glUniform1f(location("eyeOffset"),if(useRay)(if(eye==0)-0.032f else 0.032f) else 0f)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
         }
         if (effectsEnabled && hasEnvironment && environmentProgram != 0 &&
