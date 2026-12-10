@@ -1,0 +1,1430 @@
+package ru.specdpo.minivr
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.opengl.GLSurfaceView
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+
+/** Native Android UI and GPU panorama player. Never creates a WebView. */
+class MainActivity : Activity(), SensorEventListener {
+    private lateinit var surface: GLSurfaceView
+    private lateinit var overlay: HotspotOverlay
+    private lateinit var sensors: SensorManager
+    private lateinit var topBar: LinearLayout
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var title: TextView
+    private lateinit var notice: TextView
+    private lateinit var previousButton: Button
+    private lateinit var nextButton: Button
+    private lateinit var scenesButton: Button
+    private lateinit var musicButton: Button
+    private lateinit var exitVr: Button
+    private lateinit var vrOpticsButton: Button
+    private lateinit var interfaceToggle: Button
+    private var interfaceHidden=false
+    private var tvAutoRotate:Boolean?=null
+    private var lastRemoteMove=0L
+    private val thumbnails by lazy { NativeThumbnailLoader(this, api) }
+    private val menus by lazy { NativeMenuDialogs(this, thumbnails) }
+    private val renderer = PanoramaRenderer()
+    private val headsetProfiles by lazy { CardboardProfiles(this) }
+    private val ui = Handler(Looper.getMainLooper())
+    private val cachePrefs by lazy{getSharedPreferences("media_cache",MODE_PRIVATE)}
+    private val api by lazy { MiniVrApi(BuildConfig.API_BASE, File(filesDir, "minivr-media")) { cachePrefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT) } }
+    private val prefetchWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val prefetchEpoch=AtomicInteger()
+    private var prefetchKey=""
+    private var preparedTour:TourEntry?=null
+    private fun prepareTour(id:Int,key:String,sceneId:Int=0){
+        if(prefetchKey==key)return
+        prefetchKey=key
+        val token=prefetchEpoch.incrementAndGet()
+        prefetchWorker.execute{
+            val cancelled={token!=prefetchEpoch.get()||Thread.currentThread().isInterrupted}
+            try{
+                if(cancelled())return@execute
+                val loaded=api.tour(id)
+                if(cancelled())return@execute
+                val at=loaded.scenes.indexOfFirst{it.id==sceneId}.coerceAtLeast(0)
+                val order=loaded.scenes.drop(at)+loaded.scenes.take(at)
+                val resources=order.map{api.sceneResources(it)}
+                if(cancelled())return@execute
+                api.pinMedia(resources.flatten())
+                runOnUiThread{if(!cancelled())preparedTour=loaded}
+                for((i,paths) in resources.withIndex()){
+                    if(cancelled())return@execute
+                    for(path in paths){if(cancelled())return@execute;api.prefetch(path,cancelled)}
+                    runOnUiThread{if(!cancelled()&&groupId!=0&&lessonState?.optString("status")=="ready")classroomLabel.text="Подготовка экскурсии: ${i+1}/${resources.size}"}
+                }
+            }catch(e:Exception){if(!cancelled())runOnUiThread{if(prefetchKey==key)prefetchKey=""}}
+        }
+    }
+    private var offlineDownload=false
+    private fun showOfflineTours(){
+        if(groupId!=0){notifyUser("Сначала завершите групповое занятие");return}
+        val entries=api.offlineTours.entries()
+        val labels=entries.map{it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
+        android.app.AlertDialog.Builder(this).setTitle("Скачанные экскурсии")
+            .setItems(labels.toTypedArray()){_,i->
+                val item=entries[i]
+                android.app.AlertDialog.Builder(this).setTitle(item.title)
+                    .setItems(arrayOf("Открыть офлайн","Обновить / скачать заново","Удалить")){_,action->
+                        when(action){
+                            0->if(item.complete){leaveClassroom();classroomCover.visibility=View.GONE;openTour(item.id,true)}else notifyUser("Скачайте недостающие материалы")
+                            1->downloadOffline(item.id)
+                            2->if(tour?.id==item.id)notifyUser("Сначала закройте экскурсию") else {api.offlineTours.remove(item.id);showOfflineTours()}
+                        }
+                    }.setNegativeButton("Назад"){_,_->showOfflineTours()}.show()
+            }.setPositiveButton("Скачать из каталога"){_,_->chooseOfflineDownload()}
+            .setNegativeButton("Закрыть",null).show()
+    }
+    private fun chooseOfflineDownload(){
+        if(offlineDownload)return
+        thread{
+            val result=runCatching{api.catalog(requireNetwork=true).filter{it.isTour}}
+            runOnUiThread{
+                if(isDestroyed||isFinishing)return@runOnUiThread
+                result.onSuccess{rows->android.app.AlertDialog.Builder(this).setTitle("Скачать экскурсию").setItems(rows.map{it.title}.toTypedArray()){_,i->downloadOffline(rows[i].id)}.setNegativeButton("Отмена",null).show()}
+                    .onFailure{notifyUser("Нет связи: "+it.message)}
+            }
+        }
+    }
+    private fun downloadOffline(id:Int){
+        if(offlineDownload||groupId!=0||api.offlinePlayback){notifyUser("Закройте офлайн-просмотр перед загрузкой");return}
+        offlineDownload=true
+        val cancel=java.util.concurrent.atomic.AtomicBoolean(false)
+        val d=android.app.ProgressDialog(this).apply{setTitle("Скачивание экскурсии");setMessage("Подготовка…");setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);setCancelable(false);setButton(android.content.DialogInterface.BUTTON_NEGATIVE,"Отмена"){_,_->cancel.set(true)};show()}
+        thread(name="MiniVR-offline"){
+            val old=api.offlinePlayback
+            val result=runCatching{api.offlinePlayback=false;api.saveOffline(id,{cancel.get()||isDestroyed}){n,total->runOnUiThread{d.max=total;d.progress=n}}}
+            api.offlinePlayback=old
+            runOnUiThread{
+                offlineDownload=false
+                if(isDestroyed||isFinishing)return@runOnUiThread
+                d.dismiss();notifyUser(if(result.isSuccess)"Экскурсия скачана" else "Загрузка не завершена: "+result.exceptionOrNull()?.message)
+                showOfflineTours()
+            }
+        }
+    }
+    private fun cacheSettings(){
+        val labels=arrayOf("2 ГБ","5 ГБ","10 ГБ","Без лимита")
+        val limits=longArrayOf(2L shl 30,5L shl 30,10L shl 30,0L)
+        val selected=limits.indexOf(cachePrefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT)).coerceAtLeast(0)
+        android.app.AlertDialog.Builder(this).setTitle("Кэш · %.2f ГБ".format(api.cacheBytes()/1073741824.0))
+            .setSingleChoiceItems(labels,selected){_,i->cachePrefs.edit().putLong("limit",limits[i]).apply();thread{api.trimCache()}}
+            .setNeutralButton("Очистить свободный кэш"){_,_->thread{api.trimCache(true)}}
+            .setPositiveButton("Закрыть",null).show()
+    }
+    private val music by lazy { NativeMusicPlayer { api.cachedAudio(it) } }
+    private val audio by lazy { NativeAudioGuide({ api.cachedAudio(it) }) { guideSpeaking=it;music.duck(it||teacherSpeaking) } }
+    private val student by lazy { StudentSession(BuildConfig.API_BASE, applicationContext) }
+    private var signedIn=false
+    private var groupId=0
+    private var groupEpoch=0
+    private var foreground=false
+    private var pollBusy=false
+    private var lessonState:JSONObject?=null
+    private var lessonKey=""
+    private var requestedScene=0
+    private var loadedLessonTour=0
+    private var classroomLoading=false
+    private var inkSignature=""
+    private var viewStamp=""
+    private var viewMotion:FloatArray?=null
+    private var viewStart=0L
+    private var viewDuration=800f
+    private var teacherSpeaking=false
+    private var guideSpeaking=false
+    private var voiceBusy=false
+    private var voiceEpoch=0
+    private var voicePlayer:android.media.MediaPlayer?=null
+    private var voiceFile:File?=null
+    private val voiceSeen=mutableSetOf<Long>()
+    private val voiceQueue=java.util.ArrayDeque<Long>()
+    private lateinit var classroomCover:LinearLayout
+    private lateinit var classroomLabel:TextView
+    private lateinit var groupButton:Button
+    private val classroomPoll=object:Runnable{
+        override fun run(){
+            if(!foreground||groupId==0)return
+            if(!pollBusy){
+                pollBusy=true
+                val epoch=groupEpoch;val id=groupId
+                thread(name="MiniVR-classroom"){
+                    val result=runCatching{student.poll(id)}
+                    runOnUiThread{
+                        if(epoch!=groupEpoch)return@runOnUiThread
+                        pollBusy=false
+                        if(!foreground)return@runOnUiThread
+                        result.onSuccess{applyLesson(it)}.onFailure{
+                            stopVoice(false);audio.pause();classroomCover.visibility=View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
+                            if(it is StudentSession.Failure&&(it.code==401||it.code==403)){
+                                leaveClassroom();classroomCover.visibility=View.GONE;signedIn=false;student.forget();showStudentLogin()
+                            }
+                        }
+                    }
+                }
+            }
+            ui.postDelayed(this,750)
+        }
+    }
+    private val generation = AtomicInteger()
+    private var catalog: List<CatalogEntry> = emptyList()
+    private var tour: TourEntry? = null
+    private var index = -1
+    private var current: SceneEntry? = null
+    private var selectedMaterialId: Int? = null
+    private var selectedMaterialIsTour = false
+    private var tileStreamer: NativeTileStreamer? = null
+    private var gyro = false
+    private var gyroSensor: Sensor? = null
+    private var gravitySample: FloatArray? = null
+    private var magneticSample: FloatArray? = null
+    private var tiltOnly = false
+    private var orientationSource = ""
+    private val rotationTypes = intArrayOf(Sensor.TYPE_GAME_ROTATION_VECTOR, Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
+    private fun sensorInfo(): String {
+        val types = listOf(Sensor.TYPE_GAME_ROTATION_VECTOR to "Game Rotation", Sensor.TYPE_ROTATION_VECTOR to "Rotation Vector",
+            Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR to "Geomagnetic Rotation", Sensor.TYPE_GYROSCOPE to "Гироскоп",
+            Sensor.TYPE_ACCELEROMETER to "Акселерометр", Sensor.TYPE_MAGNETIC_FIELD to "Магнитометр")
+        return types.joinToString("\n") { (type, label) ->
+            "$label: " + (sensors.getDefaultSensor(type)?.name ?: "нет")
+        }
+    }
+    private fun orientationHint(): String {
+        if (gyro) return orientationSource
+        for (type in rotationTypes) {
+            val sensor = sensors.getDefaultSensor(type)
+            if (sensor != null) return sensor.name
+        }
+        if (sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) return "Нет датчика ориентации"
+        return if (sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null)
+            "Акселерометр + магнитометр"
+        else "Только наклон; горизонтально — пальцем"
+    }
+    private var baseline: NativeViewOrientation.GyroAngles? = null
+    private var filteredGyro: NativeViewOrientation.GyroAngles? = null
+    private var gyroTimestamp = 0L
+    private var baselineView = Pair(0f, 0f)
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    private var guidedIndex = -1
+    private var narrationPaused = false
+    private var rotationReady = false
+    private var rotationDirection = 1
+    private var rotationImageWidth = 4096
+    private var touchingPanorama = false
+    private var rotationClock = 0L
+    private var lastCameraPose:FloatArray?=null
+    private val rotationTick = object : Runnable {
+        override fun run() {
+            val now = android.os.SystemClock.uptimeMillis()
+            val dt = ((now - rotationClock).coerceIn(0L, 100L)) / 1000f
+            rotationClock = now
+            val scene = current
+            tickClassroomView(now)
+            val time=if(groupId==0)audio.sceneTime() else null
+            val pose=if(scene!=null&&time!=null&&!gyro) sampleCameraTrack(scene,time) else null
+            if(pose!=null&&rotationReady){
+                val prev=lastCameraPose?:floatArrayOf(scene?.startYaw?:0f,scene?.startPitch?:0f,scene?.startFov?:75f)
+                renderer.yaw+=((pose[0]-prev[0]+540f)%360f)-180f
+                renderer.pitch=(renderer.pitch+pose[1]-prev[1]).coerceIn(-85f,85f)
+                renderer.fieldOfView=(renderer.fieldOfView+pose[2]-prev[2]).coerceIn(30f,95f)
+                lastCameraPose=pose
+            }
+            if (groupId==0 && rotationReady && scene != null && scene.projection == "360" &&
+                scene.stereo == "mono" && !gyro && !touchingPanorama) {
+                val fx = scene.effects
+                val speed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
+                if ((tvAutoRotate?:fx.optBoolean("rotation")) && speed > 0f && now-lastRemoteMove>1200L) {
+                    val step = NativeViewOrientation.rotate(renderer.yaw, rotationDirection,
+                        speed * dt, fx.optBoolean("hideSeamDuringRotation"), rotationImageWidth)
+                    renderer.yaw = step.yaw
+                    rotationDirection = step.direction
+                }
+            }
+            ui.postDelayed(this, 16L)
+        }
+    }
+    private fun sampleCameraTrack(scene:SceneEntry,time:Double):FloatArray? {
+        val frames=scene.cameraFrames
+        if(frames.length()==0)return null
+        var at=0.0;var a=floatArrayOf(scene.startYaw?:0f,scene.startPitch?:0f,scene.startFov?:75f)
+        var bt=0.0;var b=a
+        for(i in 0 until frames.length()){
+            val row=frames.optJSONObject(i)?:continue
+            val t=row.optDouble("time");val p=floatArrayOf(row.optDouble("yaw").toFloat(),row.optDouble("pitch").toFloat(),row.optDouble("fov").toFloat())
+            if(!t.isFinite()||t<0||p.any{!it.isFinite()})continue
+            bt=t;b=p
+            if(t>time)break
+            at=t;a=p
+        }
+        if(bt<=at)return a
+        var u=((time-at)/(bt-at)).toFloat().coerceIn(0f,1f);u=u*u*(3-2*u)
+        val delta=((b[0]-a[0]+540f)%360f)-180f
+        return floatArrayOf(((a[0]+delta*u+540f)%360f)-180f,a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u)
+    }
+    private var autoplay = false
+    private val nextScene = Runnable { if (autoplay) moveScene(1) }
+
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+
+    private fun button(label: String, action: () -> Unit): Button = Button(this).apply {
+        text = label
+        textSize = 13f
+        isAllCaps = false
+        minWidth = dp(52)
+        minHeight = dp(56)
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        setTextColor(MiniVrStyle.text)
+        background = MiniVrStyle.touchBackground(this@MainActivity)
+        setPadding(dp(10), 0, dp(10), 0)
+        setOnClickListener { action() }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = MiniVrStyle.background
+        window.navigationBarColor = MiniVrStyle.background
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        sensors = getSystemService(SENSOR_SERVICE) as SensorManager
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK);isFocusableInTouchMode=true;descendantFocusability=android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS }
+        val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                renderer.fieldOfView = (renderer.fieldOfView / detector.scaleFactor).coerceIn(35f, 100f)
+                return true
+            }
+        })
+        renderer.onContextRestored={
+            val token=generation.get()
+            ui.post{
+                if(!isDestroyed&&!isFinishing&&token==generation.get()&&rotationReady){
+                    current?.let{loadDepthAndMasks(it,token)}
+                }
+            }
+        }
+        surface = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(2)
+            setPreserveEGLContextOnPause(true)
+            setRenderer(renderer)
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            setOnTouchListener { _, event ->
+                scale.onTouchEvent(event)
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { touchingPanorama = true; lastTouchX = event.x; lastTouchY = event.y }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touchingPanorama = false }
+                    MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1 && (!gyro || tiltOnly) && !scale.isInProgress) {
+                        val dx = event.x - lastTouchX
+                        val dy = event.y - lastTouchY
+                        renderer.yaw -= dx * .18f
+                        // Match MiniVR web dragging: the panorama follows the finger.
+                        if (!gyro) renderer.pitch = (renderer.pitch + NativeViewOrientation.dragPitchDelta(dy)).coerceIn(-89f, 89f)
+                        renderer.motionX = (renderer.motionX + dx * .004f).coerceIn(-.8f, .8f)
+                        renderer.motionY = (renderer.motionY + dy * .004f).coerceIn(-.8f, .8f)
+                    }
+                }
+                lastTouchX = event.x; lastTouchY = event.y
+                true
+            }
+        }
+        root.addView(surface, FrameLayout.LayoutParams(-1, -1))
+        overlay = HotspotOverlay(this, renderer) { onHotspot(it) }
+        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+
+        topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(6))
+            background = MiniVrStyle.border(this@MainActivity, MiniVrStyle.glass,
+                0x883A8294.toInt(), 10)
+        }
+        val topRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        topRow.addView(MiniVrStyle.brand(this), LinearLayout.LayoutParams(-2, dp(55)))
+        title = TextView(this).apply {
+            text = "Панорамы 360°"
+            setTextColor(MiniVrStyle.text)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), 0, dp(6), 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        topRow.addView(title, LinearLayout.LayoutParams(0, dp(55), 1f))
+        musicButton = button("♫ Музыка") {
+            if (!music.hasTracks()) {
+                Toast.makeText(this, "В каталоге нет музыкальных треков", Toast.LENGTH_SHORT).show()
+            } else {
+                showMusicPlayer()
+            }
+        }.apply {
+            textSize = 10.5f
+            setPadding(dp(7), 0, dp(7), 0)
+        }
+        topRow.addView(musicButton, LinearLayout.LayoutParams(-2, dp(46)))
+        topRow.addView(button("ⓘ") { showDescription() }, LinearLayout.LayoutParams(dp(42), dp(46)))
+        groupButton=button("Группы") { showStudentGroups() }
+        topRow.addView(groupButton, LinearLayout.LayoutParams(-2, dp(46)))
+        topRow.addView(button("☰ МАТЕРИАЛЫ") { if(groupId==0)openCatalog() }.apply {
+            textSize = 10.5f
+            setPadding(dp(7), 0, dp(7), 0)
+        }, LinearLayout.LayoutParams(-2, dp(46)))
+        topBar.addView(topRow)
+        notice = TextView(this).apply {
+            textSize = 14f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            setTextColor(MiniVrStyle.cyan)
+            letterSpacing = .06f
+            setPadding(dp(5), dp(2), dp(5), dp(5))
+            maxLines = 2
+        }
+        topBar.addView(notice)
+        root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+            leftMargin = dp(10)
+            rightMargin = dp(10)
+            topMargin = dp(8)
+        })
+
+        bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = MiniVrStyle.border(this@MainActivity,
+                MiniVrStyle.glass, 0xAA3FDCED.toInt(), 12)
+        }
+        fun addPrimary(button: Button, weight: Float = 1f) {
+            bottomBar.addView(button, LinearLayout.LayoutParams(0, dp(54), weight).apply {
+                leftMargin = dp(2)
+                rightMargin = dp(2)
+            })
+        }
+        previousButton = button("◀ Назад") { moveScene(-1) }
+        scenesButton = button("▦ Сцены") { openScenes() }
+        nextButton = button("Далее ▶") { moveScene(1) }
+        addPrimary(previousButton)
+        addPrimary(scenesButton, 1.25f)
+        addPrimary(nextButton)
+        addPrimary(button("⚙ МЕНЮ") { openControls() })
+        for (i in 0 until bottomBar.childCount) {
+            (bottomBar.getChildAt(i) as Button).apply {
+                textSize = 12f
+                setPadding(dp(3), 0, dp(3), 0)
+                setSingleLine(true)
+            }
+        }
+        updateNavigationButtons()
+        root.addView(bottomBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            leftMargin = dp(9)
+            rightMargin = dp(9)
+            bottomMargin = dp(10)
+        })
+        exitVr = button("✕ ВЫЙТИ ИЗ VR") { setCardboard(false) }.apply { visibility = View.GONE }
+        root.addView(exitVr, FrameLayout.LayoutParams(-2, dp(50), Gravity.TOP or Gravity.RIGHT).apply {
+            topMargin = dp(10)
+            rightMargin = dp(10)
+        })
+        vrOpticsButton=button("⚙ Оптика"){showHeadsetProfiles()}.apply{visibility=View.GONE}
+        root.addView(vrOpticsButton,FrameLayout.LayoutParams(-2,dp(42),Gravity.TOP or Gravity.LEFT).apply{topMargin=dp(10);leftMargin=dp(10)})
+        interfaceToggle=button("−"){interfaceHidden=!interfaceHidden;syncViewerInterface()}.apply{textSize=18f;setPadding(0,0,0,0);alpha=.78f;contentDescription="Скрыть интерфейс"}
+        root.addView(interfaceToggle,FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER_VERTICAL or Gravity.LEFT).apply{leftMargin=dp(6)})
+        classroomCover=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setBackgroundColor(0xff091923.toInt());setPadding(dp(24),dp(24),dp(24),dp(24))}
+        classroomLabel=TextView(this).apply{setTextColor(Color.WHITE);textSize=18f;gravity=Gravity.CENTER;text="Вход учащегося"}
+        classroomCover.addView(classroomLabel)
+        classroomCover.addView(button("Выбрать группу") { if(signedIn)showStudentGroups() else showStudentLogin() })
+        classroomCover.addView(button("Скачанные экскурсии") { showOfflineTours() })
+        classroomCover.addView(button("Выйти из аккаунта") { logoutStudent() })
+        root.addView(classroomCover,FrameLayout.LayoutParams(-1,-1))
+        setContentView(root)
+        interfaceHidden=true;syncViewerInterface();root.requestFocus()
+        signedIn=student.hasLogin()
+        classroomCover.visibility=View.GONE
+        openCatalog()
+    }
+
+
+    private fun showStudentLogin(){
+        if(isFinishing||isDestroyed)return
+        val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),0,dp(20),0)}
+        val user=android.widget.EditText(this).apply{hint="Логин";isSingleLine=true}
+        val pass=android.widget.EditText(this).apply{hint="Пароль";inputType=129;isSingleLine=true}
+        form.addView(user);form.addView(pass)
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("MiniVR — учащийся").setView(form).setCancelable(false)
+            .setNegativeButton("Отмена",null).setPositiveButton("Войти",null).create()
+        dialog.setOnShowListener{
+            val login=dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            login.setOnClickListener{
+                val name=user.text.toString().trim();val password=pass.text.toString()
+                if(name.isBlank()||password.isBlank()){pass.error="Введите логин и пароль";return@setOnClickListener}
+                login.isEnabled=false
+                thread(name="MiniVR-login"){
+                    val result=runCatching{student.login(name,password)}
+                    runOnUiThread{
+                        if(isDestroyed||isFinishing||!dialog.isShowing)return@runOnUiThread
+                        login.isEnabled=true
+                        result.onSuccess{signedIn=true;pass.text.clear();dialog.dismiss();presentGroups(it)}
+                            .onFailure{pass.error=it.message?:"Ошибка входа"}
+                    }
+                }
+            }
+        };dialog.show()
+    }
+    private fun showStudentGroups(){
+        if(!signedIn){showStudentLogin();return}
+        val epoch=groupEpoch
+        thread(name="MiniVR-groups"){
+            val result=runCatching{student.groups()}
+            runOnUiThread{
+                if(isDestroyed||isFinishing||epoch!=groupEpoch)return@runOnUiThread
+                result.onSuccess{presentGroups(it)}.onFailure{notifyUser("Нет связи с преподавателем");if(it is StudentSession.Failure&&(it.code==401||it.code==403)){leaveClassroom();signedIn=false;student.forget();showStudentLogin()}}
+            }
+        }
+    }
+    private fun presentGroups(data:JSONObject){
+        val groups=data.optJSONArray("groups")?:org.json.JSONArray()
+        val labels=(0 until groups.length()).map{groups.getJSONObject(it).optString("name")}
+        android.app.AlertDialog.Builder(this).setTitle(data.optString("name")+" — учебные группы")
+            .setItems(labels.toTypedArray()){_,i->joinClassroom(groups.getJSONObject(i).getInt("id"),labels[i])}
+            .setPositiveButton("Самостоятельный просмотр"){_,_->leaveClassroom();classroomCover.visibility=View.GONE;openCatalog()}
+            .setNegativeButton("Выйти"){_,_->logoutStudent()}.show()
+        if(labels.isEmpty())classroomLabel.text="Вы пока не добавлены в учебную группу"
+    }
+    private fun logoutStudent(){
+        leaveClassroom();signedIn=false;classroomCover.visibility=View.GONE
+        thread(name="MiniVR-logout"){runCatching{student.logout()};runOnUiThread{openCatalog()}}
+    }
+    private fun joinClassroom(id:Int,name:String){
+        leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false;syncViewerInterface()
+        classroomCover.visibility=View.VISIBLE;classroomLabel.text="Группа: $name\nОжидание экскурсии…"
+        updateNavigationButtons();ui.post(classroomPoll)
+        thread(name="MiniVR-classroom-music"){
+            val tracks=runCatching{api.music()}.getOrDefault(emptyList())
+            runOnUiThread{if(groupId==id){music.setTracks(tracks);current?.effects?.optInt("musicTrackId",0)?.let{music.selectTrack(it)};updateMusicButton()}}
+        }
+    }
+    private fun leaveClassroom(){
+        api.offlinePlayback=false
+        prefetchEpoch.incrementAndGet();prefetchKey="";preparedTour=null;api.pinMedia(emptyList())
+        groupEpoch++;groupId=0;pollBusy=false;ui.removeCallbacks(classroomPoll);generation.incrementAndGet()
+        cardboardRequested=false;lessonKey="";lessonState=null;requestedScene=0;loadedLessonTour=0;classroomLoading=false;viewMotion=null;viewStamp="";inkSignature=""
+        renderer.classroomInk.setStrokes(null);stopVoice(true);audio.stop();music.stop()
+        tour=null;current=null;index=-1;rotationReady=false;tileStreamer?.stop();tileStreamer=null;overlay.hotspots=emptyList()
+        if(renderer.cardboard)setCardboard(false)
+        interfaceHidden=false;syncViewerInterface();classroomCover.visibility=View.VISIBLE
+        updateNavigationButtons()
+    }
+    private fun applyLesson(data:JSONObject){
+        val s=data.optJSONObject("state")
+        if(s!=null&&s.optString("status") in listOf("ready","running","paused"))prepareTour(s.optInt("tour"),s.optString("lesson"),s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0)
+        if(s==null||s.optString("status") !in listOf("running","paused")){
+            if(requestedScene!=0||classroomLoading){generation.incrementAndGet();classroomLoading=false;requestedScene=0;rotationReady=false;audio.stop();music.stop();tileStreamer?.stop();tileStreamer=null;renderer.classroomInk.setStrokes(null)}
+            lessonState=s;stopVoice(true);cardboardRequested=false;lessonKey="";loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature=""
+            if(renderer.cardboard)setCardboard(false)
+            classroomCover.visibility=View.VISIBLE;classroomLabel.text=if(s?.optString("status")=="finished")"Экскурсия завершена" else "Ожидание начала экскурсии…"
+            return
+        }
+        lessonState=s
+        val key=s.optString("lesson")
+        if(key!=lessonKey){lessonKey=key;requestedScene=0;loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature="";stopVoice(true);generation.incrementAndGet();classroomLoading=false}
+        val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?:return
+        val sceneId=scene.optInt("id");val tourId=s.optInt("tour")
+        if(sceneId!=requestedScene&&!classroomLoading){
+            requestedScene=sceneId;rotationReady=false;audio.stop();viewStamp="";viewMotion=null;inkSignature="";renderer.classroomInk.setStrokes(null);classroomLoading=true
+            val epoch=groupEpoch;val token=generation.incrementAndGet()
+            val cached=tour?.takeIf{loadedLessonTour==tourId}?:preparedTour?.takeIf{it.id==tourId}
+            classroomCover.visibility=View.VISIBLE;classroomLabel.text="Загрузка панорамы…"
+            thread(name="MiniVR-classroom-scene"){
+                val result=runCatching{cached?:api.tour(tourId)}
+                runOnUiThread{
+                    if(epoch!=groupEpoch||token!=generation.get())return@runOnUiThread
+                    classroomLoading=false
+                    result.onSuccess{loaded->
+                        val i=loaded.scenes.indexOfFirst{it.id==sceneId}
+                        if(i<0){requestedScene=0;classroomLabel.text="Панорама недоступна";return@onSuccess}
+                        tour=loaded;loadedLessonTour=tourId;index=i;displayScene(loaded.scenes[i],token)
+                    }.onFailure{requestedScene=0;classroomLabel.text="Ошибка загрузки: "+it.message}
+                }
+            }
+        }
+        if(rotationReady&&current?.id==sceneId&&!classroomLoading)applyClassroomSettings()
+        val now=data.optLong("now")
+        val list=data.optJSONArray("voice")
+        if(list!=null)for(i in 0 until list.length()){
+            val v=list.optJSONObject(i)?:continue;val id=v.optLong("id")
+            if(id>0&&voiceSeen.add(id)&&now-v.optLong("created")<=120000)voiceQueue.add(id)
+        }
+        pumpVoice()
+    }
+    private var cardboardRequested=false
+    private fun applyClassroomSettings(){
+        val s=lessonState?:return
+        if(s.optString("status") !in listOf("running","paused"))return
+        val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?:return
+        if(current?.id!=scene.optInt("id")||!rotationReady)return
+        classroomCover.visibility=View.GONE
+        syncViewerInterface()
+        audio.setPaused(!s.optBoolean("audio")||s.optString("status")!="running"||teacherSpeaking)
+        val vr=s.optBoolean("cardboard")
+        // Classroom Cardboard commands are ignored on a flat television.
+        cardboardRequested=vr
+        val ink=s.optJSONObject("ink")?.optJSONArray(current!!.id.toString())
+        val sig=ink?.toString().orEmpty()
+        if(sig!=inkSignature){inkSignature=sig;renderer.classroomInk.setStrokes(ink)}
+        val v=s.optJSONObject("view")
+        if(v==null){viewStamp="";viewMotion=null}
+        else if(v.optString("stamp")!=viewStamp){
+            viewStamp=v.optString("stamp")
+            val dy=(((v.optDouble("yaw").toFloat()-renderer.yaw+180f)%360f+360f)%360f)-180f
+            val dp=v.optDouble("pitch").toFloat()-renderer.pitch
+            viewMotion=floatArrayOf(renderer.yaw,renderer.pitch,renderer.fieldOfView,dy,dp,v.optDouble("fov",75.0).toFloat())
+            viewStart=android.os.SystemClock.uptimeMillis()
+            viewDuration=(450f+6f*kotlin.math.sqrt(dy*dy+dp*dp)).coerceIn(450f,1600f)
+        }
+    }
+    private fun tickClassroomView(now:Long){
+        val m=viewMotion?:return
+        val t=((now-viewStart).toFloat()/viewDuration).coerceIn(0f,1f);val e=t*t*(3-2*t)
+        renderer.yaw=m[0]+m[3]*e;renderer.pitch=m[1]+m[4]*e;renderer.fieldOfView=m[2]+(m[5]-m[2])*e
+        if(gyro){baseline=filteredGyro;baselineView=Pair(renderer.yaw,renderer.pitch)}
+        if(t>=1f)viewMotion=null
+    }
+    private fun stopVoice(clear:Boolean){
+        voiceEpoch++;voiceBusy=false
+        voicePlayer?.release();voicePlayer=null;voiceFile?.delete();voiceFile=null
+        voiceQueue.clear();if(clear)voiceSeen.clear()
+        teacherSpeaking=false;music.duck(guideSpeaking)
+    }
+    private fun pumpVoice(){
+        if(!foreground||groupId==0||voiceBusy||voiceQueue.isEmpty())return
+        val id=voiceQueue.removeFirst();val epoch=voiceEpoch;val group=groupId
+        voiceBusy=true
+        thread(name="MiniVR-teacher-voice"){
+            val result=runCatching{student.downloadVoice(group,id,cacheDir)}
+            runOnUiThread{
+                if(epoch!=voiceEpoch||!foreground||group!=groupId){result.getOrNull()?.delete();return@runOnUiThread}
+                result.onSuccess{file->
+                    voiceFile=file
+                    val player=android.media.MediaPlayer();voicePlayer=player
+                    fun done(){
+                        if(voicePlayer!==player)return
+                        player.release();voicePlayer=null;voiceFile?.delete();voiceFile=null;voiceBusy=false;teacherSpeaking=false
+                        music.duck(guideSpeaking);applyClassroomSettings();pumpVoice()
+                    }
+                    try{
+                        player.setDataSource(file.absolutePath)
+                        player.setOnPreparedListener{if(voicePlayer===player){teacherSpeaking=true;audio.pause();music.duck(true);runCatching{player.start()}.onFailure{done()}}}
+                        player.setOnCompletionListener{done()};player.setOnErrorListener{_,_,_->done();true};player.prepareAsync()
+                    }catch(_:Exception){done()}
+                }.onFailure{voiceBusy=false;pumpVoice()}
+            }
+        }
+    }
+
+    private fun updateMusicButton() {
+        if (!::musicButton.isInitialized) return
+        musicButton.text = "♫ Музыка"
+        musicButton.isEnabled = music.hasTracks()
+        musicButton.alpha = if (music.hasTracks()) 1f else .45f
+        musicButton.contentDescription = if (music.isPlayingRequested())
+            "Приостановить музыку: " + music.currentTitle()
+        else "Включить музыку: " + music.currentTitle()
+    }
+
+    private fun notifyUser(message: String) {
+        notice.text = message
+    }
+
+    private fun loadCatalog() {
+        notifyUser("Получение каталога…")
+        thread(name = "MiniVR-catalog") {
+            try {
+                val entries = api.catalog()
+                val tracks = runCatching { api.music() }.getOrDefault(emptyList())
+                runOnUiThread {
+                    catalog = entries
+                    music.setTracks(tracks)
+                    updateMusicButton()
+                    notifyUser("${entries.size} материалов · ${tracks.size} музыкальных треков")
+                    showCatalogDialog()
+                }
+            } catch (error: Exception) {
+                runOnUiThread { notifyUser("Ошибка каталога: ${error.message}"); showCatalogDialog() }
+            }
+        }
+    }
+
+    private fun openCatalog() {
+        if(groupId!=0)return
+        api.offlinePlayback=false
+        if (catalog.isEmpty()) loadCatalog() else showCatalogDialog()
+    }
+
+    private fun showCatalogDialog() {
+        thread(name = "MiniVR-cache-list") {
+            val cached = api.cachedPanoramas()
+            runOnUiThread { if (!isFinishing && !isDestroyed) showCatalogEntries(cached) }
+        }
+    }
+
+    private fun catalogItems(cached: List<CatalogEntry>): List<NativeMenuDialogs.Item> {
+        val entries = catalog.map { item ->
+            NativeMenuDialogs.Item(
+                item.id, item.title,
+                item.description.ifBlank {
+                    if (item.isTour) "Интерактивная виртуальная экскурсия" else "Иммерсивный VR-материал"
+                },
+                if (item.isTour) "TOUR" else item.format.uppercase(),
+                if (item.isTour) "tour" else "panorama",
+                selectedMaterialId == item.id && selectedMaterialIsTour == item.isTour,
+                item.thumbnail
+            )
+        }
+        val offline = cached.map { item ->
+            NativeMenuDialogs.Item(item.id, item.title, item.description.ifBlank { "Сохранённая панорама" },
+                "КЭШ", "cache", false, null)
+        }
+        return entries + offline
+    }
+
+    private fun showCatalogEntries(cached: List<CatalogEntry>) {
+        menus.showCatalog(catalogItems(cached), onRefresh = { complete ->
+            thread(name = "MiniVR-catalog-refresh") {
+                val result = runCatching { api.catalog(requireNetwork = true) }
+                val refreshedCache = runCatching { api.cachedPanoramas() }.getOrDefault(cached)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    result.onSuccess { catalog = it }
+                    complete(result.map { catalogItems(refreshedCache) })
+                }
+            }
+        }) { item ->
+            if (item.group == "tour") openTour(item.id) else openPanorama(item.id, item.group == "cache")
+        }
+    }
+
+    private fun openPanorama(id: Int, offline: Boolean = false) {
+        if(groupId!=0)return
+        api.offlinePlayback=false
+        val token = generation.incrementAndGet()
+        ui.removeCallbacks(nextScene)
+        notifyUser("Загрузка панорамы…")
+        thread(name = "MiniVR-panorama") {
+            try {
+                val scene = api.panorama(id, offline)
+                runOnUiThread {
+                    if (token != generation.get()) return@runOnUiThread
+                    tour = null
+                    index = -1
+                    selectedMaterialId = id
+                    selectedMaterialIsTour = false
+                    displayScene(scene, token)
+                }
+            } catch (e: Exception) { showLoadError(token, e) }
+        }
+    }
+
+    private fun openTour(id: Int, saved:Boolean=false) {
+        if(groupId!=0)return
+        api.offlinePlayback=saved
+        val token = generation.incrementAndGet()
+        ui.removeCallbacks(nextScene)
+        notifyUser("Загрузка экскурсии…")
+        thread(name = "MiniVR-tour") {
+            try {
+                val loaded = api.tour(id,saved)
+                val savedTracks=if(saved)api.music(id) else null
+                check(loaded.scenes.isNotEmpty()) { "В экскурсии нет опубликованных сцен" }
+                runOnUiThread {
+                    if (token != generation.get()) return@runOnUiThread
+                    tour = loaded
+                    if(savedTracks!=null){music.setTracks(savedTracks);updateMusicButton()}
+                    if(!saved)prepareTour(id,"solo:$id",loaded.startSceneId?:0)
+                    selectedMaterialId = id
+                    selectedMaterialIsTour = true
+                    val start = loaded.scenes.indexOfFirst { it.id == loaded.startSceneId }
+                    index = if (start < 0) 0 else start
+                    displayScene(loaded.scenes[index], token)
+                }
+            } catch (e: Exception) { showLoadError(token, e) }
+        }
+    }
+
+    private fun displayScene(scene: SceneEntry, token: Int = generation.incrementAndGet()) {
+        ui.removeCallbacks(nextScene)
+        tileStreamer?.stop()
+        tileStreamer = null
+        audio.stop()
+        rotationReady = false
+        tvAutoRotate=null
+        rotationDirection = 1
+        current = scene
+        lastCameraPose=null
+        renderer.native3DObjects.setModels(emptyList())
+        guidedIndex = -1
+        overlay.hotspots = emptyList()
+        val hasStart = scene.startYaw != null && scene.startPitch != null && scene.startFov != null
+        renderer.yaw = if (hasStart) scene.startYaw!! else 0f
+        renderer.pitch = if (hasStart) scene.startPitch!! else 0f
+        renderer.fieldOfView = if (hasStart) scene.startFov!! else 75f
+        renderer.motionX = 0f
+        renderer.motionY = 0f
+        updateNavigationButtons()
+        baseline = null
+        title.text = scene.title
+        notifyUser("Загрузка изображения…")
+        thread(name = "MiniVR-image") {
+            try {
+                var tiles: NativeTileStreamer? = null
+                val tiled = scene.tilesManifest.takeIf {
+                    !api.offlinePlayback &&
+                    scene.projection == "360" && scene.stereo == "mono"
+                }
+                val bitmap = if (tiled != null) {
+                    runCatching {
+                        val streamer = NativeTileStreamer(api, renderer, api.tileManifest(tiled))
+                        val low = streamer.baseBitmap()
+                        tiles = streamer
+                        low
+                    }.getOrElse { api.bitmap(scene.image) }
+                } else api.bitmap(scene.image)
+                if (token != generation.get()) { bitmap.recycle(); return@thread }
+                val aspect = if (scene.stereo.equals("sbs", true)) bitmap.width / 2f / bitmap.height
+                    else if (scene.stereo.equals("tb", true)) bitmap.width * 2f / bitmap.height
+                    else bitmap.width.toFloat() / bitmap.height
+                val spec = PanoramaFormat(
+                    scene.projection, scene.stereo,
+                    scene.effects.optBoolean("mirrorHorizontal", false), aspect
+                )
+                val imageWidth = bitmap.width
+                renderer.offerImage(bitmap, spec, NativeSceneEffects.from(scene.effects))
+                val nativeModels = scene.objects.mapNotNull { item ->
+                    runCatching {
+                        val file = api.modelFile(item.url)
+                        val mesh = Native3DModelLoader.load(file.readBytes(), item.format)
+                        Native3DObjectRenderer.Model(mesh, item.settings)
+                    }.onFailure { android.util.Log.w("MiniVR", "3D object skipped: ${item.name}", it) }.getOrNull()
+                }
+                if (token == generation.get()) renderer.native3DObjects.setModels(nativeModels)
+                loadDepthAndMasks(scene, token)
+                runOnUiThread {
+                    if (token != generation.get()) { tiles?.stop(); return@runOnUiThread }
+                    rotationImageWidth = imageWidth
+                    rotationReady = true
+                    tileStreamer = tiles
+                    tiles?.start()
+                    val stops = tour?.hotspots?.filter { it.sceneId == scene.id } ?: emptyList()
+                    overlay.hotspots = stops
+                    audio.enterScene(scene.audio)
+                    narrationPaused = false
+                    if(groupId!=0){overlay.hotspots=emptyList();applyClassroomSettings()}
+                    val trackId = scene.effects.optInt("musicTrackId", 0)
+                    if (trackId > 0) music.selectTrack(trackId)
+                    updateMusicButton()
+                    notice.text = scene.title
+                    if (autoplay) scheduleNext(scene)
+                }
+            } catch (e: Exception) { showLoadError(token, e) }
+        }
+    }
+
+    private fun loadDepthAndMasks(scene: SceneEntry, token: Int) {
+        val settings = scene.effects
+        if (scene.projection != "360" || scene.stereo != "mono") return
+        thread(name = "MiniVR-environment-masks") {
+            runCatching { NativeEffectMasks.from(settings) }.getOrNull()?.let { masks ->
+                if (token == generation.get()) renderer.offerEnvironmentMasks(masks)
+                else masks.recycle()
+            }
+        }
+        val depth = settings.optString("parallaxDepth").takeIf {
+            settings.optBoolean("parallaxEnabled") && it.isNotBlank() && it != "null"
+        }
+        if (depth != null) thread(name = "MiniVR-depth") {
+            runCatching {
+                val map = api.bitmap(depth, 2048)
+                val fx=NativeSceneEffects.from(settings)
+                val raw=IntArray(map.width*map.height)
+                map.getPixels(raw,0,map.width,0,0,map.width,map.height)
+                val histogram=IntArray(256)
+                for(i in raw.indices){raw[i]=(raw[i] ushr 16) and 255;histogram[raw[i]]++}
+                val thresholds=NativeDepthShells.thresholds(fx.depthThresholds,fx.depthGroups,fx.skySeparate,histogram)
+                val atlas=Bitmap.createBitmap(NativeDepthShells.ownershipAtlas(raw,map.width,map.height,thresholds),map.width,map.height,Bitmap.Config.ARGB_8888)
+                if (token == generation.get()) renderer.offerDepth(map,atlas,NativeDepthShells.centers(thresholds),thresholds.size+1) else {map.recycle();atlas.recycle()}
+            }
+        }
+        thread(name = "MiniVR-masks") {
+            (NativeSceneEffects.decodeMask(settings, "parallaxWaterMask")
+                ?: NativeSceneEffects.polygonMask(settings, "water"))?.let {
+                if (token == generation.get()) renderer.offerWaterMask(it) else it.recycle()
+            }
+            (NativeSceneEffects.decodeMask(settings, "parallaxFoliageMask")
+                ?: NativeSceneEffects.polygonMask(settings, "vegetation"))?.let {
+                if (token == generation.get()) renderer.offerFoliageMask(it) else it.recycle()
+            }
+        }
+    }
+
+    private fun showLoadError(token: Int, error: Exception) {
+        if(groupId!=0&&token==generation.get())runOnUiThread{if(token==generation.get()){requestedScene=0;rotationReady=false;classroomLabel.text="Ошибка загрузки панорамы: "+error.message;classroomCover.visibility=View.VISIBLE}}
+        runOnUiThread {
+            if (token == generation.get()) notifyUser("Ошибка: ${error.message}")
+        }
+    }
+
+    private fun indexLabel(): String {
+        val t = tour ?: return "Панорама"
+        return "Сцена ${index + 1} из ${t.scenes.size}"
+    }
+
+    private fun updateNavigationButtons() {
+        if (!::previousButton.isInitialized) return
+        val size = if(groupId!=0)0 else tour?.scenes?.size ?: 0
+        previousButton.isEnabled = size > 0 && index > 0
+        nextButton.isEnabled = size > 0 && index < size - 1
+        scenesButton.isEnabled = size > 0
+        previousButton.alpha = if (previousButton.isEnabled) 1f else .4f
+        nextButton.alpha = if (nextButton.isEnabled) 1f else .4f
+        scenesButton.alpha = if (scenesButton.isEnabled) 1f else .4f
+        scenesButton.text = if (size > 0) "▦ ${index + 1}/$size" else "▦ Сцены"
+    }
+
+    private fun depthAvailable(): Boolean {
+        val scene = current ?: return false
+        return scene.projection == "360" && scene.stereo == "mono" &&
+            scene.effects.optBoolean("parallaxEnabled") &&
+            scene.effects.optString("parallaxDepth").let { it.isNotBlank() && it != "null" }
+    }
+
+    private fun openControls() {
+        fun option(title: String, detail: String, icon: String, section: String,
+                   enabled: () -> Boolean = { true }, active: () -> Boolean = { false },
+                   close: Boolean = false, toggle: Boolean = false,
+                   tap: () -> Unit) = NativeMenuDialogs.Control(
+            title, detail, icon, section, enabled, active, close, tap, toggle)
+
+        menus.showControls(listOf(
+            option("Скачанные экскурсии", "Офлайн-библиотека", "↓", "Хранилище", enabled={groupId==0},close=true) { showOfflineTours() },
+            option("Скачать экскурсию", "Сохранить все материалы", "↓", "Хранилище", enabled={groupId==0&&tour!=null&&!api.offlinePlayback},close=true) { tour?.let{downloadOffline(it.id)} },
+            option("Кэш материалов", "Лимит и очистка", "↓", "Хранилище", close=true) { cacheSettings() },
+            option("3D-параллакс", "Объём по карте глубины", "3D", "Просмотр",
+                enabled = { depthAvailable() }, active = { renderer.depthEnabled }, toggle = true) {
+                renderer.depthEnabled = !renderer.depthEnabled
+            },
+            option("Графические эффекты", "Вода, частицы, освещение", "FX", "Просмотр",
+                active = { renderer.effectsEnabled }, toggle = true) {
+                renderer.effectsEnabled = !renderer.effectsEnabled
+            },
+            option("Автоматическое вращение","Плавный поворот панорамы","↻","Просмотр",
+                enabled={groupId==0&&current?.projection=="360"},active={tvAutoRotate?:current?.effects?.optBoolean("rotation")?:false},toggle=true){
+                tvAutoRotate=!(tvAutoRotate?:current?.effects?.optBoolean("rotation")?:false)
+            },
+            option("Каталог","Панорамы и экскурсии","▦","Просмотр",enabled={groupId==0},close=true){openCatalog()},
+            option("Группы преподавателя","Подключиться к занятию","●","Просмотр",close=true){showStudentGroups()},
+            option("Скрыть интерфейс","Стрелки — обзор, OK — меню","−","Просмотр",enabled={groupId==0},close=true){interfaceHidden=true;syncViewerInterface()},
+            option("Приблизить", "Уменьшить угол обзора", "+", "Просмотр") {
+                renderer.fieldOfView = (renderer.fieldOfView - 8).coerceAtLeast(35f)
+            },
+            option("Отдалить", "Увеличить угол обзора", "−", "Просмотр") {
+                renderer.fieldOfView = (renderer.fieldOfView + 8).coerceAtMost(100f)
+            },
+            option("Вернуть направление", "Сбросить поворот камеры", "⟳", "Просмотр") {
+                resetView()
+            },
+            option("Аудиогид", "Приостановить или продолжить речь", "🎙", "Звук",
+                enabled = { groupId==0 && current != null }, active = { !narrationPaused }, toggle = true) {
+                narrationPaused = audio.togglePause()
+            },
+            option("Музыка", "Воспроизведение / пауза", "♫", "Звук",
+                enabled = { music.hasTracks() }, active = { music.isPlayingRequested() }, toggle = true) {
+                music.toggle()
+                updateMusicButton()
+            },
+            option("Предыдущий трек", "Переключить музыку назад", "◀", "Звук",
+                enabled = { music.hasTracks() }) {
+                music.skip(-1)?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+                updateMusicButton()
+            },
+            option("Следующий трек", "Переключить музыку вперёд", "▶", "Звук",
+                enabled = { music.hasTracks() }) {
+                music.skip(1)?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+                updateMusicButton()
+            },
+            option("Список сцен", "Открыть маршрут экскурсии", "▦", "Экскурсия",
+                enabled = { tour != null }, close = true) {
+                openScenes()
+            },
+            option("Точки рассказа", "Выбрать комментарий и прослушать", "◎", "Экскурсия",
+                enabled = { (current?.guidedPoints?.length() ?: 0) > 0 }, close = true) {
+                openGuidedPoints()
+            },
+            option("Описание", "Информация о панораме", "ⓘ", "Экскурсия",
+                enabled = { current != null }, close = true) {
+                showDescription()
+            },
+            option("Автомаршрут", "Автоматическая смена сцен", "↻", "Экскурсия",
+                enabled = { groupId==0 && tour != null }, active = { autoplay }, toggle = true) {
+                autoplay = !autoplay
+                ui.removeCallbacks(nextScene)
+                if (autoplay) current?.let { scheduleNext(it) }
+            }
+        ))
+    }
+
+    private fun scheduleNext(scene: SceneEntry) {
+        if(groupId!=0)return
+        val seconds = (scene.durationSeconds ?: scene.effects.optInt("tourDuration", 30))
+        if (seconds > 0 && tour != null && index < (tour?.scenes?.lastIndex ?: 0))
+            ui.postDelayed(nextScene, seconds.coerceIn(1, 3600) * 1000L)
+    }
+
+    private fun moveScene(direction: Int) {
+        if(groupId!=0)return
+        val scenes = tour?.scenes ?: return
+        val next = index + direction
+        if (next in scenes.indices) {
+            index = next
+            displayScene(scenes[next])
+        } else Toast.makeText(this, "Конец маршрута", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openScenes() {
+        if(groupId!=0)return
+        val t = tour ?: return
+        val items = t.scenes.mapIndexed { i, scene ->
+            NativeMenuDialogs.Item(i, scene.title,
+                "Сцена ${i + 1} из ${t.scenes.size}",
+                "%02d".format(i + 1), group = "scene", selected = i == index,
+                thumbnail = scene.preview)
+        }
+        menus.showList("Сцены экскурсии", t.title, items,
+            footerText = if (autoplay) "⏸ Отключить автомаршрут" else "▶ Включить автомаршрут",
+            onFooter = {
+                autoplay = !autoplay
+                ui.removeCallbacks(nextScene)
+                if (autoplay) current?.let { scheduleNext(it) }
+                if (autoplay) "⏸ Отключить автомаршрут" else "▶ Включить автомаршрут"
+            }) { selected ->
+                index = selected.id
+                displayScene(t.scenes[index])
+            }
+    }
+
+    private fun onHotspot(h: HotspotEntry) {
+        if(groupId!=0)return
+        when (h.type) {
+            "scene" -> {
+                val t = tour ?: return
+                val destination = t.scenes.indexOfFirst { it.id == h.targetSceneId }
+                if (destination >= 0) { index = destination; displayScene(t.scenes[destination]) }
+            }
+            "image" -> {
+                val target = h.content ?: return
+                if (h.imageStereo.equals("sbs", true) || h.imageStereo.equals("tb", true)) {
+                    NativeStereoPhotoDialog(this, api).show(target, h.imageStereo, h.label)
+                    return
+                }
+                menus.showImage(h.label) { view, dialog ->
+                    thread(name = "MiniVR-hotspot-image") {
+                        try {
+                            val bmp = api.bitmap(target)
+                            runOnUiThread {
+                                if (dialog.isShowing) view.setImageBitmap(bmp) else bmp.recycle()
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread { Toast.makeText(this, e.message, Toast.LENGTH_SHORT).show() }
+                        }
+                    }
+                }
+            }
+            else -> menus.showInfo(h.label, h.content.orEmpty(), "MINIVR / ТОЧКА ИНТЕРЕСА")
+        }
+    }
+
+    private fun openGuidedPoints() {
+        if(groupId!=0)return
+        val scene = current ?: return
+        val points = scene.guidedPoints
+        if (points.length() == 0) {
+            Toast.makeText(this, "В этой сцене нет точек рассказа", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val items = (0 until points.length()).map { i ->
+            val point = points.getJSONObject(i)
+            NativeMenuDialogs.Item(i,
+                point.optString("title", "Точка рассказа"),
+                "Аудиоточка ${i + 1} из ${points.length()}",
+                "%02d".format(i + 1), group = "point", selected = i == guidedIndex)
+        }
+        menus.showList("Точки рассказа", current?.title.orEmpty(), items) { selected ->
+            showGuidedPoint(selected.id)
+        }
+    }
+
+    private fun showMusicPlayer() {
+        val tracks=music.playlist()
+        val choices=listOf(if(music.isPlayingRequested()) "Пауза" else "Воспроизвести","Предыдущий трек","Следующий трек")+tracks.map { it.title + if(it.artist.isBlank()) "" else " · "+it.artist }
+        android.app.AlertDialog.Builder(this).setTitle("Музыка · "+music.currentTitle())
+            .setItems(choices.toTypedArray()) { _, i ->
+                when(i){0->music.toggle();1->music.skip(-1);2->music.skip(1);else->music.playTrack(tracks[i-3].id)}
+                updateMusicButton()
+            }.setNegativeButton("Закрыть",null).show()
+    }
+
+    private fun showDescription() {
+        val scene = current ?: return
+        val message = scene.description.ifBlank { "Описание для этой панорамы не задано" }
+        menus.showInfo(scene.title, message, "MINIVR / ОПИСАНИЕ")
+    }
+
+    private fun showGuidedPoint(i: Int) {
+        val points = current?.guidedPoints ?: return
+        if (i !in 0 until points.length()) return
+        val point: JSONObject = points.getJSONObject(i)
+        guidedIndex = i
+        renderer.yaw = point.optDouble("yaw", 0.0).toFloat()
+        renderer.pitch = point.optDouble("pitch", 0.0).toFloat()
+        val pointAudio = point.optString("audio").takeIf { it.isNotBlank() && it != "null" }
+        audio.playPoint(pointAudio)
+        menus.showInfo(point.optString("title", "Точка ${i + 1}"),
+            point.optString("text", ""), "MINIVR / АУДИОТОЧКА ${i + 1}",
+            nextLabel = if (i == points.length() - 1) null else "СЛЕДУЮЩАЯ →",
+            onNext = if (i + 1 < points.length()) ({ showGuidedPoint(i + 1) }) else null)
+    }
+
+    private fun resetView() {
+        renderer.yaw = 0f; renderer.pitch = 0f
+        renderer.motionX = 0f; renderer.motionY = 0f
+        baseline = null
+    }
+
+    private fun showHeadsetProfiles() {
+        val saved=headsetProfiles.all()
+        val options=listOf("Shinecon — выбрать модель","Сканировать QR-код","Вставить ссылку QR","Ручная настройка","Без коррекции")+saved.map{it.name}
+        android.app.AlertDialog.Builder(this).setTitle("VR-очки").setItems(options.toTypedArray()){_,i->
+            when(i){
+                0 -> showShineconProfiles()
+                1 -> openQrScanner()
+                2 -> {val edit=android.widget.EditText(this);edit.hint="https://…?p=…"
+                    android.app.AlertDialog.Builder(this).setTitle("Ссылка Cardboard").setView(edit)
+                        .setPositiveButton("Импорт"){_,_->importHeadset(edit.text.toString())}.setNegativeButton("Отмена",null).show()}
+                3 -> editHeadset(headsetProfiles.active())
+                4 -> applyHeadset(CardboardProfile())
+                else -> applyHeadset(saved[i-5])
+            }
+        }.setNegativeButton("Закрыть",null).show()
+    }
+
+    private fun showShineconProfiles(){
+        val saved=headsetProfiles.all().associateBy{it.name}
+        val presets=ShineconProfiles.all.map{saved[it.name]?:it}
+        android.app.AlertDialog.Builder(this).setTitle("Shinecon — модель очков")
+            .setItems(presets.map{it.name}.toTypedArray()){_,i->
+                val p=presets[i]
+                android.app.AlertDialog.Builder(this).setTitle(p.name)
+                    .setMessage("Начальный профиль, не заводская калибровка. Проверьте совмещение изображений и при необходимости настройте линзы под свой телефон.")
+                    .setPositiveButton("Выбрать"){_,_->applyHeadset(p)}
+                    .setNeutralButton("Настроить"){_,_->editHeadset(p)}
+                    .setNegativeButton("Отмена",null).show()
+            }.setNegativeButton("Назад"){_,_->showHeadsetProfiles()}.show()
+    }
+
+    private fun applyHeadset(p:CardboardProfile){
+        headsetProfiles.select(p);renderer.cardboardProfile=p;surface.requestRender()
+        Toast.makeText(this,p.name+(if(p.physical)" · оптика включена" else " · без физической коррекции"),Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openQrScanner(){
+        try{
+            startActivityForResult(android.content.Intent(this,CardboardQrActivity::class.java),742)
+        }catch(error:Exception){
+            android.util.Log.e("MiniVR","QR launch",error)
+            Toast.makeText(this,"Не удалось запустить сканер. Вставьте ссылку QR вручную.",Toast.LENGTH_LONG).show()
+        }
+    }
+    @Deprecated("Scanner result")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:android.content.Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==742&&resultCode==RESULT_OK)data?.getStringExtra(CardboardQrActivity.RESULT_QR)?.let{importHeadset(it)}
+    }
+
+    private fun importHeadset(raw:String) {
+        // Resolve only known Cardboard short-link hosts, never arbitrary scanned URLs.
+        thread(name="Cardboard-QR"){
+            val result=runCatching {
+                var url=raw.trim()
+                if(url.startsWith("wwgc.page.link/"))url="https://"+url
+                if(android.net.Uri.parse(url).host?.endsWith(".page.link")==true)error("Ссылка Google устарела. Выберите модель в разделе Shinecon или настройте оптику вручную.")
+                repeat(5){
+                    val uri=android.net.Uri.parse(url)
+                    if(uri.getQueryParameter("p")!=null)return@runCatching CardboardProfile.parseQr(url)
+                    require(uri.scheme=="https"&&uri.host in listOf("goo.gl","g.co","google.com","www.google.com","arvr.google.com")){"Нужна ссылка Cardboard"}
+                    val connection=java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    try{connection.instanceFollowRedirects=false;connection.connectTimeout=5000;connection.readTimeout=5000
+                        require(connection.responseCode in 300..399){"Короткая ссылка недоступна"}
+                        val location=connection.getHeaderField("Location")?:error("Нет адреса профиля")
+                        url=java.net.URL(java.net.URL(url),location).toString()
+                    }finally{connection.disconnect()}
+                }
+                CardboardProfile.parseQr(url)
+            }
+            runOnUiThread{if(!isFinishing&&!isDestroyed)result.onSuccess{editHeadset(it)}.onFailure{Toast.makeText(this,it.message?:"Неверный QR",Toast.LENGTH_LONG).show()}}
+        }
+    }
+
+    private fun editHeadset(p:CardboardProfile) {
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8))}
+        val name=android.widget.EditText(this).apply{setText(if(p.name=="Без коррекции")"Мои очки" else p.name);hint="Название профиля"}
+        content.addView(name)
+        fun field(label:String,value:Float):android.widget.EditText {
+            content.addView(TextView(this).apply{text=label})
+            return android.widget.EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED;setText(value.toString());content.addView(this)}
+        }
+        val lens=field("Межлинзовое расстояние, мм",p.lensMm)
+        val distance=field("Экран — линзы, мм",p.screenMm)
+        val fov=field("Вертикальный угол обзора, °",p.fov)
+        val k1=field("Дисторсия K1",p.k1)
+        val k2=field("Дисторсия K2",p.k2)
+        val scale=field("Масштаб",p.scale)
+        val sx=field("Смещение центров X (доля половины экрана)",p.shiftX)
+        val sy=field("Смещение Y (доля экрана)",p.shiftY)
+        val physical=android.widget.CheckBox(this).apply{text="Учитывать физический размер экрана";isChecked=p.physical};content.addView(physical)
+        val scroll=android.widget.ScrollView(this).apply{addView(content)}
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("Настройка оптики").setView(scroll).setPositiveButton("Сохранить",null).setNegativeButton("Отмена",null).create()
+        dialog.setOnShowListener{dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            fun read(e:android.widget.EditText,min:Float,max:Float):Float {
+                val v=e.text.toString().replace(',','.').toFloatOrNull()?:error("Введите число")
+                require(v in min..max){"Число вне диапазона "+min+"…"+max};return v
+            }
+            runCatching {
+                val label=name.text.toString().trim().take(100);require(label.isNotBlank()&&label!="Без коррекции")
+                CardboardProfile(label,read(lens,35f,95f),read(distance,15f,100f),read(fov,40f,150f),
+                    read(k1,-10f,10f),read(k2,-10f,10f),read(scale,.5f,1.5f),read(sx,-.3f,.3f),read(sy,-.3f,.3f),physical.isChecked)
+            }.onSuccess{headsetProfiles.save(it);applyHeadset(it);dialog.dismiss()}
+             .onFailure{Toast.makeText(this,it.message?:"Проверьте параметры",Toast.LENGTH_LONG).show()}
+        }}
+        dialog.show()
+    }
+
+    private fun syncViewerInterface(){
+        val vr=renderer.cardboard
+        val classroom=groupId!=0
+        val hide=if(classroom)lessonState?.optBoolean("hide")==true else interfaceHidden
+        topBar.visibility=if(vr||hide)View.GONE else View.VISIBLE
+        bottomBar.visibility=if(vr||hide)View.GONE else View.VISIBLE
+        exitVr.visibility=if(vr&&(!hide||classroom))View.VISIBLE else View.GONE
+        vrOpticsButton.visibility=if(vr&&!hide&&!classroom)View.VISIBLE else View.GONE
+        interfaceToggle.visibility=View.GONE
+        interfaceToggle.text=if(interfaceHidden)"☰" else "−"
+        interfaceToggle.contentDescription=if(interfaceHidden)"Показать интерфейс" else "Скрыть интерфейс"
+    }
+
+    private fun setCardboard(active: Boolean) {
+        if(active)return // TV always renders a single full-screen view.
+        if(active&&current==null){
+            Toast.makeText(this,"Сначала откройте панораму",Toast.LENGTH_SHORT).show()
+            return
+        }
+        renderer.cardboardProfile=headsetProfiles.active()
+        val dm=android.util.DisplayMetrics();windowManager.defaultDisplay.getRealMetrics(dm)
+        val xdpi=dm.xdpi.takeIf{it.isFinite()&&it>0f}?:dm.densityDpi.toFloat().coerceAtLeast(1f)
+        val ydpi=dm.ydpi.takeIf{it.isFinite()&&it>0f}?:dm.densityDpi.toFloat().coerceAtLeast(1f)
+        val a=dm.widthPixels/xdpi*25.4f;val b=dm.heightPixels/ydpi*25.4f
+        renderer.screenWidthMm=maxOf(a,b);renderer.screenHeightMm=minOf(a,b)
+        renderer.cardboard = active
+        window.decorView.systemUiVisibility=if(active)
+            (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+            else 0
+        surface.requestRender()
+        requestedOrientation = if (active) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        syncViewerInterface()
+        if (active && !gyro) setGyro(true)
+        overlay.visibility=if(active) View.GONE else View.VISIBLE
+        overlay.invalidate()
+    }
+
+    private fun setGyro(active: Boolean) {
+        sensors.unregisterListener(this)
+        gyro = false
+        gyroSensor = null
+        tiltOnly = false
+        baseline = null
+        filteredGyro = null
+        gyroTimestamp = 0L
+        gravitySample = null
+        magneticSample = null
+        orientationSource = ""
+        if (!active) return
+        for (type in rotationTypes) {
+            val sensor = sensors.getDefaultSensor(type) ?: continue
+            if (runCatching { sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME) }.getOrDefault(false)) {
+                gyroSensor = sensor
+                orientationSource = sensor.name
+                gyro = true
+                break
+            }
+        }
+        if (!gyro) {
+            val accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            val magnetometer = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+            if (accelerometer != null && runCatching { sensors.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_GAME) }.getOrDefault(false)) {
+                gyroSensor = accelerometer
+                val magnetic = magnetometer != null && runCatching { sensors.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_GAME) }.getOrDefault(false)
+                tiltOnly = !magnetic
+                orientationSource = if (magnetic) "Акселерометр + магнитометр" else "Только наклоны; горизонтально — пальцем"
+                gyro = true
+            }
+        }
+        Toast.makeText(this, if (gyro) "GYRO: $orientationSource" else "Нет доступных датчиков ориентации", Toast.LENGTH_LONG).show()
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (!gyro) return
+        val sample: NativeViewOrientation.GyroAngles
+        if (rotationTypes.any { it == gyroSensor?.type }) {
+            if (event.sensor.type != gyroSensor?.type) return
+            val matrix = FloatArray(9)
+            SensorManager.getRotationMatrixFromVector(matrix, event.values)
+            sample = NativeViewOrientation.fromRotationMatrix(matrix) ?: return
+        } else {
+            when(event.sensor.type) {
+                Sensor.TYPE_ACCELEROMETER -> {
+                    if(event.values.size < 3) return
+                    val old = gravitySample
+                    gravitySample = FloatArray(3) { i -> if(old == null) event.values[i] else old[i] * .85f + event.values[i] * .15f }
+                }
+                Sensor.TYPE_MAGNETIC_FIELD -> magneticSample = event.values.copyOf()
+                else -> return
+            }
+            val gravity = gravitySample ?: return
+            if (tiltOnly) {
+                val horizontal = kotlin.math.hypot(gravity[0].toDouble(), gravity[1].toDouble())
+                val elevation = Math.toDegrees(kotlin.math.atan2(-gravity[2].toDouble(), horizontal)).toFloat()
+                if (!elevation.isFinite() || horizontal + kotlin.math.abs(gravity[2]) < .1) return
+                sample = NativeViewOrientation.GyroAngles(0f, elevation)
+            } else {
+                val magnetic = magneticSample ?: return
+                val matrix = FloatArray(9)
+                if (!SensorManager.getRotationMatrix(matrix, null, gravity, magnetic)) return
+                sample = NativeViewOrientation.fromRotationMatrix(matrix) ?: return
+            }
+        }
+        val previous = filteredGyro
+        val elapsed = (event.timestamp - gyroTimestamp) / 1_000_000_000f
+        val direction = if (baseline == null || previous == null || elapsed <= 0f || elapsed > 1f) sample
+            else NativeViewOrientation.smooth(previous, sample, elapsed)
+        filteredGyro = direction
+        gyroTimestamp = event.timestamp
+        val first = baseline
+        if (first == null) {
+            baseline = direction
+            baselineView = Pair(renderer.yaw, renderer.pitch)
+        } else {
+            val delta = NativeViewOrientation.relativeView(first, direction)
+            if (!tiltOnly) renderer.yaw = baselineView.first + delta.yaw
+            renderer.pitch = (baselineView.second + delta.pitch).coerceIn(-89f, 89f)
+            renderer.motionX = (-delta.yaw / 45f).coerceIn(-.7f, .7f)
+            renderer.motionY = (delta.pitch / 45f).coerceIn(-.7f, .7f)
+        }
+    }
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    override fun onPause() {
+        foreground=false;ui.removeCallbacks(classroomPoll);stopVoice(false)
+        ui.removeCallbacks(nextScene)
+        ui.removeCallbacks(rotationTick)
+        touchingPanorama = false
+        sensors.unregisterListener(this)
+        audio.pause()
+        narrationPaused = true
+        music.pause()
+        tileStreamer?.setPaused(true)
+        surface.onPause()
+        super.onPause()
+    }
+    override fun onResume() {
+        super.onResume()
+        foreground=true;if(groupId!=0){ui.removeCallbacks(classroomPoll);ui.post(classroomPoll)}
+        music.resume()
+        updateMusicButton()
+        surface.onResume()
+        rotationClock = android.os.SystemClock.uptimeMillis()
+        ui.removeCallbacks(rotationTick)
+        ui.post(rotationTick)
+        if (autoplay && rotationReady) current?.let { scheduleNext(it) }
+        tileStreamer?.setPaused(false)
+        if (gyro) setGyro(true)
+    }
+    override fun onDestroy() {
+        renderer.onContextRestored=null
+        prefetchEpoch.incrementAndGet();prefetchWorker.shutdownNow();api.pinMedia(emptyList())
+        foreground=false;groupEpoch++;ui.removeCallbacks(classroomPoll);stopVoice(true)
+        generation.incrementAndGet()
+        ui.removeCallbacks(rotationTick)
+        tileStreamer?.stop()
+        ui.removeCallbacks(nextScene)
+        sensors.unregisterListener(this)
+        audio.stop()
+        music.stop()
+        if (this::surface.isInitialized && this::topBar.isInitialized) thumbnails.shutdown()
+        super.onDestroy()
+    }
+    override fun dispatchKeyEvent(event:KeyEvent):Boolean {
+        if(event.action!=KeyEvent.ACTION_DOWN)return super.dispatchKeyEvent(event)
+        val key=event.keyCode
+        if(groupId!=0)return super.dispatchKeyEvent(event)
+        if(key==KeyEvent.KEYCODE_MENU){if(event.repeatCount==0)openControls();return true}
+        if(interfaceHidden && key in listOf(KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER)){
+            if(event.repeatCount==0){if(current==null)openCatalog() else openControls()}
+            return true
+        }
+        if(interfaceHidden&&rotationReady){
+            val step=if(event.repeatCount>0)2.5f else 5f
+            when(key){
+                KeyEvent.KEYCODE_DPAD_LEFT -> {renderer.yaw-=step;renderer.motionX=(renderer.motionX-.08f).coerceIn(-.8f,.8f)}
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {renderer.yaw+=step;renderer.motionX=(renderer.motionX+.08f).coerceIn(-.8f,.8f)}
+                KeyEvent.KEYCODE_DPAD_UP -> {renderer.pitch=(renderer.pitch+step).coerceIn(-85f,85f);renderer.motionY=(renderer.motionY+.08f).coerceIn(-.8f,.8f)}
+                KeyEvent.KEYCODE_DPAD_DOWN -> {renderer.pitch=(renderer.pitch-step).coerceIn(-85f,85f);renderer.motionY=(renderer.motionY-.08f).coerceIn(-.8f,.8f)}
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {if(event.repeatCount==0)moveScene(1)}
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {if(event.repeatCount==0)moveScene(-1)}
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {if(event.repeatCount==0)narrationPaused=audio.togglePause()}
+                KeyEvent.KEYCODE_PLUS,KeyEvent.KEYCODE_EQUALS -> renderer.fieldOfView=(renderer.fieldOfView-5f).coerceAtLeast(35f)
+                KeyEvent.KEYCODE_MINUS -> renderer.fieldOfView=(renderer.fieldOfView+5f).coerceAtMost(100f)
+                else -> return super.dispatchKeyEvent(event)
+            }
+            lastRemoteMove=android.os.SystemClock.uptimeMillis()
+            surface.requestRender();return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    @Deprecated("Use system Back navigation")
+    override fun onBackPressed() {
+        if (renderer.cardboard) setCardboard(false)
+        else if (groupId==0&&current!=null){openCatalog()}
+        else if (groupId!=0) { leaveClassroom();classroomCover.visibility=View.GONE;openCatalog() }
+        else if (tour != null) { tour = null; index = -1; updateNavigationButtons(); openCatalog() }
+        else super.onBackPressed()
+    }
+}
