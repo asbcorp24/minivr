@@ -308,6 +308,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        renderer.rayDepthEnabled=false // Preserve the TV rendering mode independently.
         window.statusBarColor = MiniVrStyle.background
         window.navigationBarColor = MiniVrStyle.background
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
