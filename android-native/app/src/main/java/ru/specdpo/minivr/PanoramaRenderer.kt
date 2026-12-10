@@ -31,6 +31,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     @Volatile var screenHeightMm=0f
     private val optics=CardboardOptics()
     @Volatile var depthEnabled = true
+    @Volatile var vrDepthEnabled = true
     @Volatile var rayDepthEnabled=true
     @Volatile var cardboardRaySteps=12
     @Volatile var cardboardStereoStrength=1f
@@ -296,7 +297,8 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         }
         cardboardHasDepth=hasDepth&&format.projection=="360"&&format.stereo=="mono"
         val stereoFrame=cardboard
-        val useRay=rayDepthEnabled&&cardboardRaySupported&&cardboardHasDepth
+        val useRay=stereoFrame&&rayDepthEnabled&&cardboardRaySupported&&cardboardHasDepth
+        val useDepth=if(stereoFrame&&rayDepthEnabled) vrDepthEnabled&&useRay else depthEnabled&&sceneEffects.depthStrength>0f
         val profile=cardboardProfile
         val optical=stereoFrame&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&hasTexture&&optics.begin(width,height)
         val renderFov=if(stereoFrame&&profile.name!="Без коррекции")profile.fov else fieldOfView
@@ -320,7 +322,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1fv(location("shellCenters[0]"),12,shellCenters,0)
         GLES20.glUniform1i(location("shellCount"),shellCount)
         GLES20.glUniform1i(location("depthFill"),if(sceneEffects.depthFill)1 else 0)
-        GLES20.glUniform1i(location("hasDepth"), if (hasDepth && depthEnabled && sceneEffects.depthStrength > 0f && format.stereo=="mono") 1 else 0)
+        GLES20.glUniform1i(location("hasDepth"), if (hasDepth && useDepth && format.stereo=="mono" && format.projection=="360") 1 else 0)
         GLES20.glUniform1i(location("hasAtlas"), if (hasAtlas) 1 else 0)
         GLES20.glUniform1i(location("hasWaterMask"), if (hasWater) 1 else 0)
         GLES20.glUniform1i(location("hasFoliageMask"), if (hasFoliage) 1 else 0)
@@ -373,7 +375,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1i(location("mirrorImage"), if (format.mirror) 1 else 0)
         GLES20.glUniform1i(location("stereoDepthMode"),if(useRay)2 else 1)
         GLES20.glUniform1i(location("raySteps"),cardboardRaySteps.coerceIn(8,32))
-        GLES20.glUniform1f(location("stereoStrength"),(cardboardStereoStrength*fx.depthStrength).coerceIn(0f,1.5f))
+        GLES20.glUniform1f(location("stereoStrength"),cardboardStereoStrength.coerceIn(0f,1.5f))
         val eyes = if (stereoFrame) 2 else 1
         for (eye in 0 until eyes) {
             val left = eye * width / eyes
