@@ -2,6 +2,7 @@
 import urllib.request
 import json
 import re
+from request_log import request as logged_request
 
 SYSTEM = """Ты автор увлекательных образовательных VR-экскурсий для школьников 12–17 лет.
 Пиши по-русски, связным живым научно-популярным языком. Соблюдай заданный пользователем ориентир длины текста.
@@ -24,22 +25,25 @@ def generate(url, model, title, topic, emit, system_prompt=SYSTEM, target_length
     pieces = []
     done = False
     emit("clear", None)
-    with urllib.request.urlopen(req,timeout=600) as response:
-        for line in response:
-            if not line.strip():
-                continue
-            item = json.loads(line)
-            if item.get("error"):
-                raise RuntimeError(item["error"])
-            piece = item.get("message",{}).get("content","")
-            if piece:
-                pieces.append(piece)
-                emit("chunk",piece)
-            if item.get("done"):
-                done = True
-                break
-    if not done:
-        raise RuntimeError("Поток Ollama прерван")
+    with logged_request("Ollama",req.full_url,payload,context=title) as report:
+        with urllib.request.urlopen(req,timeout=600) as response:
+            report(getattr(response,'status',200))
+            for line in response:
+                if not line.strip():
+                    continue
+                item = json.loads(line)
+                if item.get("error"):
+                    raise RuntimeError(item["error"])
+                piece = item.get("message",{}).get("content","")
+                if piece:
+                    pieces.append(piece)
+                    emit("chunk",piece)
+                if item.get("done"):
+                    report(getattr(response,'status',200),{**item,'generated_text':''.join(pieces)})
+                    done = True
+                    break
+        if not done:
+            raise RuntimeError("Поток Ollama прерван")
     result = re.sub(r"<think>.*?</think>", "", "".join(pieces), flags=re.S|re.I).strip()
     result = re.sub(r"^\s*```(?:text|markdown)?\s*|\s*```\s*$","",result).strip()
     if not result or re.search(r"<think>|[\u3400-\u9fff]",result,re.I):

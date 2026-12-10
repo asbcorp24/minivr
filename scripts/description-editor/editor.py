@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 import requests
+from request_log import open_window
 from site_auth import login_admin
 from local_settings import load_settings, save_settings
 import urllib.request
@@ -78,8 +79,9 @@ class App(tk.Tk):
         self.open_btn.grid(row=0,column=2)
         ttk.Button(top,text="Озвучивание экскурсий",command=self.open_tour_audio).grid(row=1,column=2,rowspan=2,padx=5)
         ttk.Button(top,text="Сохранить настройки",command=self.persist_settings).grid(row=3,column=2,rowspan=2,padx=5)
+        ttk.Button(top,text="Журнал запросов",command=lambda:open_window(self)).grid(row=5,column=2,sticky="e")
         generation = ttk.Frame(top)
-        generation.grid(row=5,column=0,columnspan=3,sticky="ew",pady=(6,0))
+        generation.grid(row=5,column=0,columnspan=2,sticky="ew",pady=(6,0))
         ttk.Button(generation,text="Промпт по умолчанию…",command=self.edit_prompt).pack(side="left",padx=(0,12))
         ttk.Label(generation,text="Длина текста (символов):").pack(side="left")
         self.length_entry=ttk.Spinbox(generation,from_=100,to=12000,increment=100,textvariable=self.target_length,width=9)
@@ -553,9 +555,9 @@ class App(tk.Tk):
                 matches=None
                 if with_search:
                     self.events.put(("status","Yandex Search: поиск похожих изображений…"))
-                    matches=search_similar(jpeg,search_key,search_folder)
+                    matches=search_similar(jpeg,search_key,search_folder,context=f"ID {row['id']}: {row['title']}")
                     self.events.put(("status",f"Найдено источников: {len(matches)}. Определение места…"))
-                self.events.put(("vision_result",(row["id"],recognize(jpeg,key,folder,matches),matches)))
+                self.events.put(("vision_result",(row["id"],recognize(jpeg,key,folder,matches,context=f"ID {row['id']}: {row['title']}"),matches)))
             except Exception as e:
                 self.events.put(("vision_error",str(e)))
         threading.Thread(target=task,daemon=True).start()
