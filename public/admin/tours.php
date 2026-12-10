@@ -1,5 +1,29 @@
 <?php require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();require_once __DIR__.'/../../src/db.php';require_once __DIR__.'/../../src/upload.php';require_once __DIR__.'/../../src/guided-scene-points.php';require_once __DIR__.'/../../src/tour-builder.php';require_once __DIR__.'/../../src/tour-geo.php';if(!($_SESSION['admin']??false)){header('Location:/admin/');exit;}$db=db();$edit=(int)($_GET['edit']??$_POST['tour_id']??0);
 if(!isset($_SESSION['tour_builder_csrf']))$_SESSION['tour_builder_csrf']=bin2hex(random_bytes(32));
+if($_SERVER['REQUEST_METHOD']==='POST'&&isset($_POST['sync_scene_titles'])){
+ header('Content-Type: application/json; charset=utf-8');
+ header('Cache-Control: no-store');
+ try{
+  if(!hash_equals($_SESSION['tour_builder_csrf'],(string)($_POST['csrf_token']??''))){http_response_code(403);throw new RuntimeException('Сессия устарела. Обновите страницу.');}
+  $scope=(string)($_POST['scope']??'');
+  if(!in_array($scope,['all','current'],true)||($scope==='current'&&$edit<=0))throw new RuntimeException('Некорректная область синхронизации.');
+  $tourId=$scope==='all'?0:$edit;
+  $mode=(string)$_POST['sync_scene_titles'];
+  if($mode==='preview'){
+   $changes=tourSceneTitleDifferences($db,$tourId);
+   $reply=['ok'=>true,'count'=>count($changes),'hash'=>tourSceneTitlePlanHash($changes)];
+  }elseif($mode==='apply'){
+   $changes=syncTourSceneTitles($db,$tourId,(string)($_POST['plan_hash']??''));
+   $reply=['ok'=>true,'count'=>count($changes),'changes'=>array_values(array_filter($changes,static fn($row)=>$row['tour_id']===$edit))];
+  }else throw new RuntimeException('Неизвестное действие.');
+  echo json_encode($reply,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+ }catch(Throwable $e){
+  if(http_response_code()!==403)http_response_code(400);
+  error_log('MiniVR sync scene titles: '.$e->getMessage());
+  echo json_encode(['ok'=>false,'error'=>$e instanceof RuntimeException&&!($e instanceof PDOException)?$e->getMessage():'Не удалось синхронизировать названия.'],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+ }
+ exit;
+}
 if($_SERVER['REQUEST_METHOD']==='POST'&&isset($_POST['toggle_publish'])){
  if(!hash_equals($_SESSION['tour_builder_csrf'],(string)($_POST['csrf_token']??''))){http_response_code(403);exit('Неверный защитный токен');}
  $id=(int)$_POST['toggle_publish'];$q=$db->prepare('UPDATE tours SET published=CASE WHEN published=1 THEN 0 ELSE 1 END WHERE id=?');$q->execute([$id]);header('Location:/admin/tours.php');exit;
@@ -42,6 +66,15 @@ $db->commit();header('Location:?edit='.$edit .'&added='.$added.'#tour-add-scene'
 
 $tours=$db->query("SELECT * FROM tours ORDER BY id DESC")->fetchAll();$panos=[];$scenes=[];$tourRow=null;if($edit){$q=$db->prepare("SELECT * FROM tours WHERE id=?");$q->execute([$edit]);$tourRow=$q->fetch();$q=$db->prepare("SELECT s.*,p.image,p.preview,p.title panorama_title,p.projection,p.stereo,(SELECT COUNT(*) FROM hotspots h WHERE h.scene_id=s.id) hotspot_count FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? ORDER BY s.sort_order,s.id");$q->execute([$edit]);$scenes=$q->fetchAll();$q=$db->prepare("SELECT p.* FROM panoramas p WHERE NOT EXISTS (SELECT 1 FROM tour_scenes s WHERE s.tour_id=? AND s.panorama_id=p.id) ORDER BY p.title,p.id");$q->execute([$edit]);$panos=$q->fetchAll();}?>
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/assets/admin.css"><title>Экскурсии</title><?php if($edit):?><link rel="stylesheet" href="/assets/vendor/leaflet/leaflet.css?v=<?=filemtime(__DIR__.'/../assets/vendor/leaflet/leaflet.css')?>"><?php endif;?></head><body><aside><div class="logo">MINI<span>VR</span></div><a href="/admin/">◉ Материалы</a><a class="active">◇ Экскурсии</a><a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a></aside><main><header><div><small>TOUR BUILDER</small><h1><?=$tourRow?htmlspecialchars($tourRow['title']):'Экскурсии'?></h1></div><?php if($tourRow&&$scenes):?><a class="btn" target="_blank" href="/tour.php?id=<?=$edit?>">▶ ПРОСМОТРЕТЬ</a><?php endif;?></header>
+<section class="editor" style="margin:12px 0;padding:12px" id="tour-title-sync" data-tour="<?=$edit?>" data-csrf="<?=htmlspecialchars($_SESSION['tour_builder_csrf'],ENT_QUOTES,'UTF-8')?>">
+ <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+ <?php if($tourRow):?><button type="button" class="btn" data-sync-scope="current">СИНХРОНИЗИРОВАТЬ ТЕКУЩУЮ ЭКСКУРСИЮ</button><?php endif;?>
+ <button type="button" class="btn" data-sync-scope="all">СИНХРОНИЗИРОВАТЬ ВСЕ ЭКСКУРСИИ</button>
+ <span data-sync-status role="status" aria-live="polite"></span>
+ </div>
+ <small>Названия сцен будут приведены к названиям панорам из галереи, включая вручную заданные названия. Остальные настройки сохраняются.</small>
+</section>
+<script src="/assets/tour-title-sync.js?v=<?=filemtime(__DIR__.'/../assets/tour-title-sync.js')?>" defer></script>
 <?php if(!$edit):?><div class="tour-admin-grid"><form class="editor" method="post"><input type="hidden" name="create" value="1"><label>Название<input name="title" required></label><label>Slug<input name="slug"></label><label>Описание<textarea name="description"></textarea></label><button class="btn">＋ СОЗДАТЬ ЭКСКУРСИЮ</button></form><div class="tour-list"><?php foreach($tours as $t):?><div style="display:flex;align-items:center;gap:10px"><a class="tour-card" href="?edit=<?=$t['id']?>"><small>TOUR #<?=$t['id']?></small><b><?=htmlspecialchars($t['title'])?></b><span>/<?=htmlspecialchars($t['slug'])?> →</span><small><?=$t['published']?'ОПУБЛИКОВАНА':'СКРЫТА'?></small></a><form method="post"><input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['tour_builder_csrf'],ENT_QUOTES)?>"><button name="toggle_publish" value="<?=(int)$t['id']?>" onclick="return confirm('Изменить видимость экскурсии в каталоге? iframe останутся доступны.')"><?=$t['published']?'УБРАТЬ С ПУБЛИКАЦИИ':'ОПУБЛИКОВАТЬ'?></button></form></div><?php endforeach;?></div></div>
 <?php else:?><div class="builder-head"><a href="/admin/tours.php">← Все экскурсии</a><span><?=count($scenes)?> сцен</span></div><form class="editor tour-settings" method="post" enctype="multipart/form-data"><input type="hidden" name="tour_id" value="<?=$edit?>"><input type="hidden" name="save_tour" value="1"><h3>Настройки экскурсии</h3><div class="form-columns"><label>Название<input name="title" required value="<?=htmlspecialchars($tourRow['title'])?>"></label><label>Slug<input name="slug" required value="<?=htmlspecialchars($tourRow['slug'])?>"></label></div><label>Обложка экскурсии<input type="file" name="cover_file" accept="image/jpeg,image/png,image/webp"><?php if(!empty($tourRow['cover'])):?><small>Текущая: <?=htmlspecialchars($tourRow['cover'])?></small><?php endif;?></label><label>Описание<textarea name="description" rows="3"><?=htmlspecialchars($tourRow['description'])?></textarea></label><div class="form-columns"><label>Стартовая сцена<select name="start_scene_id"><option value="">Первая по порядку</option><?php foreach($scenes as $ss):?><option value="<?=$ss['id']?>" <?=$tourRow['start_scene_id']==$ss['id']?'selected':''?>><?=htmlspecialchars($ss['title']?:$ss['panorama_title'])?></option><?php endforeach;?></select></label><label class="check"><input type="checkbox" name="published" <?=$tourRow['published']?'checked':''?>> Опубликована</label></div><button class="btn">СОХРАНИТЬ НАСТРОЙКИ</button></form><?php if($tourRow&&$scenes):?>
 <section class="editor" style="margin:18px 0;padding:20px;border:1px solid #3a6a7c;border-radius:16px">
