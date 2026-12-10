@@ -14,7 +14,7 @@ import threading
 from PIL import Image, ImageTk
 
 MODEL = "oxw/saiga_yandexgpt_8b:q4_k_m"
-from description_generation import SYSTEM, generate
+from description_generation import SYSTEM, generate, panorama_topic, batch_generate
 
 
 class App(tk.Tk):
@@ -38,6 +38,13 @@ class App(tk.Tk):
         self.model = tk.StringVar(value=cfg.get("model",MODEL))
         self.default_prompt = cfg.get("default_prompt", SYSTEM).strip() or SYSTEM
         self.target_length = tk.StringVar(value=cfg.get("target_length", "2000"))
+        self.auto_topic = tk.BooleanVar(value=cfg.get("auto_topic","1")=="1")
+        self.batch_autosave = tk.BooleanVar(value=cfg.get("batch_autosave","0")=="1")
+        self.drafts = {}
+        self.batch_cancel = threading.Event()
+        self.batch_running = False
+        self.batch_errors = []
+        self.selection_count = tk.StringVar(value="Выбрано: 0")
         self.search = tk.StringVar()
         self.name = tk.StringVar()
         self.status = tk.StringVar(value="Подключитесь к сайту")
@@ -82,18 +89,28 @@ class App(tk.Tk):
         split.add(right,weight=4)
         ttk.Entry(left,textvariable=self.search).pack(fill="x")
         ttk.Checkbutton(left,text="Только без описания",variable=self.empty_only,command=self.filter).pack(anchor="w")
+        selection_tools=ttk.Frame(left)
+        selection_tools.pack(fill="x",pady=3)
+        self.select_all_btn=ttk.Button(selection_tools,text="Выбрать все",command=self.select_all)
+        self.select_all_btn.pack(side="left")
+        self.select_none_btn=ttk.Button(selection_tools,text="Снять",command=self.select_none)
+        self.select_none_btn.pack(side="left",padx=3)
+        ttk.Label(left,textvariable=self.selection_count).pack(anchor="w")
         treeframe=ttk.Frame(left)
         treeframe.pack(fill="both",expand=True)
-        self.tree=ttk.Treeview(treeframe,columns=("id","title"),show="headings",selectmode="browse")
+        self.tree=ttk.Treeview(treeframe,columns=("id","title","state"),show="headings",selectmode="extended")
         self.tree.heading("id",text="ID")
         self.tree.heading("title",text="Название")
         self.tree.column("id",width=55,stretch=False)
         self.tree.column("title",width=235)
+        self.tree.heading("state",text="Статус")
+        self.tree.column("state",width=90,stretch=False)
         scroll=ttk.Scrollbar(treeframe,command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right",fill="y")
         self.tree.pack(fill="both",expand=True)
         self.tree.bind("<<TreeviewSelect>>",self.select)
+        self.tree.bind("<Control-a>",lambda e:self.select_all() or "break")
         self.search.trace_add("write",lambda *_: self.filter())
         self.picture=ttk.Label(right,text="Выберите панораму",anchor="center")
         self.picture.pack(fill="x",pady=4)
@@ -101,9 +118,12 @@ class App(tk.Tk):
         self.name_entry=ttk.Entry(right,textvariable=self.name)
         self.name_entry.pack(fill="x",pady=3)
         self.name.trace_add("write",lambda *_:self.mark_dirty())
+        self.auto_topic_btn=ttk.Checkbutton(right,text="Тема автоматически из названия + description",variable=self.auto_topic,command=self.refresh_topic)
+        self.auto_topic_btn.pack(anchor="w")
         ttk.Label(right,text="Тема и дополнительные пожелания (не сохраняются в БД)").pack(anchor="w")
         self.topic=tk.Text(right,height=3,wrap="word",font=("Segoe UI",11))
         self.topic.pack(fill="x",pady=3)
+        self.name.trace_add("write",lambda *_:self.refresh_topic() if self.auto_topic.get() and not self.loading else None)
         ttk.Label(right,text="Описание — можно редактировать вручную").pack(anchor="w")
         self.desc=tk.Text(right,height=12,wrap="word",font=("Segoe UI",11),undo=True)
         self.desc.pack(fill="both",expand=True)
@@ -120,7 +140,20 @@ class App(tk.Tk):
         self.next_btn.pack(side="left",padx=3)
         self.depth_btn=ttk.Button(buttons,text="Карта глубины",command=self.open_depth)
         self.depth_btn.pack(side="left",padx=3)
+        batch=ttk.Frame(right)
+        batch.pack(fill="x",pady=3)
+        self.batch_btn=ttk.Button(batch,text="Генерировать выбранные",command=self.start_batch)
+        self.batch_btn.pack(side="left",padx=3)
+        self.batch_save_btn=ttk.Button(batch,text="Сохранить выбранные черновики",command=self.save_batch)
+        self.batch_save_btn.pack(side="left",padx=3)
+        self.autosave_btn=ttk.Checkbutton(batch,text="Сразу сохранять на сайте",variable=self.batch_autosave)
+        self.autosave_btn.pack(side="left",padx=3)
+        self.stop_btn=ttk.Button(batch,text="Остановить",command=self.stop_batch,state="disabled")
+        self.stop_btn.pack(side="right")
+        self.progress=ttk.Progressbar(right,mode="determinate")
+        self.progress.pack(fill="x",pady=2)
         ttk.Label(self,textvariable=self.status,padding=6).pack(fill="x")
+        self.refresh_topic()
         self.update_count()
 
     def edit_prompt(self):
@@ -158,7 +191,7 @@ class App(tk.Tk):
 
     def persist_settings(self, quiet=False):
         try:
-            path=save_settings(site=self.site.get(),user=self.user.get(),password=self.password.get(),ollama=self.ollama.get(),model=self.model.get(),default_prompt=self.default_prompt,target_length=self.target_length.get())
+            path=save_settings(site=self.site.get(),user=self.user.get(),password=self.password.get(),ollama=self.ollama.get(),model=self.model.get(),default_prompt=self.default_prompt,target_length=self.target_length.get(),auto_topic="1" if self.auto_topic.get() else "0",batch_autosave="1" if self.batch_autosave.get() else "0")
             if not quiet:self.status.set(f"Настройки сохранены: {path}")
             return True
         except (OSError, ValueError) as e:
@@ -207,6 +240,7 @@ class App(tk.Tk):
     def open_db(self):
         if not self.allow_leave():
             return
+        if self.drafts and not messagebox.askyesno("Черновики","Обновление списка удалит несохранённые пакетные черновики. Продолжить?"):return
         base=self.site.get().strip().rstrip("/")
         if not base.startswith("https://"):
             messagebox.showwarning("Сайт","Используйте HTTPS")
@@ -231,6 +265,7 @@ class App(tk.Tk):
         if self.session:self.session.close()
         self.session,self.base,self.csrf=session,base,d["csrf"]
         self.rows=d["panoramas"]
+        self.drafts.clear()
         self.current=None
         self.dirty=False
         self.image_token+=1
@@ -239,14 +274,17 @@ class App(tk.Tk):
         self.name.set("")
         self.desc.delete("1.0","end")
         self.desc.edit_modified(False)
+        self.topic.configure(state="normal")
         self.topic.delete("1.0","end")
         self.loading=False
+        self.refresh_topic()
         self.filter()
         self.update_count()
 
     def filter(self):
         if self.busy:
             return
+        selected=set(self.tree.selection())
         self.tree.delete(*self.tree.get_children())
         q=self.search.get().casefold().strip()
         for r in self.rows:
@@ -254,16 +292,20 @@ class App(tk.Tk):
                 continue
             if self.empty_only.get() and (r["description"] or "").strip():
                 continue
-            self.tree.insert("","end",iid=str(r["id"]),values=(r["id"],r["title"]))
+            self.tree.insert("","end",iid=str(r["id"]),values=(r["id"],r["title"],"Черновик" if r["id"] in self.drafts else ""))
         self.status.set(f"Показано: {len(self.tree.get_children())} из {len(self.rows)}")
-        if self.current and self.tree.exists(str(self.current)):
-            self.tree.selection_set(str(self.current))
+        visible=[x for x in self.tree.get_children() if x in selected]
+        if visible:self.tree.selection_set(visible)
+        elif self.current and self.tree.exists(str(self.current)):self.tree.selection_set(str(self.current))
+        self.update_selection_count()
 
     def select(self,event=None):
+        self.update_selection_count()
+        if self.busy:return
         s=self.tree.selection()
         if not s:
             return
-        rid=int(s[0])
+        rid=int(self.tree.focus() if self.tree.focus() in s else s[0])
         if rid==self.current:
             return
         if not self.allow_leave():
@@ -275,14 +317,110 @@ class App(tk.Tk):
         self.loading=True
         self.name.set(r["title"])
         self.desc.delete("1.0","end")
-        self.desc.insert("1.0",r["description"] or "")
+        self.desc.insert("1.0",self.drafts.get(rid,r["description"] or ""))
         self.desc.edit_modified(False)
+        self.topic.configure(state="normal")
         self.topic.delete("1.0","end")
         self.topic.insert("1.0",r["title"])
         self.loading=False
         self.dirty=False
         self.update_count()
+        self.refresh_topic()
         self.load_image(r)
+
+    def update_selection_count(self):
+        self.selection_count.set(f"Выбрано: {len(self.tree.selection())}")
+
+    def select_all(self):
+        if not self.busy:
+            self.tree.selection_set(self.tree.get_children())
+            self.update_selection_count()
+
+    def select_none(self):
+        if not self.busy:
+            self.tree.selection_remove(self.tree.selection())
+            self.update_selection_count()
+
+    def refresh_topic(self):
+        if not hasattr(self,"topic") or self.busy:return
+        self.topic.configure(state="normal")
+        if self.auto_topic.get():
+            row=next((r for r in self.rows if r["id"]==self.current),None)
+            value=panorama_topic(self.name.get(),row["description"] if row else "", "",True)
+            self.topic.delete("1.0","end")
+            self.topic.insert("1.0",value)
+            self.topic.configure(state="disabled")
+
+    def selected_rows(self):
+        ids=set(self.tree.selection())
+        return [dict(r) for r in self.rows if str(r["id"]) in ids]
+
+    def stop_batch(self):
+        self.batch_cancel.set()
+        self.status.set("Остановка после текущего запроса…")
+
+    def run_batch(self, rows, generate_one, save_now, sync):
+        session,base,csrf=self.session,self.base,self.csrf
+        self.batch_errors=[]
+        self.batch_cancel.clear()
+        self.batch_running=True
+        self.set_busy(True)
+        self.stop_btn.configure(state="normal")
+        self.progress.configure(maximum=len(rows),value=0)
+        def save_one(row,text):
+            data={"csrf":csrf,"id":row["id"],"title":row["title"],"description":text,
+                  "sync_audio":"1" if sync else "0","old_title":row["title"],
+                  "old_description":row["description"] or "",
+                  "old_audio_description":row["audio_description"] or ""}
+            result=self.response(session.post(base+"/admin/desktop-description.php",data=data,timeout=40,allow_redirects=False))["panorama"]
+            if int(result["id"])!=int(row["id"]):raise RuntimeError("Сервер вернул другой ID")
+            return result
+        def task():
+            counts=batch_generate(rows,generate_one,save_one if save_now else None,
+                                  lambda k,v:self.events.put((k,v)),self.batch_cancel.is_set)
+            self.events.put(("batch_done",counts))
+        threading.Thread(target=task,daemon=True).start()
+
+    def start_batch(self):
+        if self.busy or not self.session:return
+        rows=self.selected_rows()
+        if not rows:
+            messagebox.showwarning("Генерация","Выберите одну или несколько панорам.")
+            return
+        if self.dirty:
+            messagebox.showwarning("Генерация","Сначала сохраните или отмените ручные изменения текущей панорамы.")
+            return
+        try:
+            length=int(self.target_length.get())
+            if not 100<=length<=12000:raise ValueError()
+        except ValueError:
+            messagebox.showwarning("Генерация","Укажите длину от 100 до 12000 символов.")
+            return
+        url,model=self.ollama.get().strip(),self.model.get().strip()
+        prompt=self.default_prompt
+        automatic=self.auto_topic.get()
+        manual=self.topic.get("1.0","end-1c").strip()
+        if not url or not model or (not automatic and not manual):
+            messagebox.showwarning("Генерация","Заполните Ollama, модель и тему или включите автоматическую тему.")
+            return
+        save_now=self.batch_autosave.get()
+        if not messagebox.askyesno("Пакетная генерация",f"Обработать {len(rows)} панорам? "+("Существующие описания будут заменены на сайте." if save_now else "Результаты останутся черновиками.")):return
+        if not self.persist_settings(quiet=True):return
+        def generate_one(row):
+            topic=panorama_topic(row["title"],row["description"],manual,automatic)
+            return generate(url,model,row["title"],topic,lambda k,v:None,prompt,length)
+        self.run_batch(rows,generate_one,save_now,self.sync_audio.get())
+
+    def save_batch(self):
+        if self.busy or not self.session:return
+        rows=[r for r in self.selected_rows() if r["id"] in self.drafts]
+        if not rows:return
+        if self.dirty:
+            messagebox.showwarning("Сохранение","Сначала сохраните ручные изменения текущей панорамы.")
+            return
+        if not messagebox.askyesno("Сохранение",f"Заменить описания {len(rows)} панорам на сайте?"):return
+        drafts=dict(self.drafts)
+        self.run_batch(rows,lambda row:drafts[row["id"]],True,self.sync_audio.get())
 
     def load_image(self,r):
         self.image_token+=1
@@ -314,16 +452,16 @@ class App(tk.Tk):
     def set_busy(self,value):
         self.busy=value
         state="disabled" if value else "normal"
-        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.length_entry):
+        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.length_entry,self.batch_btn,self.batch_save_btn,self.auto_topic_btn,self.autosave_btn,self.select_all_btn,self.select_none_btn):
             w.configure(state=state)
         self.desc.configure(state=state)
-        self.topic.configure(state=state)
+        self.topic.configure(state="disabled" if value or self.auto_topic.get() else "normal")
 
     def start(self):
         if self.current is None or self.busy:
             return
         title=self.name.get().strip()
-        topic=self.topic.get("1.0","end-1c").strip()
+        topic=panorama_topic(title,self.desc.get("1.0","end-1c"),self.topic.get("1.0","end-1c"),self.auto_topic.get())
         model=self.model.get().strip()
         url=self.ollama.get().strip()
         try:
@@ -378,6 +516,33 @@ class App(tk.Tk):
                 elif k=="remote_saved":
                     self.set_busy(False)
                     self.saved(v)
+                elif k=="batch_progress":
+                    index,total,title=v
+                    self.progress.configure(maximum=total,value=index-1)
+                    self.status.set(f"{index}/{total}: {title}")
+                elif k=="batch_draft":
+                    rid,text=v
+                    self.drafts[rid]=text
+                    if self.tree.exists(str(rid)):self.tree.set(str(rid),"state","Черновик")
+                    if self.current==rid:self.write_text(text)
+                elif k=="batch_saved":
+                    self.drafts.pop(v["id"],None)
+                    self.saved(v)
+                    if self.tree.exists(str(v["id"])):self.tree.set(str(v["id"]),"state","Сохранено")
+                    if self.current==v["id"]:self.write_text(v["description"] or "")
+                elif k=="batch_error":
+                    rid,title,error=v
+                    self.batch_errors.append(f"{rid} — {title}: {error}")
+                    if self.tree.exists(str(rid)):self.tree.set(str(rid),"state","Ошибка")
+                elif k=="batch_done":
+                    generated,saved,failed=v
+                    self.batch_running=False
+                    self.stop_btn.configure(state="disabled")
+                    self.set_busy(False)
+                    self.refresh_topic()
+                    if not self.batch_cancel.is_set():self.progress.configure(value=self.progress["maximum"])
+                    self.status.set(f"{'Остановлено' if self.batch_cancel.is_set() else 'Готово'}: создано {generated}, сохранено {saved}, ошибок {failed}")
+                    if self.batch_errors:messagebox.showwarning("Пакетная обработка","\n".join(self.batch_errors[:20]))
                 elif k=="clear":
                     self.write_text("")
                 elif k=="chunk":
@@ -427,9 +592,10 @@ class App(tk.Tk):
 
     def saved(self,row):
         self.rows=[row if r["id"]==row["id"] else r for r in self.rows]
-        self.dirty=False
+        self.drafts.pop(row["id"],None)
+        if self.current==row["id"]:self.dirty=False
         if self.tree.exists(str(row["id"])):
-            self.tree.item(str(row["id"]),values=(row["id"],row["title"]))
+            self.tree.item(str(row["id"]),values=(row["id"],row["title"],"Сохранено"))
         self.status.set(f"ID {row['id']}: сохранено на сайте")
 
     def next(self):
@@ -443,6 +609,11 @@ class App(tk.Tk):
             self.tree.see(ids[i])
 
     def close(self):
+        if self.batch_running:
+            self.stop_batch()
+            messagebox.showinfo("Выход","Дождитесь завершения текущего запроса; уже сохранённые результаты останутся на сайте.")
+            return
+        if self.drafts and not messagebox.askyesno("Черновики","Есть несохранённые пакетные черновики. Закрыть без сохранения?"):return
         if self.busy:
             if not messagebox.askyesno("Выход","Прервать генерацию и закрыть приложение?"):
                 return
