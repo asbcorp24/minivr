@@ -18,6 +18,19 @@ try{
     $s->exec("INSERT INTO teaching_groups(id,owner_id,name) VALUES(11,1,'10А')");
     $s->exec("INSERT INTO teaching_members VALUES(11,2)");
     $s->exec("INSERT INTO classroom_voice(group_id,lesson,token,mime,created) VALUES(11,'lesson','abcdef','audio/ogg',1790000000000)");
+    $s->exec("PRAGMA journal_mode=WAL");
+    $s->exec("UPDATE panoramas SET description='Committed WAL data' WHERE id=17");
+    $s->exec("INSERT INTO panoramas(id,title,slug,image) VALUES(100,'Deleted','deleted','/uploads/deleted.jpg')");
+    $s->exec("DELETE FROM panoramas WHERE id=100");
+    $legacy=$path.'.legacy';
+    try{
+        sqliteMigrationSnapshot($path,$legacy,true);
+        $copy=new PDO('sqlite:'.$legacy,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+        checkMysql($copy->query("SELECT description FROM panoramas WHERE id=17")->fetchColumn()==='Committed WAL data','Legacy snapshot includes WAL');
+        checkMysql((int)$copy->query("SELECT seq FROM sqlite_sequence WHERE name='panoramas'")->fetchColumn()===100,'Legacy snapshot preserves sequence');
+        checkMysql($copy->query('PRAGMA integrity_check')->fetchColumn()==='ok','Legacy snapshot integrity');
+        $copy=null;
+    }finally{@unlink($legacy);}
     $s=null;$before=hash_file('sha256',$path);
     $config=['host'=>getenv('MYSQL_HOST')?:'127.0.0.1','database'=>getenv('MYSQL_DATABASE')?:'minivr','user'=>getenv('MYSQL_USER')?:'minivr','password'=>getenv('MYSQL_PASSWORD')?:'test-password'];
     $db=dbMysqlConnect($config,false);$counts=migrateSqliteToMysql($path,$db);
@@ -36,7 +49,7 @@ try{
     $db->exec("INSERT OR IGNORE INTO panorama_tags(name) VALUES('Космос')");
     checkMysql((int)$db->query('SELECT COUNT(*) FROM panorama_tags')->fetchColumn()===1,'Duplicate insert');
     $db->exec("INSERT INTO panoramas(title,slug,image) VALUES('New','new','/uploads/new.jpg')");
-    checkMysql((int)$db->lastInsertId()>17,'Auto increment');
+    checkMysql((int)$db->lastInsertId()>100,'Auto increment');
     try{migrateSqliteToMysql($path,$db);throw new LogicException('Migration should reject nonempty target');}
     catch(RuntimeException $e){checkMysql(str_contains($e->getMessage(),'already contains data'),'Reject overwrite');}
     echo "MySQL migration and integration OK\n";

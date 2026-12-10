@@ -2,6 +2,49 @@
 declare(strict_types=1);
 require_once __DIR__.'/db.php';
 
+
+/** Make a consistent snapshot, including committed WAL data, on SQLite <3.27.
+ * The legacy path reads the original through an attached database and writes
+ * only to a new private database. A single transaction pins the read snapshot.
+ */
+function sqliteMigrationSnapshot(string $source,string $destination,bool $forceLegacy=false):void {
+    if(!is_file($source)||file_exists($destination))throw new RuntimeException('Invalid snapshot paths');
+    $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC];
+    $original=new PDO('sqlite:'.$source,null,null,$opts);
+    $original->exec('PRAGMA busy_timeout=10000');
+    $version=(string)$original->query('SELECT sqlite_version()')->fetchColumn();
+    if(!$forceLegacy&&version_compare($version,'3.27.0','>=')){
+        $original->exec('VACUUM INTO '.$original->quote($destination));
+        return;
+    }
+    $original=null;
+    $db=new PDO('sqlite:'.$destination,null,null,$opts);
+    $db->exec('PRAGMA busy_timeout=10000');
+    $db->exec('PRAGMA foreign_keys=OFF');
+    $db->exec('ATTACH DATABASE '.$db->quote($source).' AS source_db');
+    $quote=static fn(string $name):string=>'"'.str_replace('"','""',$name).'"';
+    $db->beginTransaction();
+    try{
+        $schema=$db->query("SELECT type,name,sql FROM source_db.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END")->fetchAll();
+        foreach($schema as $row){
+            if($row['type']!=='table')continue;
+            // MiniVR uses ordinary tables; virtual tables need a separate migration.
+            if(preg_match('/^\s*CREATE\s+VIRTUAL\s+TABLE/i',$row['sql']))throw new RuntimeException('Unsupported virtual table: '.$row['name']);
+            $db->exec($row['sql']);
+            $name=$quote($row['name']);
+            $db->exec('INSERT INTO main.'.$name.' SELECT * FROM source_db.'.$name);
+        }
+        $hasSequence=$db->query("SELECT 1 FROM source_db.sqlite_master WHERE name='sqlite_sequence' AND type='table'")->fetchColumn();
+        if($hasSequence){
+            $db->exec('DELETE FROM main.sqlite_sequence');
+            $db->exec('INSERT INTO main.sqlite_sequence(name,seq) SELECT name,seq FROM source_db.sqlite_sequence');
+        }
+        foreach($schema as $row)if($row['type']!=='table')$db->exec($row['sql']);
+        $db->commit();
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    finally{$db->exec('DETACH DATABASE source_db');}
+}
+
 /** Copy a stable, independently upgraded SQLite snapshot to an empty MySQL database. */
 function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=null):array {
     if(!is_file($source)||!is_readable($source))throw new RuntimeException('SQLite source not found');
@@ -16,9 +59,9 @@ function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=nul
         if(!mkdir($dir,0700))throw new RuntimeException('Cannot create private temporary directory');
         $snap=$dir.'/snapshot.sqlite';
         $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC];
-        $original=new PDO('sqlite:'.$source,null,null,$opts);
-        $original->exec('PRAGMA busy_timeout=10000');
-        $original->exec('VACUUM INTO '.$original->quote($snap));$original=null;
+        $report('Creating SQLite snapshot...');
+        sqliteMigrationSnapshot($source,$snap);
+        $report('Checking and upgrading snapshot...');
         $sqlite=new PDO('sqlite:'.$snap,null,null,$opts);
         if($sqlite->query('PRAGMA integrity_check')->fetchColumn()!=='ok')throw new RuntimeException('SQLite integrity check failed');
         dbInitializeSqlite($sqlite);
