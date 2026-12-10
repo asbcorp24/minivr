@@ -83,7 +83,7 @@ internal object QuestClassroom {
                 if(activity.isFinishing)return@post
                 result.onSuccess{present(activity,it)}.onFailure{
                     status="Нет связи · доступны скачанные экскурсии"
-                    if(it is StudentSession.Failure&&(it.code==401||it.code==403)){session.forget();signedIn=false;leave();login(activity)}
+                    if(it is StudentSession.Failure&&it.sessionInvalid){session.forget();signedIn=false;leave();login(activity)}
                 }
             }
         }
@@ -119,7 +119,7 @@ internal object QuestClassroom {
                         if(!focused)return@post
                         result.onSuccess{apply(it)}.onFailure{
                             state=null;status="Связь потеряна";stopVoice(false);QuestAudio.pauseByUser(true)
-                            if(it is StudentSession.Failure&&(it.code==401||it.code==403)){session.forget();signedIn=false;leave();status="Войдите снова"}
+                            if(it is StudentSession.Failure&&it.sessionInvalid){session.forget();signedIn=false;leave();status="Войдите снова"}else if(it is StudentSession.Failure&&it.code==403){leave();status="Группа недоступна"}
                         }
                     }
                 }
