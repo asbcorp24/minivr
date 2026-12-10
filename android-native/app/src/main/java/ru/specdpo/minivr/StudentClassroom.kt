@@ -44,14 +44,19 @@ class StudentSession(baseUrl: String, context:Context) {
     }
     fun forget(){token="";prefs.edit().remove("token").commit()}
     init { require(base.protocol == "https") }
-    class Failure(val code: Int, message: String): Exception(message)
+    class Failure(val code: Int, message: String, val reason:String=""): Exception(message) {
+        val sessionInvalid get()=code==401&&reason=="session_invalid"
+    }
     private fun connect(path: String): HttpURLConnection {
         val target = URL(base, path)
         require(target.protocol == "https" && target.host == base.host && target.port == base.port)
         return (target.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000; readTimeout = 10000; instanceFollowRedirects = false
             useCaches = false
-            if(token.isNotEmpty()) setRequestProperty("Authorization","Bearer "+token)
+            if(token.isNotEmpty()) {
+                setRequestProperty("Authorization","Bearer "+token)
+                setRequestProperty("X-MiniVR-Authorization","Bearer "+token)
+            }
         }
     }
     private fun json(path: String, body: JSONObject? = null): JSONObject {
@@ -65,7 +70,7 @@ class StudentSession(baseUrl: String, context:Context) {
             val code=c.responseCode
             val raw=(if(code in 200..299)c.inputStream else c.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
             val data=runCatching{JSONObject(raw)}.getOrDefault(JSONObject())
-            if(code !in 200..299)throw Failure(code,data.optString("error","HTTP $code"))
+            if(code !in 200..299)throw Failure(code,data.optString("error","HTTP $code"),data.optString("code"))
             return data
         }finally{c.disconnect()}
     }
