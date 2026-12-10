@@ -52,6 +52,11 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
 
     private data class NewImage(val bitmap: Bitmap, val format: PanoramaFormat, val effects: NativeSceneEffects)
     private var nextImage: NewImage? = null
+    // Keep the uploaded base image until the next scene so EGL recovery needs no network.
+    private var retainedImage: NewImage? = null
+    @Volatile var contextRevision=0
+        private set
+    @Volatile var onContextRestored: (() -> Unit)? = null
     private data class DepthData(val map:Bitmap,val atlas:Bitmap,val centers:FloatArray,val count:Int){fun recycle(){map.recycle();atlas.recycle()}}
     private var nextDepth: DepthData? = null
     private var shellCenters=FloatArray(12)
@@ -134,6 +139,8 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     """.trimIndent()
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        val restoring=contextRevision>0
+        contextRevision++
         optics.resetContext()
         native3DObjects.onSurfaceCreated()
         classroomInk.initialize()
@@ -214,6 +221,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         hasWater = false
         hasFoliage = false
         hasEnvironment = false
+        if(restoring)onContextRestored?.invoke()
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -224,11 +232,17 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        takeImage()?.let { image ->
+        val incoming=takeImage()
+        val restore=if(!hasTexture&&incoming==null)retainedImage else null
+        (incoming?:restore)?.let { image ->
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
             sourceImageWidth = image.bitmap.width.coerceAtLeast(1)
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, image.bitmap, 0)
-            image.bitmap.recycle()
+            if(incoming!=null){
+                retainedImage?.bitmap?.recycle()
+                retainedImage=incoming
+            }
             format = image.format
             sceneEffects = image.effects
             hasDepth = false
@@ -269,9 +283,10 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             val loadedD = upload(masks.flow, environmentTextures[3], 3)
             hasEnvironment = loadedA && loadedB && loadedC && loadedD
         }
+        val stereoFrame=cardboard
         val profile=cardboardProfile
-        val optical=cardboard&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&hasTexture&&optics.begin(width,height)
-        val renderFov=if(cardboard&&profile.name!="Без коррекции")profile.fov else fieldOfView
+        val optical=stereoFrame&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&hasTexture&&optics.begin(width,height)
+        val renderFov=if(stereoFrame&&profile.name!="Без коррекции")profile.fov else fieldOfView
         GLES20.glViewport(0, 0, width, height)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         if (!hasTexture) return
@@ -343,7 +358,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1i(location("sourceStereo"), when (format.stereo.lowercase()) { "sbs" -> 1; "tb", "top-bottom" -> 2; else -> 0 })
         GLES20.glUniform1f(location("imageAspect"), format.imageAspect)
         GLES20.glUniform1i(location("mirrorImage"), if (format.mirror) 1 else 0)
-        val eyes = if (cardboard) 2 else 1
+        val eyes = if (stereoFrame) 2 else 1
         for (eye in 0 until eyes) {
             val left = eye * width / eyes
             val right = (eye + 1) * width / eyes
@@ -404,7 +419,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             particles.draw(if(fx.unifiedParticles && emitters.supported) fx.copy(particles=0,particleDensity=0f) else fx, clock, width, height, yaw, pitch, renderFov, eyes)
             emitters.draw(fx.emitters, clock, width, height, yaw, pitch, renderFov, eyes)
         }
-        native3DObjects.draw(width, height, yaw, pitch, cardboard)
+        native3DObjects.draw(width, height, yaw, pitch, stereoFrame)
         classroomInk.draw(width,height,yaw,pitch,renderFov,eyes)
         if(optical)optics.end(profile,screenWidthMm,screenHeightMm)
         // Spring-like translation only while the user is turning or tilting.
