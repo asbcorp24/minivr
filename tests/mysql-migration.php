@@ -18,6 +18,12 @@ try{
     $s->exec("INSERT INTO teaching_groups(id,owner_id,name) VALUES(11,1,'10А')");
     $s->exec("INSERT INTO teaching_members VALUES(11,2)");
     $s->exec("INSERT INTO classroom_voice(group_id,lesson,token,mime,created) VALUES(11,'lesson','abcdef','audio/ogg',1790000000000)");
+    $s->exec("ALTER TABLE panoramas ADD COLUMN audio_description TEXT DEFAULT ''");
+    $s->exec("ALTER TABLE panoramas ADD COLUMN description_audio TEXT");
+    $s->exec("ALTER TABLE panoramas ADD COLUMN legacy_counter INTEGER");
+    $s->exec("ALTER TABLE panoramas ADD COLUMN legacy_binary BLOB");
+    $s->prepare("UPDATE panoramas SET audio_description=?,description_audio=?,legacy_counter=? WHERE id=17")->execute([str_repeat('Русский текст ',1000),'/uploads/voice.mp3',42]);
+    $s->exec("UPDATE panoramas SET legacy_binary=X'0000FF' WHERE id=17");
     $s->exec("PRAGMA journal_mode=WAL");
     $s->exec("UPDATE panoramas SET description='Committed WAL data' WHERE id=17");
     $s->exec("INSERT INTO panoramas(id,title,slug,image) VALUES(100,'Deleted','deleted','/uploads/deleted.jpg')");
@@ -37,6 +43,9 @@ try{
     checkMysql($counts['panoramas']===1&&$counts['users']===2&&$counts['classroom_voice']===1,'Row counts');
     checkMysql(hash_file('sha256',$path)===$before,'Source SQLite unchanged');
     $db=dbMysqlConnect($config);
+    $legacyRow=$db->query('SELECT audio_description,description_audio,legacy_counter,legacy_binary FROM panoramas WHERE id=17')->fetch();
+    checkMysql($legacyRow['audio_description']===str_repeat('Русский текст ',1000)&&$legacyRow['description_audio']==='/uploads/voice.mp3','Preserve legacy audio data');
+    checkMysql((int)$legacyRow['legacy_counter']===42&&$legacyRow['legacy_binary']===hex2bin('0000ff'),'Preserve legacy integer and binary data');
     checkMysql(password_verify('test-password-123',$db->query("SELECT password_hash FROM users WHERE id=2")->fetchColumn()),'Password preserved');
     checkMysql((int)$db->query('SELECT created FROM classroom_voice')->fetchColumn()===1790000000000,'Millisecond timestamp');
     $r=adminPanoramaPage($db,['q'=>'юпитер','tag'=>9,'sort'=>'bytes_desc']);
