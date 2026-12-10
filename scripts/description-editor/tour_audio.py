@@ -48,7 +48,7 @@ class TourAudio(tk.Toplevel):
     def __init__(self,parent):
         super().__init__(parent)
         self.title("MiniVR — Озвучивание экскурсий")
-        self.geometry("1100x850")
+        self.geometry("1200x940")
         self.parent_app=parent
         try:
             cfg=load_settings()
@@ -123,7 +123,7 @@ class TourAudio(tk.Toplevel):
         self.batch_list.bind("<<ListboxSelect>>",lambda e:self.update_batch_count())
         row=ttk.Frame(batch);row.pack(fill="x",pady=2)
         self.all_btn=ttk.Button(row,text="Выбрать все",command=self.select_all_batch);self.all_btn.pack(side="left")
-        self.none_btn=ttk.Button(row,text="Снять",command=lambda:self.batch_list.selection_clear(0,"end"));self.none_btn.pack(side="left")
+        self.none_btn=ttk.Button(row,text="Снять",command=self.clear_batch_selection);self.none_btn.pack(side="left")
         self.missing_btn=ttk.Checkbutton(row,text="Пропускать с аудио",variable=self.batch_missing);self.missing_btn.pack(side="left")
         self.auto_btn=ttk.Checkbutton(row,text="Сразу на сайт",variable=self.batch_autosave);self.auto_btn.pack(side="left")
         ttk.Label(row,textvariable=self.batch_count).pack(side="right")
@@ -356,6 +356,7 @@ class TourAudio(tk.Toplevel):
         def done(d):
             if int(d["scene_id"])!=int(scene["id"]) or int(d["tour_id"])!=int(tid):raise RuntimeError("Сервер вернул другой ID")
             scene["scene_audio"]=d["scene_audio"]
+            self.batch_drafts.pop(scene["id"],None)
             self.refresh_batch_list()
             i=self.scenebox.current()
             self.scenebox["values"]=[f'{x["id"]}: {x["title"]}'+(" [есть аудио]" if x["scene_audio"] else "") for x in self.scenes]
@@ -368,6 +369,10 @@ class TourAudio(tk.Toplevel):
 
     def update_batch_count(self):
         self.batch_count.set(f"Выбрано: {len(self.batch_list.curselection())}")
+
+    def clear_batch_selection(self):
+        self.batch_list.selection_clear(0,"end")
+        self.update_batch_count()
 
     def select_all_batch(self):
         self.batch_list.selection_set(0,"end")
@@ -409,6 +414,7 @@ class TourAudio(tk.Toplevel):
         msg=f"Обработать {len(rows)} сцен?"
         if not upload_only:msg+="\nСинтез SpeechKit платный."
         if save_now:msg+="\nСуществующие записи выбранных сцен могут быть заменены."
+        if not upload_only and any(row["id"] in self.batch_drafts for row in rows):msg+="\nРанее созданные черновики выбранных сцен будут заменены."
         if not messagebox.askyesno("Пакетная озвучка",msg,parent=self):return
         if not self.persist_settings(quiet=True):return
         self.stop()
@@ -458,6 +464,9 @@ class TourAudio(tk.Toplevel):
                     self.status.set(f"{i}/{total}: {title}")
                 elif kind=="draft":
                     rid,draft=value;self.batch_drafts[rid]=draft
+                    if self.scene and self.scene["id"]==rid:
+                        self.audio=Path(draft[0]).read_bytes()
+                        self.generated_text=draft[1];self.generated_settings=draft[2]
                     self.refresh_batch_list()
                 elif kind=="saved":
                     rid,path=value
