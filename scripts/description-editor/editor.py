@@ -37,6 +37,8 @@ class App(tk.Tk):
         self.ollama = tk.StringVar(value=cfg.get("ollama","http://127.0.0.1:11434"))
         self.model = tk.StringVar(value=cfg.get("model",MODEL))
         self.default_prompt = cfg.get("default_prompt", SYSTEM).strip() or SYSTEM
+        self.vision_key = tk.StringVar(value=cfg.get("vision_api_key", ""))
+        self.vision_folder = tk.StringVar(value=cfg.get("vision_folder_id", "b1gveqvh0ktms1vf7r6s"))
         self.target_length = tk.StringVar(value=cfg.get("target_length", "2000"))
         self.auto_topic = tk.BooleanVar(value=cfg.get("auto_topic","1")=="1")
         self.batch_autosave = tk.BooleanVar(value=cfg.get("batch_autosave","0")=="1")
@@ -120,8 +122,12 @@ class App(tk.Tk):
         self.name_entry=ttk.Entry(right,textvariable=self.name)
         self.name_entry.pack(fill="x",pady=3)
         self.name.trace_add("write",lambda *_:self.mark_dirty())
-        self.vision_btn=ttk.Button(right,text="Распознать изображение ИИ (Yandex)",command=self.recognize_image)
-        self.vision_btn.pack(anchor="w",pady=3)
+        vision_row=ttk.Frame(right)
+        vision_row.pack(fill="x",pady=3)
+        self.vision_btn=ttk.Button(vision_row,text="Распознать изображение ИИ (Yandex)",command=self.recognize_image)
+        self.vision_btn.pack(side="left")
+        self.vision_settings_btn=ttk.Button(vision_row,text="Настройки Yandex Vision…",command=self.edit_vision_settings)
+        self.vision_settings_btn.pack(side="left",padx=5)
         self.vision_source=None
         self.auto_topic_btn=ttk.Checkbutton(right,text="Тема автоматически из названия + description",variable=self.auto_topic,command=self.refresh_topic)
         self.auto_topic_btn.pack(anchor="w")
@@ -196,7 +202,7 @@ class App(tk.Tk):
 
     def persist_settings(self, quiet=False):
         try:
-            path=save_settings(site=self.site.get(),user=self.user.get(),password=self.password.get(),ollama=self.ollama.get(),model=self.model.get(),default_prompt=self.default_prompt,target_length=self.target_length.get(),auto_topic="1" if self.auto_topic.get() else "0",batch_autosave="1" if self.batch_autosave.get() else "0")
+            path=save_settings(site=self.site.get(),user=self.user.get(),password=self.password.get(),ollama=self.ollama.get(),model=self.model.get(),default_prompt=self.default_prompt,vision_api_key=self.vision_key.get().strip(),vision_folder_id=self.vision_folder.get().strip(),target_length=self.target_length.get(),auto_topic="1" if self.auto_topic.get() else "0",batch_autosave="1" if self.batch_autosave.get() else "0")
             if not quiet:self.status.set(f"Настройки сохранены: {path}")
             return True
         except (OSError, ValueError) as e:
@@ -460,26 +466,64 @@ class App(tk.Tk):
     def set_busy(self,value):
         self.busy=value
         state="disabled" if value else "normal"
-        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.vision_btn,self.length_entry,self.batch_btn,self.batch_save_btn,self.auto_topic_btn,self.autosave_btn,self.select_all_btn,self.select_none_btn):
+        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.vision_btn,self.vision_settings_btn,self.length_entry,self.batch_btn,self.batch_save_btn,self.auto_topic_btn,self.autosave_btn,self.select_all_btn,self.select_none_btn):
             w.configure(state=state)
         self.desc.configure(state=state)
         self.topic.configure(state="disabled" if value or self.auto_topic.get() else "normal")
 
+    def edit_vision_settings(self):
+        if self.busy:return
+        from vision import DEFAULT_FOLDER
+        dialog=tk.Toplevel(self)
+        dialog.title("Yandex Vision — отдельные настройки")
+        dialog.transient(self)
+        dialog.grab_set()
+        frame=ttk.Frame(dialog,padding=14)
+        frame.pack(fill="both",expand=True)
+        frame.columnconfigure(1,weight=1)
+        key=tk.StringVar(value=self.vision_key.get())
+        folder=tk.StringVar(value=self.vision_folder.get() or DEFAULT_FOLDER)
+        ttk.Label(frame,text="API-ключ распознавания").grid(row=0,column=0,sticky="w",pady=5)
+        entry=ttk.Entry(frame,textvariable=key,show="*",width=58)
+        entry.grid(row=0,column=1,sticky="ew",padx=5)
+        ttk.Label(frame,text="Folder ID").grid(row=1,column=0,sticky="w",pady=5)
+        ttk.Entry(frame,textvariable=folder,width=58).grid(row=1,column=1,sticky="ew",padx=5)
+        show=tk.BooleanVar(value=False)
+        ttk.Checkbutton(frame,text="Показать ключ",variable=show,command=lambda:entry.configure(show="" if show.get() else "*")).grid(row=2,column=1,sticky="w")
+        ttk.Label(frame,text="Ключ распознавания сохраняется отдельно от ключа SpeechKit.\nНастройки хранятся локально в JSON без шифрования.",wraplength=520).grid(row=3,column=0,columnspan=2,sticky="w",pady=8)
+        def copy_audio():
+            try:
+                cfg=load_settings()
+            except (OSError,ValueError):
+                messagebox.showerror("Yandex","Не удалось прочитать настройки озвучки.",parent=dialog);return
+            key.set(cfg.get("api_key",""))
+            folder.set(cfg.get("folder_id","") or DEFAULT_FOLDER)
+        def apply():
+            new_key,new_folder=key.get().strip(),folder.get().strip() or DEFAULT_FOLDER
+            try:
+                save_settings(vision_api_key=new_key,vision_folder_id=new_folder)
+            except (OSError,ValueError):
+                messagebox.showerror("Yandex","Не удалось сохранить настройки.",parent=dialog);return
+            self.vision_key.set(new_key)
+            self.vision_folder.set(new_folder)
+            self.status.set("Настройки Yandex Vision сохранены")
+            dialog.destroy()
+        buttons=ttk.Frame(frame)
+        buttons.grid(row=4,column=0,columnspan=2,sticky="ew")
+        ttk.Button(buttons,text="Скопировать ключ озвучки",command=copy_audio).pack(side="left")
+        ttk.Button(buttons,text="Отмена",command=dialog.destroy).pack(side="right",padx=4)
+        ttk.Button(buttons,text="Сохранить",command=apply).pack(side="right")
+        entry.focus_set()
+
     def recognize_image(self):
         if self.busy or not self.session or self.current is None:return
         from vision import DEFAULT_FOLDER, load_panorama_jpeg, recognize
-        try:
-            cfg=load_settings()
-        except (OSError,ValueError):
-            messagebox.showerror("Yandex","Не удалось прочитать настройки озвучки.");return
-        key=cfg.get("api_key","").strip()
-        folder=cfg.get("folder_id","").strip() or DEFAULT_FOLDER
-        child=getattr(self,"tour_audio",None)
-        if child is not None and child.winfo_exists():
-            key=child.key.get().strip()
-            folder=child.folder.get().strip() or DEFAULT_FOLDER
+        key=self.vision_key.get().strip()
+        folder=self.vision_folder.get().strip() or DEFAULT_FOLDER
         if not key:
-            messagebox.showwarning("Yandex","Укажите API-ключ в окне озвучивания экскурсий.");return
+            messagebox.showwarning("Yandex","Укажите отдельный API-ключ распознавания.")
+            self.edit_vision_settings()
+            return
         if not messagebox.askyesno("Распознавание изображения","Отправить миниатюру выбранной панорамы в Yandex Cloud? Запрос может быть платным. Название и описание в редакторе будут заменены. На сайте ничего не изменится до сохранения."):return
         row=dict(next(r for r in self.rows if r["id"]==self.current))
         base=self.base
