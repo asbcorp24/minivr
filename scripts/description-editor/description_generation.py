@@ -46,3 +46,33 @@ def generate(url, model, title, topic, emit, system_prompt=SYSTEM, target_length
         raise RuntimeError("Ollama не вернула подходящий текст")
     return result
 
+
+
+def panorama_topic(title, description, manual, automatic):
+    if not automatic:
+        return manual.strip()
+    return "\n".join(part for part in (title.strip(), (description or "").strip()) if part)
+
+
+def batch_generate(rows, generate_one, save_one, emit, cancelled):
+    """Sequential jobs: keep successful results even if a later job fails."""
+    saved = generated = failed = 0
+    for index, row in enumerate(rows, 1):
+        if cancelled():
+            break
+        emit("batch_progress", (index, len(rows), row["title"]))
+        result = None
+        try:
+            result = generate_one(row)
+            generated += 1
+            emit("batch_draft", (row["id"], result))
+            if cancelled():
+                break
+            if save_one is not None:
+                updated = save_one(row, result)
+                saved += 1
+                emit("batch_saved", updated)
+        except Exception as exc:
+            failed += 1
+            emit("batch_error", (row["id"], row["title"], str(exc)))
+    return generated, saved, failed
