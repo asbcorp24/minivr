@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../src/classroom-voice.php';
 require_once __DIR__.'/../src/mysql-migration.php';
 require_once __DIR__.'/../src/admin-panorama-list.php';
+require_once __DIR__.'/../src/app-downloads.php';
 function checkMysql(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);}
 $path=tempnam(sys_get_temp_dir(),'minivr-sqlite-');
 try{
@@ -27,6 +28,11 @@ try{
     $s->exec("PRAGMA foreign_keys=OFF");
     $s->exec("INSERT INTO tour_scenes(id,tour_id,panorama_id,title) VALUES(67,21,999999,'Orphan')");
     $s->exec("INSERT INTO hotspots(id,scene_id,label) VALUES(68,67,'Orphan child')");
+    $s->exec("CREATE TABLE IF NOT EXISTS app_downloads (platform TEXT PRIMARY KEY CHECK(platform IN ('android','quest')), filename TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', bytes INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+    $s->exec("INSERT INTO app_downloads(platform,filename,bytes) VALUES('android','old.apk',123)");
+    appSqliteSchema($s);
+    $s->exec("INSERT INTO app_downloads(platform,filename,bytes) VALUES('android-tv','tv.apk',456)");
+    checkMysql(count(appDownloads($s))===2,'SQLite TV platform upgrade');
     $s->exec("PRAGMA journal_mode=WAL");
     $s->exec("UPDATE panoramas SET description='Committed WAL data' WHERE id=17");
     $s->exec("INSERT INTO panoramas(id,title,slug,image) VALUES(100,'Deleted','deleted','/uploads/deleted.jpg')");
@@ -46,6 +52,18 @@ try{
     checkMysql($counts['panoramas']===1&&$counts['users']===2&&$counts['classroom_voice']===1,'Row counts');
     checkMysql(hash_file('sha256',$path)===$before,'Source SQLite unchanged');
     $db=dbMysqlConnect($config);
+    checkMysql(isset(appDownloads($db)['android-tv']),'Migrated TV APK metadata');
+    $db->exec("DELETE FROM app_downloads WHERE platform='android-tv'");
+    $version=(string)$db->getAttribute(PDO::ATTR_SERVER_VERSION);
+    if(version_compare($version,'8.0.16','>=')){
+        $checks=$db->query("SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='app_downloads' AND CONSTRAINT_TYPE='CHECK'")->fetchAll(PDO::FETCH_COLUMN);
+        foreach($checks as $name)$db->exec('ALTER TABLE app_downloads DROP CHECK '.chr(96).$name.chr(96));
+        $db->exec("ALTER TABLE app_downloads ADD CHECK (platform IN ('android','quest'))");
+    }
+    dbMysqlAllowAndroidTv($db);
+    dbMysqlAllowAndroidTv($db);
+    $db->exec("INSERT INTO app_downloads(platform,filename,bytes) VALUES('android-tv','tv-new.apk',789)");
+    checkMysql(count(appDownloads($db))===2,'Existing MySQL platform constraint upgrade');
     checkMysql($counts['tour_scenes']===2&&$counts['hotspots']===1,'All source rows accounted for');
     checkMysql((int)$db->query('SELECT COUNT(*) FROM tour_scenes')->fetchColumn()===1,'Only valid scenes active');
     checkMysql((int)$db->query('SELECT COUNT(*) FROM hotspots')->fetchColumn()===0,'Orphan descendants archived');
