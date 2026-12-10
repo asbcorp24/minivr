@@ -297,8 +297,9 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         }
         cardboardHasDepth=hasDepth&&format.projection=="360"&&format.stereo=="mono"
         val stereoFrame=cardboard
-        val useRay=stereoFrame&&rayDepthEnabled&&cardboardRaySupported&&cardboardHasDepth
-        val useDepth=if(stereoFrame&&rayDepthEnabled) vrDepthEnabled&&useRay else depthEnabled&&sceneEffects.depthStrength>0f
+        val depthMode=NativeDepthMode.select(stereoFrame,rayDepthEnabled,cardboardRaySupported,cardboardHasDepth,depthEnabled,vrDepthEnabled,sceneEffects.depthStrength)
+        val useRay=depthMode==NativeDepthMode.RAY_MARCH
+        val useDepth=depthMode!=NativeDepthMode.OFF
         val profile=cardboardProfile
         val optical=stereoFrame&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&hasTexture&&optics.begin(width,height)
         val renderFov=if(stereoFrame&&profile.name!="Без коррекции")profile.fov else fieldOfView
