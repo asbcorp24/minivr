@@ -6,6 +6,7 @@ require_once __DIR__.'/../../src/panorama-thumbnails.php';
 require_once __DIR__.'/../../src/panorama-cleanup.php';
 require_once __DIR__.'/../../src/upload.php';
 require_once __DIR__.'/../../src/tiles.php';
+require_once __DIR__.'/../../src/gallery-save.php';
 
 $ajaxSave=$_SERVER['REQUEST_METHOD']==='POST'&&($_POST['action']??'')==='save'&&($_POST['async']??'')==='1';
 function gallerySaveReply(array $payload,int $status=200):void {
@@ -90,8 +91,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         } elseif (count($tags)>20 || array_filter($tags,static fn($tag)=>$tagLength($tag)>40)) {
             $error='Можно добавить не более 20 тегов длиной до 40 символов каждый.';
         } else {
+            $stage='начало транзакции';
             try {
                 $db->beginTransaction();
+                $stage='сохранение названия, описания и эффектов';
                 $effects=json_decode((string)($current['effects']??'{}'),true);
                 if(!is_array($effects))$effects=[];
                 if(($current['projection']??'')==='360'&&($current['stereo']??'')==='mono'){
@@ -109,25 +112,20 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                     $effects['hideSeamDuringRotation']=isset($_POST['hideSeamDuringRotation']);
                 }
                 $q=$db->prepare('UPDATE panoramas SET title=?, description=?, effects=? WHERE id=?');
-                $q->execute([$title,$description,json_encode($effects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$id]);
-                $db->prepare('DELETE FROM panorama_tag_map WHERE panorama_id=?')->execute([$id]);
-                $insertTag=$db->prepare('INSERT OR IGNORE INTO panorama_tags(name) VALUES(?)');
-                $findTag=$db->prepare('SELECT id FROM panorama_tags WHERE name=? COLLATE NOCASE');
-                $mapTag=$db->prepare('INSERT OR IGNORE INTO panorama_tag_map(panorama_id,tag_id) VALUES(?,?)');
-                foreach($tags as $tag){
-                    $insertTag->execute([$tag]);
-                    $findTag->execute([$tag]);
-                    $tagId=(int)$findTag->fetchColumn();
-                    if($tagId>0)$mapTag->execute([$id,$tagId]);
-                }
-                $db->exec('DELETE FROM panorama_tags WHERE id NOT IN (SELECT tag_id FROM panorama_tag_map)');
+                $q->execute([$title,$description,json_encode($effects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),$id]);
+                $stage='сохранение тегов';
+                $tags=galleryReplaceTags($db,$id,$tags);
+                $stage='фиксация изменений';
                 $db->commit();
                 if($ajaxSave)gallerySaveReply(['ok'=>true,'id'=>$id,'title'=>$title,'description'=>$description,'tags'=>$tags,'effects'=>$effects]);
                 header('Location:/admin/gallery.php?id='.$id.'&saved=1'); exit;
             } catch(Throwable $e) {
                 if($db->inTransaction())$db->rollBack();
-                error_log('MiniVR panorama tags save: '.$e->getMessage());
-                $error='Не удалось сохранить панораму и её теги.';
+                $reference=bin2hex(random_bytes(6));
+                error_log('MiniVR gallery save '.$reference.' panorama '.$id.' stage '.$stage.': '.$e->getMessage());
+                $code=$e instanceof PDOException?(string)($e->errorInfo[0]??$e->getCode()):'APP';
+                $native=$e instanceof PDOException?(int)($e->errorInfo[1]??0):0;
+                $error='Не удалось сохранить панораму: '.$stage.'. Код '.$code.($native?' / '.$native:'').'. ID ошибки: '.$reference;
             }
         }
         if($ajaxSave)gallerySaveReply(['ok'=>false,'error'=>$error?:'Не удалось сохранить изменения.'],422);
