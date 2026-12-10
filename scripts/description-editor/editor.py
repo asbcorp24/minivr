@@ -111,6 +111,8 @@ class App(tk.Tk):
         self.tree.pack(fill="both",expand=True)
         self.tree.bind("<<TreeviewSelect>>",self.select)
         self.tree.bind("<Control-a>",lambda e:self.select_all() or "break")
+        self.tree.bind("<Button-1>",lambda e:"break" if self.busy else None)
+        self.tree.bind("<KeyPress>",lambda e:"break" if self.busy else None)
         self.search.trace_add("write",lambda *_: self.filter())
         self.picture=ttk.Label(right,text="Выберите панораму",anchor="center")
         self.picture.pack(fill="x",pady=4)
@@ -404,6 +406,7 @@ class App(tk.Tk):
             messagebox.showwarning("Генерация","Заполните Ollama, модель и тему или включите автоматическую тему.")
             return
         save_now=self.batch_autosave.get()
+        if any(r["id"] in self.drafts for r in rows) and not messagebox.askyesno("Черновики","Заменить ранее созданные черновики выбранных панорам?"):return
         if not messagebox.askyesno("Пакетная генерация",f"Обработать {len(rows)} панорам? "+("Существующие описания будут заменены на сайте." if save_now else "Результаты останутся черновиками.")):return
         if not self.persist_settings(quiet=True):return
         def generate_one(row):
@@ -461,7 +464,8 @@ class App(tk.Tk):
         if self.current is None or self.busy:
             return
         title=self.name.get().strip()
-        topic=panorama_topic(title,self.desc.get("1.0","end-1c"),self.topic.get("1.0","end-1c"),self.auto_topic.get())
+        old=next(r for r in self.rows if r["id"]==self.current)
+        topic=panorama_topic(title,old["description"],self.topic.get("1.0","end-1c"),self.auto_topic.get())
         model=self.model.get().strip()
         url=self.ollama.get().strip()
         try:
@@ -596,6 +600,7 @@ class App(tk.Tk):
         if self.current==row["id"]:self.dirty=False
         if self.tree.exists(str(row["id"])):
             self.tree.item(str(row["id"]),values=(row["id"],row["title"],"Сохранено"))
+        self.refresh_topic()
         self.status.set(f"ID {row['id']}: сохранено на сайте")
 
     def next(self):
@@ -606,6 +611,7 @@ class App(tk.Tk):
         i=ids.index(current)+1 if current in ids else 0
         if i<len(ids):
             self.tree.selection_set(ids[i])
+            self.tree.focus(ids[i])
             self.tree.see(ids[i])
 
     def close(self):
