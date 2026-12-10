@@ -306,7 +306,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        renderer.cardboardDepthMode=stereoPrefs.getInt("mode",1).coerceIn(0,2)
+        renderer.depthEnabled=stereoPrefs.getBoolean("enabled",true)
         renderer.cardboardRaySteps=stereoPrefs.getInt("steps",12).coerceIn(8,32)
         renderer.cardboardStereoStrength=stereoPrefs.getFloat("strength",1f).coerceIn(0f,1.5f)
         window.statusBarColor = MiniVrStyle.background
@@ -932,15 +932,11 @@ class MainActivity : Activity(), SensorEventListener {
                     .setMessage(sensorInfo() + "\n\nАктивный режим: " + (if (gyro) orientationSource else "выключен"))
                     .setPositiveButton("OK", null).show()
             },
-            option("3D-параллакс", "Объём по карте глубины", "3D", "Просмотр",
-                enabled = { depthAvailable() }, active = { renderer.depthEnabled }, toggle = true) {
-                renderer.depthEnabled = !renderer.depthEnabled
-            },
+            option("Карта глубины (Ray Marching)",cardboardDepthLabel(),"3D","Просмотр",close=true){showCardboardDepth()},
             option("Графические эффекты", "Вода, частицы, освещение", "FX", "Просмотр",
                 active = { renderer.effectsEnabled }, toggle = true) {
                 renderer.effectsEnabled = !renderer.effectsEnabled
             },
-            option("Объём Cardboard",cardboardDepthLabel(),"3D","Просмотр",close=true){showCardboardDepth() },
             option("VR-очки", headsetProfiles.active().name, "⚙", "Просмотр", close = true) { showHeadsetProfiles() },
             option("Cardboard VR / SBS", "Два изображения для гарнитуры", "▣", "Просмотр",
                 enabled = { current != null && rotationReady }, active = { renderer.cardboard }, close = true, toggle = true) {
@@ -1122,11 +1118,7 @@ class MainActivity : Activity(), SensorEventListener {
         baseline = null
     }
 
-    private fun cardboardDepthLabel()=when(renderer.cardboardDepthMode){
-        0->"Обычный SBS"
-        1->"Параллакс"
-        else->"Карта глубины (Ray Marching)"
-    }
+    private fun cardboardDepthLabel()=if(renderer.depthEnabled)"Включено · Ray Marching" else "Выключено"
     private fun showCardboardControls(){
         android.app.AlertDialog.Builder(this).setTitle("Cardboard VR")
             .setItems(arrayOf("Объём: "+cardboardDepthLabel(),"Оптика: "+headsetProfiles.active().name)){_,i->
@@ -1135,34 +1127,31 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun showCardboardDepth(){
         val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8))}
-        val modes=android.widget.RadioGroup(this)
-        listOf("Обычный SBS","Параллакс","Карта глубины (Ray Marching)").forEachIndexed{i,label->
-            modes.addView(android.widget.RadioButton(this).apply{id=100+i;text=label})
-        }
-        modes.check(100+renderer.cardboardDepthMode);content.addView(modes)
+        val enabled=android.widget.CheckBox(this).apply{text="Включить объём по карте глубины";isChecked=renderer.depthEnabled}
+        content.addView(enabled)
         val info=TextView(this).apply{text=when{
             !renderer.cardboardRaySupported->"GPU: Ray Marching недоступен, используется совместимый режим."
             !renderer.cardboardHasDepth->"Для объёма нужна загруженная карта глубины моно-панорамы 360°."
             else->"Карта глубины загружена. Начните с низкого качества и небольшой силы."
         }}
         content.addView(info)
-        fun slider(label:String,max:Int,value:Int,onChange:(Int)->Unit){
-            val caption=TextView(this);caption.text="$label: $value";content.addView(caption)
+        fun slider(label:String,max:Int,value:Int,min:Int=0,onChange:(Int)->Unit){
+            val caption=TextView(this);caption.text="$label: ${value+min}";content.addView(caption)
             content.addView(android.widget.SeekBar(this).apply{
                 this.max=max;progress=value
                 setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
                     override fun onStartTrackingTouch(bar:android.widget.SeekBar){}
                     override fun onStopTrackingTouch(bar:android.widget.SeekBar){}
-                    override fun onProgressChanged(bar:android.widget.SeekBar,p:Int,fromUser:Boolean){caption.text="$label: $p";onChange(p)}
+                    override fun onProgressChanged(bar:android.widget.SeekBar,p:Int,fromUser:Boolean){caption.text="$label: ${p+min}";onChange(p)}
                 })
             })
         }
-        fun persist(){stereoPrefs.edit().putInt("mode",renderer.cardboardDepthMode).putInt("steps",renderer.cardboardRaySteps).putFloat("strength",renderer.cardboardStereoStrength).apply();surface.requestRender()}
-        modes.setOnCheckedChangeListener{_,id->renderer.cardboardDepthMode=(id-100).coerceIn(0,2);persist()}
-        slider("Качество (шаги + 8)",24,renderer.cardboardRaySteps-8){renderer.cardboardRaySteps=it+8;persist()}
-        slider("Сила стерео, %",150,(renderer.cardboardStereoStrength*100).toInt()){renderer.cardboardStereoStrength=it/100f;persist()}
+        fun persist(){stereoPrefs.edit().putBoolean("enabled",renderer.depthEnabled).putInt("steps",renderer.cardboardRaySteps).putFloat("strength",renderer.cardboardStereoStrength).apply();surface.requestRender()}
+        enabled.setOnCheckedChangeListener{_,checked->renderer.depthEnabled=checked;persist()}
+        slider("Качество (шаги)",24,renderer.cardboardRaySteps-8,8){renderer.cardboardRaySteps=it+8;persist()}
+        slider("Сила объёма, %",150,(renderer.cardboardStereoStrength*100).toInt()){renderer.cardboardStereoStrength=it/100f;persist()}
         val scroll=android.widget.ScrollView(this).apply{addView(content)}
-        android.app.AlertDialog.Builder(this).setTitle("Объём Cardboard").setView(scroll).setPositiveButton("Готово",null).show()
+        android.app.AlertDialog.Builder(this).setTitle("Карта глубины (Ray Marching)").setView(scroll).setPositiveButton("Готово",null).show()
     }
 
     private fun showHeadsetProfiles() {

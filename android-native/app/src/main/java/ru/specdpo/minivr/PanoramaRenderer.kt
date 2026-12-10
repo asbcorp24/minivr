@@ -31,7 +31,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     @Volatile var screenHeightMm=0f
     private val optics=CardboardOptics()
     @Volatile var depthEnabled = true
-    @Volatile var cardboardDepthMode=1
+    @Volatile var rayDepthEnabled=true
     @Volatile var cardboardRaySteps=12
     @Volatile var cardboardStereoStrength=1f
     @Volatile var cardboardRaySupported=false
@@ -296,8 +296,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         }
         cardboardHasDepth=hasDepth&&format.projection=="360"&&format.stereo=="mono"
         val stereoFrame=cardboard
-        val stereoMode=if(stereoFrame)cardboardDepthMode else 1
-        val useRay=stereoFrame&&stereoMode==2&&cardboardRaySupported&&cardboardHasDepth
+        val useRay=rayDepthEnabled&&cardboardRaySupported&&cardboardHasDepth
         val profile=cardboardProfile
         val optical=stereoFrame&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&hasTexture&&optics.begin(width,height)
         val renderFov=if(stereoFrame&&profile.name!="Без коррекции")profile.fov else fieldOfView
@@ -321,7 +320,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1fv(location("shellCenters[0]"),12,shellCenters,0)
         GLES20.glUniform1i(location("shellCount"),shellCount)
         GLES20.glUniform1i(location("depthFill"),if(sceneEffects.depthFill)1 else 0)
-        GLES20.glUniform1i(location("hasDepth"), if (hasDepth && depthEnabled && sceneEffects.depthStrength > 0f && (!stereoFrame||stereoMode!=0) && format.stereo=="mono") 1 else 0)
+        GLES20.glUniform1i(location("hasDepth"), if (hasDepth && depthEnabled && sceneEffects.depthStrength > 0f && format.stereo=="mono") 1 else 0)
         GLES20.glUniform1i(location("hasAtlas"), if (hasAtlas) 1 else 0)
         GLES20.glUniform1i(location("hasWaterMask"), if (hasWater) 1 else 0)
         GLES20.glUniform1i(location("hasFoliageMask"), if (hasFoliage) 1 else 0)
@@ -383,7 +382,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             GLES20.glViewport(left, 0, viewWidth, height)
             GLES20.glUniform1f(location("aspect"), viewWidth.toFloat() / height)
             GLES20.glUniform1i(location("eye"), eye)
-            GLES20.glUniform1f(location("eyeOffset"),if(useRay)(if(eye==0)-0.032f else 0.032f) else 0f)
+            GLES20.glUniform1f(location("eyeOffset"),if(useRay&&stereoFrame)(if(eye==0)-0.032f else 0.032f) else 0f)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
         }
         if (effectsEnabled && hasEnvironment && environmentProgram != 0 &&

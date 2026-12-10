@@ -365,9 +365,11 @@ object NativePanoramaShader {
         "if (hasDepth == 1 && shellCount > 0 && dot(parallaxOffset, parallaxOffset) > 0.000001) {",
         """if (hasDepth == 1 && sourceStereo == 0 && stereoDepthMode == 2) {
             vec3 origin=right*eyeOffset*stereoStrength;
-            origin+=(right*parallaxOffset.x+up*parallaxOffset.y)*0.025;
+            origin+=(right*parallaxOffset.x+up*parallaxOffset.y)*0.025*stereoStrength;
+            if(dot(origin,origin)>0.00000001){
             origin*=min(1.0,0.15/max(length(origin),0.0001));
             uv=marchDepth(ray,origin,uv);
+            }
         } else if (hasDepth == 1 && shellCount > 0 && dot(parallaxOffset, parallaxOffset) > 0.000001) {"""
     )
 
