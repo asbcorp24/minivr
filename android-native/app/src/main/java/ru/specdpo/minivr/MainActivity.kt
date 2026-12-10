@@ -1109,10 +1109,7 @@ class MainActivity : Activity(), SensorEventListener {
         val options=listOf("Сканировать QR-код","Вставить ссылку QR","Ручная настройка","Без коррекции")+saved.map{it.name}
         android.app.AlertDialog.Builder(this).setTitle("VR-очки").setItems(options.toTypedArray()){_,i->
             when(i){
-                0 -> com.google.zxing.integration.android.IntentIntegrator(this).apply {
-                    setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE)
-                    setPrompt("QR-код профиля VR-очков");setBeepEnabled(false);setOrientationLocked(false)
-                }.initiateScan()
+                0 -> openQrScanner()
                 1 -> {val edit=android.widget.EditText(this);edit.hint="https://…?p=…"
                     android.app.AlertDialog.Builder(this).setTitle("Ссылка Cardboard").setView(edit)
                         .setPositiveButton("Импорт"){_,_->importHeadset(edit.text.toString())}.setNegativeButton("Отмена",null).show()}
@@ -1123,11 +1120,18 @@ class MainActivity : Activity(), SensorEventListener {
         }.setNegativeButton("Закрыть",null).show()
     }
 
-    @Deprecated("Legacy scanner result")
+    private fun openQrScanner(){
+        try{
+            startActivityForResult(android.content.Intent(this,CardboardQrActivity::class.java),742)
+        }catch(error:Exception){
+            android.util.Log.e("MiniVR","QR launch",error)
+            Toast.makeText(this,"Не удалось запустить сканер. Вставьте ссылку QR вручную.",Toast.LENGTH_LONG).show()
+        }
+    }
+    @Deprecated("Scanner result")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:android.content.Intent?) {
-        val result=com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(requestCode,resultCode,data)
-        if(result!=null){result.contents?.let{importHeadset(it)};return}
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==742&&resultCode==RESULT_OK)data?.getStringExtra(CardboardQrActivity.RESULT_QR)?.let{importHeadset(it)}
     }
 
     private fun importHeadset(raw:String) {
@@ -1148,7 +1152,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 CardboardProfile.parseQr(url)
             }
-            runOnUiThread{if(!isFinishing)result.onSuccess{editHeadset(it)}.onFailure{Toast.makeText(this,it.message?:"Неверный QR",Toast.LENGTH_LONG).show()}}
+            runOnUiThread{if(!isFinishing&&!isDestroyed)result.onSuccess{editHeadset(it)}.onFailure{Toast.makeText(this,it.message?:"Неверный QR",Toast.LENGTH_LONG).show()}}
         }
     }
 
