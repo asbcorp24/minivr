@@ -95,3 +95,10 @@ CREATE TABLE IF NOT EXISTS panorama_3d_objects (
  settings LONGTEXT NOT NULL,sort_order INT NOT NULL DEFAULT 0,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
  FOREIGN KEY(panorama_id) REFERENCES panoramas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Original orphaned rows, retained for manual recovery, never active in the viewer.
+CREATE TABLE IF NOT EXISTS migration_orphans (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT, source_table VARCHAR(64) NOT NULL,
+ source_id BIGINT NOT NULL, reason VARCHAR(255) NOT NULL, row_data LONGTEXT NOT NULL,
+ UNIQUE(source_table,source_id)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

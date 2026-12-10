@@ -110,10 +110,10 @@ function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=nul
         $sourceTables=$sqlite->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN);
         if($unknown=array_diff($sourceTables,$tables))throw new RuntimeException('Unrecognized SQLite tables: '.implode(', ',$unknown));
         $existing=$target->query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()")->fetchAll(PDO::FETCH_COLUMN);
-        if($unknown=array_diff($existing,array_merge($tables,['minivr_schema'])))throw new RuntimeException('Use a dedicated empty MySQL database; unrelated tables: '.implode(', ',$unknown));
+        if($unknown=array_diff($existing,array_merge($tables,['minivr_schema','migration_orphans'])))throw new RuntimeException('Use a dedicated empty MySQL database; unrelated tables: '.implode(', ',$unknown));
         $report('Creating MySQL tables (server '.$target->getAttribute(PDO::ATTR_SERVER_VERSION).')...');
         dbMysqlInstall($target);
-        foreach(array_merge($tables,['minivr_schema']) as $table){
+        foreach(array_merge($tables,['minivr_schema','migration_orphans']) as $table){
             if((int)$target->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()!==0)
                 throw new RuntimeException('Target already contains data: '.$table.'; refusing to overwrite');
         }
@@ -127,9 +127,21 @@ function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=nul
             $table=$seq['name'];if(!in_array($table,$tables,true))continue;
             $n=(int)$seq['seq'];if($n>0&&$n<PHP_INT_MAX)$target->exec('ALTER TABLE '.$table.' AUTO_INCREMENT='.($n+1));
         }
+        // Only declared foreign keys are checked here. Parents are copied
+        // before children, so descendants of archived rows are archived too.
+        $references=[
+            'tour_scenes'=>['tour_id'=>'tours','panorama_id'=>'panoramas'],
+            'hotspots'=>['scene_id'=>'tour_scenes'],
+            'object360_views'=>['object_id'=>'objects360'],
+            'object360_cylinders'=>['scene_id'=>'objects360'],
+            'object360_cylinder_views'=>['cylinder_id'=>'object360_cylinders'],
+            'panorama_3d_objects'=>['panorama_id'=>'panoramas'],
+        ];
         $counts=[];
         $target->beginTransaction();
         try{
+            $archive=$target->prepare('INSERT INTO migration_orphans(source_table,source_id,reason,row_data) VALUES(?,?,?,?)');
+            $parentQueries=[];
             foreach($tables as $table){
                 if(!in_array($table,$sourceTables,true)){$counts[$table]=0;continue;}
                 $cols=array_column($sqlite->query('PRAGMA table_info('.$table.')')->fetchAll(),'name');
@@ -138,17 +150,37 @@ function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=nul
                 foreach($cols as $col)if(!preg_match('/^[a-z_0-9]+$/Di',$col))throw new RuntimeException('Unexpected column name');
                 $quoted=implode(',',array_map(static fn($c)=>chr(96).$c.chr(96),$cols));
                 $insert=$target->prepare('INSERT INTO '.$table.' ('.$quoted.') VALUES ('.implode(',',array_fill(0,count($cols),'?')).')');
-                $rows=$sqlite->query('SELECT * FROM '.$table);$count=0;
+                $rows=$sqlite->query('SELECT * FROM '.$table);$count=0;$archived=0;
                 while($row=$rows->fetch()){
+                    $missing=[];
+                    foreach($references[$table]??[] as $column=>$parent){
+                        $check=$parentQueries[$parent]??= $target->prepare('SELECT 1 FROM '.$parent.' WHERE id=?');
+                        $check->execute([$row[$column]]);
+                        if(!$check->fetchColumn())$missing[]=$column.'='.($row[$column]??'NULL').' missing in '.$parent;
+                        $check->closeCursor();
+                    }
+                    if($missing){
+                        // Encode each value with its type; base64 preserves binary
+                        // strings and invalid UTF-8 without losing original bytes.
+                        $payload=[];
+                        foreach($row as $key=>$value)$payload[$key]=is_string($value)?['base64'=>base64_encode($value)]:['value'=>$value];
+                        $reason=implode('; ',$missing);
+                        $archive->execute([$table,$row['id'],$reason,json_encode($payload,JSON_THROW_ON_ERROR)]);
+                        ++$archived;
+                        $report('Archived orphan '.$table.' id='.$row['id'].': '.$reason);
+                        continue;
+                    }
                     try{$insert->execute(array_map(static fn($c)=>$row[$c],$cols));}
-                    catch(Throwable $e){throw new RuntimeException('Copy failed: '.$table.' row '.($count+1).' (SQLSTATE '.$e->getCode().')',0,$e);}
+                    catch(Throwable $e){$id=isset($row['id'])?' id='.(int)$row['id']:''; $errno=$e instanceof PDOException?($e->errorInfo[1]??'unknown'):'unknown';throw new RuntimeException('Copy failed: '.$table.' row '.($count+$archived+1).$id.' (SQLSTATE '.$e->getCode().', MySQL '.$errno.')',0,$e);}
                     ++$count;
                 }
                 $expected=(int)$sqlite->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
                 $actual=(int)$target->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
-                if($expected!==$count||$actual!==$count)throw new RuntimeException('Row count mismatch: '.$table);
-                $counts[$table]=$count;$report($table.': '.$count);
+                if($expected!==$count+$archived||$actual!==$count)throw new RuntimeException('Row count mismatch: '.$table);
+                $counts[$table]=$count+$archived;$report($table.': '.$count.($archived?' (archived: '.$archived.')':''));
             }
+            $totalArchived=(int)$target->query('SELECT COUNT(*) FROM migration_orphans')->fetchColumn();
+            if($totalArchived)$report('WARNING: '.$totalArchived.' orphaned rows preserved in migration_orphans, not active in the application.');
             $target->exec('INSERT INTO minivr_schema(version) VALUES(1)');
             $target->commit();
         }catch(Throwable $e){if($target->inTransaction())$target->rollBack();throw $e;}
