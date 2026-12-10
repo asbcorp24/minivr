@@ -49,7 +49,15 @@ try{
     $db->exec("INSERT OR IGNORE INTO panorama_tags(name) VALUES('Космос')");
     checkMysql((int)$db->query('SELECT COUNT(*) FROM panorama_tags')->fetchColumn()===1,'Duplicate insert');
     $db->exec("INSERT INTO panoramas(title,slug,image) VALUES('New','new','/uploads/new.jpg')");
-    checkMysql((int)$db->lastInsertId()>100,'Auto increment');
+    $newId=(int)$db->lastInsertId();
+    checkMysql($newId>100,'Auto increment');
+    $new=$db->query('SELECT description,effects FROM panoramas WHERE id='.$newId)->fetch();
+    checkMysql($new['description']===''&&$new['effects']==='{}','Panorama text defaults');
+    $db->exec("INSERT INTO tours(title,slug) VALUES('New tour','new-tour')");
+    $tourId=(int)$db->lastInsertId();
+    $db->prepare("INSERT INTO tour_scenes(tour_id,panorama_id,title,sort_order,guided_points) VALUES(?,?,?,?,'[]')")->execute([$tourId,$newId,'Scene',0]);
+    $scene=$db->query('SELECT camera_keyframes,scene_audio FROM tour_scenes WHERE id='.(int)$db->lastInsertId())->fetch();
+    checkMysql($scene['camera_keyframes']==='[]'&&$scene['scene_audio']==='','Scene text defaults');
     try{migrateSqliteToMysql($path,$db);throw new LogicException('Migration should reject nonempty target');}
     catch(RuntimeException $e){checkMysql(str_contains($e->getMessage(),'already contains data'),'Reject overwrite');}
     echo "MySQL migration and integration OK\n";
