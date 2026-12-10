@@ -42,6 +42,9 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var scenesButton: Button
     private lateinit var musicButton: Button
     private lateinit var exitVr: Button
+    private lateinit var vrOpticsButton: Button
+    private lateinit var interfaceToggle: Button
+    private var interfaceHidden=false
     private val thumbnails by lazy { NativeThumbnailLoader(this, api) }
     private val menus by lazy { NativeMenuDialogs(this, thumbnails) }
     private val renderer = PanoramaRenderer()
@@ -439,6 +442,10 @@ class MainActivity : Activity(), SensorEventListener {
             topMargin = dp(10)
             rightMargin = dp(10)
         })
+        vrOpticsButton=button("⚙ Оптика"){showHeadsetProfiles()}.apply{visibility=View.GONE}
+        root.addView(vrOpticsButton,FrameLayout.LayoutParams(-2,dp(42),Gravity.TOP or Gravity.LEFT).apply{topMargin=dp(10);leftMargin=dp(10)})
+        interfaceToggle=button("−"){interfaceHidden=!interfaceHidden;syncViewerInterface()}.apply{textSize=18f;setPadding(0,0,0,0);alpha=.78f;contentDescription="Скрыть интерфейс"}
+        root.addView(interfaceToggle,FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER_VERTICAL or Gravity.LEFT).apply{leftMargin=dp(6)})
         classroomCover=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setBackgroundColor(0xff091923.toInt());setPadding(dp(24),dp(24),dp(24),dp(24))}
         classroomLabel=TextView(this).apply{setTextColor(Color.WHITE);textSize=18f;gravity=Gravity.CENTER;text="Вход учащегося"}
         classroomCover.addView(classroomLabel)
@@ -504,7 +511,7 @@ class MainActivity : Activity(), SensorEventListener {
         thread(name="MiniVR-logout"){runCatching{student.logout()};runOnUiThread{openCatalog()}}
     }
     private fun joinClassroom(id:Int,name:String){
-        leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false
+        leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false;syncViewerInterface()
         classroomCover.visibility=View.VISIBLE;classroomLabel.text="Группа: $name\nОжидание экскурсии…"
         updateNavigationButtons();ui.post(classroomPoll)
         thread(name="MiniVR-classroom-music"){
@@ -520,7 +527,7 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.classroomInk.setStrokes(null);stopVoice(true);audio.stop();music.stop()
         tour=null;current=null;index=-1;rotationReady=false;tileStreamer?.stop();tileStreamer=null;overlay.hotspots=emptyList()
         if(renderer.cardboard)setCardboard(false)
-        topBar.visibility=View.VISIBLE;bottomBar.visibility=View.VISIBLE;classroomCover.visibility=View.VISIBLE
+        interfaceHidden=false;syncViewerInterface();classroomCover.visibility=View.VISIBLE
         updateNavigationButtons()
     }
     private fun applyLesson(data:JSONObject){
@@ -572,9 +579,7 @@ class MainActivity : Activity(), SensorEventListener {
         val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?:return
         if(current?.id!=scene.optInt("id")||!rotationReady)return
         classroomCover.visibility=View.GONE
-        val hide=s.optBoolean("hide")
-        topBar.visibility=if(hide||renderer.cardboard)View.GONE else View.VISIBLE
-        bottomBar.visibility=if(hide||renderer.cardboard)View.GONE else View.VISIBLE
+        syncViewerInterface()
         audio.setPaused(!s.optBoolean("audio")||s.optString("status")!="running"||teacherSpeaking)
         val vr=s.optBoolean("cardboard")
         if(vr!=cardboardRequested){cardboardRequested=vr;if(vr&&!renderer.cardboard)setCardboard(true);if(!vr&&renderer.cardboard)setCardboard(false)}
@@ -1123,8 +1128,8 @@ class MainActivity : Activity(), SensorEventListener {
                     android.app.AlertDialog.Builder(this).setTitle("Ссылка Cardboard").setView(edit)
                         .setPositiveButton("Импорт"){_,_->importHeadset(edit.text.toString())}.setNegativeButton("Отмена",null).show()}
                 3 -> editHeadset(headsetProfiles.active())
-                4 -> {headsetProfiles.select(CardboardProfile());renderer.cardboardProfile=headsetProfiles.active()}
-                else -> {headsetProfiles.select(saved[i-5]);renderer.cardboardProfile=saved[i-5]}
+                4 -> applyHeadset(CardboardProfile())
+                else -> applyHeadset(saved[i-5])
             }
         }.setNegativeButton("Закрыть",null).show()
     }
@@ -1137,10 +1142,15 @@ class MainActivity : Activity(), SensorEventListener {
                 val p=presets[i]
                 android.app.AlertDialog.Builder(this).setTitle(p.name)
                     .setMessage("Начальный профиль, не заводская калибровка. Проверьте совмещение изображений и при необходимости настройте линзы под свой телефон.")
-                    .setPositiveButton("Выбрать"){_,_->headsetProfiles.select(p);renderer.cardboardProfile=p}
+                    .setPositiveButton("Выбрать"){_,_->applyHeadset(p)}
                     .setNeutralButton("Настроить"){_,_->editHeadset(p)}
                     .setNegativeButton("Отмена",null).show()
             }.setNegativeButton("Назад"){_,_->showHeadsetProfiles()}.show()
+    }
+
+    private fun applyHeadset(p:CardboardProfile){
+        headsetProfiles.select(p);renderer.cardboardProfile=p;surface.requestRender()
+        Toast.makeText(this,p.name+(if(p.physical)" · оптика включена" else " · без физической коррекции"),Toast.LENGTH_SHORT).show()
     }
 
     private fun openQrScanner(){
@@ -1209,10 +1219,23 @@ class MainActivity : Activity(), SensorEventListener {
                 val label=name.text.toString().trim().take(100);require(label.isNotBlank()&&label!="Без коррекции")
                 CardboardProfile(label,read(lens,35f,95f),read(distance,15f,100f),read(fov,40f,150f),
                     read(k1,-10f,10f),read(k2,-10f,10f),read(scale,.5f,1.5f),read(sx,-.3f,.3f),read(sy,-.3f,.3f),physical.isChecked)
-            }.onSuccess{headsetProfiles.save(it);renderer.cardboardProfile=it;dialog.dismiss()}
+            }.onSuccess{headsetProfiles.save(it);applyHeadset(it);dialog.dismiss()}
              .onFailure{Toast.makeText(this,it.message?:"Проверьте параметры",Toast.LENGTH_LONG).show()}
         }}
         dialog.show()
+    }
+
+    private fun syncViewerInterface(){
+        val vr=renderer.cardboard
+        val classroom=groupId!=0
+        val hide=if(classroom)lessonState?.optBoolean("hide")==true else interfaceHidden
+        topBar.visibility=if(vr||hide)View.GONE else View.VISIBLE
+        bottomBar.visibility=if(vr||hide)View.GONE else View.VISIBLE
+        exitVr.visibility=if(vr&&(!hide||classroom))View.VISIBLE else View.GONE
+        vrOpticsButton.visibility=if(vr&&!hide&&!classroom)View.VISIBLE else View.GONE
+        interfaceToggle.visibility=if(classroom)View.GONE else View.VISIBLE
+        interfaceToggle.text=if(interfaceHidden)"☰" else "−"
+        interfaceToggle.contentDescription=if(interfaceHidden)"Показать интерфейс" else "Скрыть интерфейс"
     }
 
     private fun setCardboard(active: Boolean) {
@@ -1233,9 +1256,7 @@ class MainActivity : Activity(), SensorEventListener {
         surface.requestRender()
         requestedOrientation = if (active) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        topBar.visibility = if (active || (groupId!=0&&lessonState?.optBoolean("hide")==true)) View.GONE else View.VISIBLE
-        bottomBar.visibility = if (active || (groupId!=0&&lessonState?.optBoolean("hide")==true)) View.GONE else View.VISIBLE
-        exitVr.visibility = if (active) View.VISIBLE else View.GONE
+        syncViewerInterface()
         if (active && !gyro) setGyro(true)
         overlay.visibility=if(active) View.GONE else View.VISIBLE
         overlay.invalidate()
@@ -1369,6 +1390,7 @@ class MainActivity : Activity(), SensorEventListener {
     @Deprecated("Use system Back navigation")
     override fun onBackPressed() {
         if (renderer.cardboard) setCardboard(false)
+        else if (interfaceHidden&&groupId==0){interfaceHidden=false;syncViewerInterface()}
         else if (groupId!=0) { leaveClassroom();classroomCover.visibility=View.GONE;openCatalog() }
         else if (tour != null) { tour = null; index = -1; updateNavigationButtons(); openCatalog() }
         else super.onBackPressed()
