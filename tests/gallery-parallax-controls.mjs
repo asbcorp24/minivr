@@ -13,7 +13,7 @@ assert.ok(gallery.includes('UPDATE panoramas SET title=?, description=?, effects
  'Gallery must persist effect settings without replacing unrelated effects');
 assert.ok(gallery.includes('data-depth-panel')&&gallery.includes('data-depth-generate'),
  'Gallery must provide the depth generation panel');
-assert.ok(gallery.includes('/assets/depth-generator.js?v=gallery-1'),
+assert.ok(gallery.includes('/assets/depth-generator.js?v=auto-gallery-1'),
  'Gallery must reuse the existing depth estimation workflow');
 assert.ok(gallery.includes("depthPanel.dataset.image=item.image"),
  'Depth generator source must follow carousel selection');
@@ -24,3 +24,7 @@ assert.ok(generator.includes("minivr:depth-saved"),
 assert.ok(generator.includes('saved.hidden=false'),
  'Saved depth preview must become visible after generation');
 console.log('Gallery parallax controls regression tests passed');
+
+assert.ok(gallery.includes("gallery-auto-depth-start")&&gallery.includes("gallery-auto-depth-stop"));
+assert.ok(gallery.includes("if(result.needsDepth)")&&gallery.includes("await window.miniVrDepthGenerator.generate"));
+assert.ok(generator.includes("modelPromise")&&generator.includes("expected_image"));
