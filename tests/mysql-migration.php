@@ -5,6 +5,7 @@ require_once __DIR__.'/../src/mysql-migration.php';
 require_once __DIR__.'/../src/admin-panorama-list.php';
 require_once __DIR__.'/../src/app-downloads.php';
 require_once __DIR__.'/../src/gallery-save.php';
+require_once __DIR__.'/../src/gallery-auto-depth.php';
 function checkMysql(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);}
 $path=tempnam(sys_get_temp_dir(),'minivr-sqlite-');
 try{
@@ -112,5 +113,12 @@ try{
     checkMysql($scene['camera_keyframes']==='[]'&&$scene['scene_audio']==='','Scene text defaults');
     try{migrateSqliteToMysql($path,$db);throw new LogicException('Migration should reject nonempty target');}
     catch(RuntimeException $e){checkMysql(str_contains($e->getMessage(),'already contains data'),'Reject overwrite');}
+    $fx=galleryAutoEnableEffects(['rotationSpeed'=>0,'parallaxStrength'=>0,'unrelated'=>'keep']);
+    checkMysql($fx['rotation']&&$fx['parallaxEnabled']&&$fx['rotationSpeed']===1&&$fx['parallaxStrength']===75&&$fx['unrelated']==='keep','Auto gallery effect patch');
+    $step=galleryAutoDepthStep($db,17,'/uploads/jupiter.jpg',sys_get_temp_dir());
+    checkMysql($step['needsDepth'],'Missing depth requires generation');
+    $rejected=false;
+    try{galleryAutoDepthStep($db,17,'/uploads/changed.jpg',sys_get_temp_dir());}catch(RuntimeException $e){$rejected=true;}
+    checkMysql($rejected,'Reject stale image in auto gallery');
     echo "MySQL migration and integration OK\n";
 }finally{@unlink($path);}

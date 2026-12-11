@@ -332,9 +332,14 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <a href="/admin/embeds.php">⇧ Встраивание</a><a href="/admin/music.php">♫ Музыка</a><a href="/admin/models.php">✦ Нейросети</a><a href="/admin/ai-catalog.php">✦ ИИ-каталогизация</a>
 <a href="/admin/cleanup.php">♻ Очистка файлов</a><a href="/">↗ Открыть сайт</a><a href="/admin/?logout=1">⏻ Выход</a></aside>
 <main><div class="gallery-wrap">
-<div class="gallery-head"><div><small>CONTENT LIBRARY</small><h1>Галерея рисунков</h1><div class="gallery-count">Просмотр и редактирование панорам</div></div><div class="gallery-actions"><button type="button" onclick="document.getElementById('gallery-upload-dialog').showModal()">＋ ЗАГРУЗИТЬ</button><button type="button" onclick="document.getElementById('bulk-parallax').showModal()">Массовый параллакс</button><span class="gallery-count"><?= $count ?> изображений</span></div></div>
+<div class="gallery-head"><div><small>CONTENT LIBRARY</small><h1>Галерея рисунков</h1><div class="gallery-count">Просмотр и редактирование панорам</div></div><div class="gallery-actions"><button type="button" onclick="document.getElementById('gallery-upload-dialog').showModal()">＋ ЗАГРУЗИТЬ</button><button type="button" onclick="document.getElementById('bulk-parallax').showModal()">Массовый параллакс</button><button type="button" id="gallery-auto-depth-start" <?=$count?'':'disabled'?>>Авто 3D и вращение</button><span class="gallery-count"><?= $count ?> изображений</span></div></div>
 <?php if($message):?><div class="gallery-notice" role="status"><?=galleryH($message)?></div><?php endif;?>
 <?php if($error):?><div class="gallery-error" role="alert"><?=galleryH($error)?></div><?php endif;?>
+<section id="gallery-auto-depth-status" hidden class="editor" style="padding:8px;margin:8px 0">
+ <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><progress id="gallery-auto-depth-progress" max="1" value="0"></progress><span id="gallery-auto-depth-text" role="status" aria-live="polite"></span><button type="button" id="gallery-auto-depth-stop">Остановить</button></div>
+ <small>Обработка выполняется в браузере. Не закрывайте вкладку. При остановке сохраняются завершённые панорамы.</small>
+ <details id="gallery-auto-depth-errors" hidden><summary>Ошибки обработки</summary><pre style="white-space:pre-wrap;max-height:150px;overflow:auto"></pre></details>
+</section>
 <dialog id="bulk-parallax" style="width:min(680px,92vw);max-height:85vh;overflow:auto;background:#071722;color:#e5f7ff;border:1px solid #43849d;border-radius:12px;padding:20px">
 <form method="post" action="/admin/gallery.php" onsubmit="return confirm('Применить отмеченные параметры к выбранной области?')">
 <input type="hidden" name="csrf" value="<?=galleryH($_SESSION['panorama_gallery_csrf'])?>">
@@ -462,7 +467,7 @@ const image=document.getElementById('gallery-image'),title=document.getElementBy
 const parallaxFieldset=document.getElementById('gallery-parallax-fieldset'),parallaxUnavailable=document.getElementById('gallery-parallax-unavailable'),depthPanel=document.querySelector('[data-depth-panel]'),depthStatus=depthPanel?.querySelector('[data-depth-status]'),depthSaved=depthPanel?.querySelector('[data-depth-saved]'),depthPreview=depthPanel?.querySelector('[data-depth-preview]'),depthDownload=depthPanel?.querySelector('[data-depth-download]');
 const form=document.querySelector('.gallery-form');
 const saveButton=document.getElementById('gallery-save-button'),saveStatus=document.getElementById('gallery-save-status');
-let saving=false;
+let saving=false,autoDepthRunning=false,autoDepthStop=false;
 function setField(name,value){const el=form?.elements.namedItem(name);if(!el)return;if(el.type==='checkbox')el.checked=!!value;else el.value=value??'';if(el.type==='range'&&el.nextElementSibling?.tagName==='OUTPUT')el.nextElementSibling.textContent=el.value+'%';}
 function updateParallaxPanel(item){
  const supported=item.projection==='360'&&item.stereo==='mono';
@@ -486,8 +491,8 @@ function updateGalleryResolution(item){
  document.getElementById('gallery-resolution').textContent='Разрешение: '+value;
  document.getElementById('gallery-resolution-detail').textContent='Разрешение оригинала: '+value;
 }
-function showGalleryItem(index,updateUrl=true){
- if(!galleryItems.length||saving)return;
+function showGalleryItem(index,updateUrl=true,automatic=false){
+ if(!galleryItems.length||saving||(!automatic&&(autoDepthRunning||window.miniVrDepthGenerator?.busy)))return;
  saveStatus.textContent='';
  galleryIndex=(index+galleryItems.length)%galleryItems.length;
  const item=galleryItems[galleryIndex];
@@ -515,7 +520,7 @@ let touchX=null;image.addEventListener('touchstart',e=>{touchX=e.changedTouches[
 showGalleryItem(galleryIndex,false);
 form.addEventListener('submit',async e=>{
  e.preventDefault();
- if(saving)return;
+ if(saving||autoDepthRunning||window.miniVrDepthGenerator?.busy)return;
  const item=galleryItems[galleryIndex],body=new FormData(form);
  if(replacementJobs.some(j=>j.id===item.id&&['queued','upload','processing'].includes(j.state))){saveStatus.textContent='Дождитесь завершения замены изображения.';return;}
  body.set('async','1');
@@ -568,24 +573,67 @@ async function pumpReplacement(){
  }}finally{replacing=false;}
 }
 replacementForm.addEventListener('submit',e=>{
- e.preventDefault();const id=Number(replacementForm.elements.namedItem('id').value),file=replacementForm.elements.namedItem('image').files[0],item=galleryItems.find(x=>x.id===id);
+ e.preventDefault();if(autoDepthRunning||window.miniVrDepthGenerator?.busy)return;const id=Number(replacementForm.elements.namedItem('id').value),file=replacementForm.elements.namedItem('image').files[0],item=galleryItems.find(x=>x.id===id);
  if(!file||!item)return;
  if(replacementJobs.some(j=>j.id===id&&['queued','upload','processing'].includes(j.state))){alert('Эта панорама уже в очереди');return;}
  if(!confirm('Заменить рисунок «'+item.title+'»? Карта глубины и маски будут сброшены.'))return;
  replacementJobs.push({id,title:item.title,filename:file.name,file,csrf:replacementForm.elements.namedItem('csrf').value,state:'queued',percent:0,error:''});
  replacementForm.reset();replacementForm.elements.namedItem('id').value=id;renderReplacementJobs();pumpReplacement();
 });
-window.addEventListener('beforeunload',e=>{if(saving||replacing||replacementJobs.some(j=>j.state==='queued')){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(autoDepthRunning||window.miniVrDepthGenerator?.busy||saving||replacing||replacementJobs.some(j=>j.state==='queued')){e.preventDefault();e.returnValue='';}});
 
 document.addEventListener('minivr:depth-saved',event=>{
  const detail=event.detail||{},item=galleryItems[galleryIndex];
  if(!item||Number(detail.id)!==Number(item.id))return;
  item.depthUrl=detail.url;item.depthExists=true;
- item.effects={...(item.effects||{}),parallaxEnabled:true,parallaxStrength:Number(detail.strength)||75};
+ item.effects=detail.effects||{...(item.effects||{}),parallaxEnabled:true,parallaxStrength:Number(detail.strength)||75};
  updateParallaxPanel(item);
  depthStatus.textContent='Карта глубины создана и сохранена на сервере. Параллакс включён.';
 });
+const autoStart=document.getElementById('gallery-auto-depth-start'),autoStop=document.getElementById('gallery-auto-depth-stop');
+autoStop.addEventListener('click',()=>{autoDepthStop=true;autoStop.disabled=true;document.getElementById('gallery-auto-depth-text').textContent+=' · остановка после текущей панорамы';});
+autoStart.addEventListener('click',async()=>{
+ if(autoDepthRunning||saving||replacing||replacementJobs.some(j=>j.state==='queued')||window.miniVrDepthGenerator?.busy)return;
+ if(!window.miniVrDepthGenerator){alert('Генератор ещё не загружен. Попробуйте снова.');return;}
+ const indices=galleryItems.map((item,i)=>({item,i})).filter(({item})=>item.projection==='360'&&item.stereo==='mono');
+ if(!indices.length){alert('Нет моно-панорам 360°');return;}
+ if(!confirm('Обработать '+indices.length+' панорам 360°? Недостающие карты будут созданы, параллакс и вращение включены. Несохранённые изменения в открытой форме будут потеряны.'))return;
+ const csrf=form.elements.namedItem('csrf').value;
+ const panel=document.getElementById('gallery-auto-depth-status'),bar=document.getElementById('gallery-auto-depth-progress'),status=document.getElementById('gallery-auto-depth-text'),errors=document.getElementById('gallery-auto-depth-errors');
+ const log=errors.querySelector('pre');log.textContent='';errors.hidden=true;
+ panel.hidden=false;bar.max=indices.length;bar.value=0;
+ autoDepthRunning=true;autoDepthStop=false;autoStop.disabled=false;
+ const controls=[...document.querySelectorAll('main input,main select,main textarea,main button')].filter(el=>el!==autoStop).map(el=>[el,el.disabled]);
+ controls.forEach(([el])=>el.disabled=true);
+ let created=0,reused=0,failed=0,done=0;
+ try{
+  for(const {item,i} of indices){
+   if(autoDepthStop)break;
+   showGalleryItem(i,true,true);
+   status.textContent=(done+1)+' / '+indices.length+' · '+item.title;
+   try{
+    const body=new URLSearchParams({auto_gallery:'1',action:'check',csrf,id:String(item.id),expected_image:item.image});
+    const response=await fetch('/admin/depth-upload.php',{method:'POST',body,credentials:'same-origin'});
+    const result=await response.json();
+    if(!response.ok||!result.ok)throw Error(result.error||'Ошибка проверки карты глубины');
+    item.effects=result.effects;item.depthExists=!result.needsDepth;item.depthUrl=result.effects.parallaxDepth||'';
+    updateParallaxPanel(item);
+    if(result.needsDepth){
+     const generated=await window.miniVrDepthGenerator.generate({auto:true,csrf});
+     item.effects=generated.effects;item.depthUrl=generated.url;item.depthExists=true;
+     if(generated.reused)reused++;else created++;
+    }else reused++;
+    updateParallaxPanel(item);
+   }catch(e){failed++;errors.hidden=false;log.textContent+=item.id+' · '+item.title+': '+e.message+'\\n';}
+   done++;bar.value=done;
+   status.textContent='Обработано '+done+' / '+indices.length+' · новых карт: '+created+' · готовых: '+reused+' · ошибок: '+failed;
+  }
+ }finally{
+  autoDepthRunning=false;controls.forEach(([el,disabled])=>el.disabled=disabled);autoStop.disabled=true;
+  status.textContent=(autoDepthStop?'Остановлено':'Завершено')+' · обработано '+done+' / '+indices.length+' · новых карт: '+created+' · готовых: '+reused+' · ошибок: '+failed;
+ }
+});
 </script>
-<script type="module" src="/assets/depth-generator.js?v=adaptive1"></script>
+<script type="module" src="/assets/depth-generator.js?v=auto-gallery-1"></script>
 <?php endif;?>
 </div></main><script src="/assets/image-drop.js" defer></script></body></html>
