@@ -236,6 +236,9 @@ class MainActivity : Activity(), SensorEventListener {
     private var narrationPaused = false
     private var rotationReady = false
     private var rotationDirection = 1
+    private var autoRotateOverride: Boolean? = null
+    private fun autoRotationRequested() = autoRotateOverride ?: (current?.effects?.optBoolean("rotation") == true)
+    private fun rotationAvailable() = groupId==0 && current?.projection=="360" && current?.stereo=="mono" && !renderer.cardboard
     private var rotationImageWidth = 4096
     private var touchingPanorama = false
     private var rotationClock = 0L
@@ -257,10 +260,11 @@ class MainActivity : Activity(), SensorEventListener {
                 lastCameraPose=pose
             }
             if (groupId==0 && rotationReady && scene != null && scene.projection == "360" &&
-                scene.stereo == "mono" && !gyro && !touchingPanorama) {
+                scene.stereo == "mono" && !gyro && !renderer.cardboard && !touchingPanorama && pose==null) {
                 val fx = scene.effects
-                val speed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
-                if (fx.optBoolean("rotation") && speed > 0f) {
+                val configuredSpeed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
+                val speed = if(autoRotateOverride==true && configuredSpeed<=0f) 1f else configuredSpeed
+                if (autoRotationRequested() && speed > 0f) {
                     val step = NativeViewOrientation.rotate(renderer.yaw, rotationDirection,
                         speed * dt, fx.optBoolean("hideSeamDuringRotation"), rotationImageWidth)
                     renderer.yaw = step.yaw
@@ -929,6 +933,16 @@ class MainActivity : Activity(), SensorEventListener {
             option("Кэш материалов", "Лимит и очистка", "↓", "Хранилище", close=true) { cacheSettings() },
             option("Гироскоп / GYRO", orientationHint(), "◉", "Просмотр",
                 active = { gyro }, toggle = true) { setGyro(!gyro) },
+            option("Автоматическое вращение", "Плавный поворот панорамы", "↻", "Просмотр",
+                enabled = { rotationAvailable() }, active = { autoRotationRequested() && !gyro }, toggle = true) {
+                val enable = !(autoRotationRequested() && !gyro)
+                if(enable && gyro) setGyro(false)
+                autoRotateOverride = enable
+            },
+            option("Вращение по настройкам панорамы", "Восстановить параметры сайта", "⟳", "Просмотр",
+                enabled = { rotationAvailable() && autoRotateOverride!=null }) {
+                autoRotateOverride=null
+            },
             option("Датчики устройства", "Диагностика ориентации", "i", "Просмотр") {
                 android.app.AlertDialog.Builder(this).setTitle("Датчики ориентации")
                     .setMessage(sensorInfo() + "\n\nАктивный режим: " + (if (gyro) orientationSource else "выключен"))
