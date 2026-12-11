@@ -71,7 +71,21 @@ if(panel){
   drawRect(next.rect,'rgba(255,205,0,.26)','#ffce00');
   refreshTime();
  }
- button.addEventListener('click',async()=>{
+ let busy=false,modelPromise=null;
+ async function loadModel(){
+  if(!modelPromise)modelPromise=(async()=>{
+   const {pipeline,RawImage,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/+esm');
+   env.allowLocalModels=false;
+   const estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'webgpu'}).catch(()=>pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm'}));
+   return {pipeline,RawImage,estimator};
+  })().catch(e=>{modelPromise=null;throw e;});
+  return modelPromise;
+ }
+ async function generate(options={}){
+  if(busy)throw Error('Генератор уже работает');
+  busy=true;
+  const id=Number(panel.dataset.id),sourceImage=panel.dataset.image,amount=strength.value;
+
   button.disabled=true;
   image=null;state=null;tileTimes=[];started=phaseStarted=performance.now();
   ui.hidden=false;ui.style.display='grid';
@@ -79,13 +93,8 @@ if(panel){
   timer=setInterval(refreshTime,1000);
   try{
    status.textContent='Загрузка модели ИИ (первый запуск может занять несколько минут)…';
-   const {pipeline,RawImage,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/+esm');
-   env.allowLocalModels=false;
-   const estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'webgpu'}).catch(async()=>{
-    status.textContent='WebGPU недоступен — запускаю обработку на CPU…';
-    return pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm'});
-   });
-   const img=new Image();img.crossOrigin='anonymous';img.src=panel.dataset.image;
+   const {pipeline,RawImage,estimator}=await loadModel();
+   const img=new Image();img.crossOrigin='anonymous';img.src=sourceImage;
    await img.decode();image=img;
    const out=await generateTiledDepth(img,async canvas=>{
     const source=await RawImage.fromURL(canvas.toDataURL('image/png'));
@@ -102,7 +111,8 @@ if(panel){
    preview.src=out.toDataURL('image/png');preview.hidden=false;
    const blob=await new Promise(resolve=>out.toBlob(resolve,'image/png'));
    if(!blob)throw Error('Не удалось создать PNG');
-   const form=new FormData();form.append('id',panel.dataset.id);form.append('strength',strength.value);form.append('depth',blob,'depth.png');form.append('groups','12');form.append('thresholds',JSON.stringify(thresholds));form.append('skySeparate',skySeparate?'1':'0');
+   const form=new FormData();form.append('id',id);form.append('strength',amount);form.append('depth',blob,'depth.png');form.append('groups','12');form.append('thresholds',JSON.stringify(thresholds));form.append('skySeparate',skySeparate?'1':'0');
+   if(options.auto){form.append('auto_gallery','1');form.append('csrf',options.csrf);form.append('expected_image',sourceImage);}
    report({...state,phase:'upload',label:'Сохраняю карту глубины на сервере…',done:10});
    const response=await fetch('/admin/depth-upload.php',{method:'POST',body:form,credentials:'same-origin'});
    const uploadResult=await response.json();if(!response.ok||!uploadResult.ok)throw Error(uploadResult.error||'Ошибка сохранения');
@@ -110,8 +120,11 @@ if(panel){
    const download=panel.querySelector('[data-depth-download]');if(download){download.href=uploadResult.url;download.hidden=false;}
    report({...state,phase:'done',label:'Карта глубины 2048 × 1024 сохранена. '+(out.dataset.depthQuality||'')+'. Параллакс включён; сохраните остальные настройки панорамы.',done:11});
    const groupInput=panel.closest('form').querySelector('[name="parallaxGroups"]');if(groupInput)groupInput.value='12';
-   panel.dispatchEvent(new CustomEvent('minivr:depth-saved',{bubbles:true,detail:{id:Number(panel.dataset.id),url:uploadResult.url,strength:Number(strength.value),thresholds,skySeparate}}));
-  }catch(e){status.textContent='Ошибка: '+e.message;count.textContent='Генерация прервана';eta.textContent='Прошло: '+duration((performance.now()-started)/1000);bar.value=state?.done||0;console.error('MiniVR depth',e);}
-  finally{clearInterval(timer);timer=null;button.disabled=false;}
- });
+   panel.dispatchEvent(new CustomEvent('minivr:depth-saved',{bubbles:true,detail:{id,url:uploadResult.url,strength:Number(amount),thresholds,skySeparate,effects:uploadResult.effects}}));
+   return uploadResult;
+  }catch(e){status.textContent='Ошибка: '+e.message;count.textContent='Генерация прервана';eta.textContent='Прошло: '+duration((performance.now()-started)/1000);bar.value=state?.done||0;console.error('MiniVR depth',e);throw e;}
+  finally{clearInterval(timer);timer=null;busy=false;button.disabled=false;}
+ }
+ window.miniVrDepthGenerator={generate,get busy(){return busy;}};
+ button.addEventListener('click',()=>generate().catch(()=>{}));
 }
