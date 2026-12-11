@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 require_once __DIR__.'/../../src/db.php';
+require_once __DIR__.'/../../src/gallery-auto-depth.php';
 header('Content-Type: application/json; charset=utf-8');
 if(!($_SESSION['admin']??false)){http_response_code(403);echo json_encode(['error'=>'Доступ запрещён']);exit;}
 if($_SERVER['REQUEST_METHOD']!=='POST'){http_response_code(405);exit;}
@@ -14,10 +15,24 @@ try{
   }
   if(!$valid){http_response_code(403);echo json_encode(['error'=>'Неверный защитный токен']);exit;}
  }
+ $auto=($_POST['auto_gallery']??'')==='1';
+ if($auto&& (empty($_SESSION['panorama_gallery_csrf'])||!hash_equals($_SESSION['panorama_gallery_csrf'],(string)($_POST['csrf']??'')))){http_response_code(403);echo json_encode(['error'=>'Неверный защитный токен']);exit;}
  $id=(int)($_POST['id']??0);
+ if($auto&&($_POST['action']??'')==='check'){
+  $result=galleryAutoDepthStep(db(),$id,(string)($_POST['expected_image']??''),__DIR__.'/..');
+  echo json_encode(['ok'=>true]+$result,JSON_UNESCAPED_UNICODE);exit;
+ }
  $q=db()->prepare('SELECT id,image,projection,stereo,effects FROM panoramas WHERE id=?');$q->execute([$id]);$p=$q->fetch();
  if(!$p||$p['projection']!=='360'||$p['stereo']!=='mono')throw new RuntimeException('Требуется сохранённая моно-панорама 360°');
  $effects=json_decode($p['effects']??'{}',true)?:[];
+ if($auto){
+  if($p['image']!==(string)($_POST['expected_image']??''))throw new RuntimeException('Изображение изменилось во время генерации.');
+  if(galleryAutoDepthExists($effects,__DIR__.'/..')){
+   $result=galleryAutoDepthStep(db(),$id,$p['image'],__DIR__.'/..');
+   if($result['needsDepth'])throw new RuntimeException('Карта изменилась. Повторите обработку.');
+   echo json_encode(['ok'=>true,'url'=>$result['effects']['parallaxDepth'],'effects'=>$result['effects'],'reused'=>true],JSON_UNESCAPED_UNICODE);exit;
+  }
+ }
  $isManual=($_POST['manual']??'')==='1';
  $action=(string)($_POST['action']??'');
  $ownedPath=static fn($path): bool => is_string($path)&&preg_match('~^/uploads/depth/p'.$id.'-[a-f0-9]{16}\\.png$~D',$path)===1;
@@ -72,8 +87,17 @@ try{
  $effects['parallaxDepth']='/uploads/depth/'.$name;
  $effects['parallaxEnabled']=true;
  $effects['parallaxStrength']=max(0,min(100,(int)($_POST['strength']??($desktop?($effects['parallaxStrength']??25):25))));
- $q=db()->prepare('UPDATE panoramas SET effects=? WHERE id=?');$q->execute([json_encode($effects,JSON_UNESCAPED_UNICODE),$id]);
+ if($auto)$effects=galleryAutoEnableEffects($effects);
+ try{
+  if($auto){
+   $q=db()->prepare('UPDATE panoramas SET effects=? WHERE id=? AND image=? AND effects=?');
+   $q->execute([json_encode($effects,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$id,$p['image'],$p['effects']]);
+   if($q->rowCount()!==1)throw new RuntimeException('Изображение или настройки изменились. Повторите обработку.');
+  }else{
+   $q=db()->prepare('UPDATE panoramas SET effects=? WHERE id=?');$q->execute([json_encode($effects,JSON_UNESCAPED_UNICODE),$id]);
+  }
+ }catch(Throwable $e){@unlink($dir.'/'.$name);throw $e;}
  if($ownedPath($old)&&$old!==($effects['parallaxDepthOriginal']??null))@unlink(__DIR__.'/..'.$old);
  if(!$isManual&&$ownedPath($original)&&$original!==$old)@unlink(__DIR__.'/..'.$original);
- echo json_encode(['ok'=>true,'url'=>$effects['parallaxDepth'],'thresholds'=>$effects['parallaxThresholds']??null,'skySeparate'=>$effects['parallaxSkySeparate']??false]);
+ echo json_encode(['ok'=>true,'url'=>$effects['parallaxDepth'],'thresholds'=>$effects['parallaxThresholds']??null,'skySeparate'=>$effects['parallaxSkySeparate']??false,'effects'=>$effects]);
 }catch(Throwable $e){http_response_code(400);echo json_encode(['error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);}
