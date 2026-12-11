@@ -47,6 +47,26 @@ let sharedHybridPhoto=null;
 let hybridPhotoControls=[];
 const root=document.querySelector('#viewer');
 const classroom=Number(root.dataset.classroom||0);
+// Hide only the viewer chrome; never pause narration, motion or scene timers.
+if(!classroom&&root.dataset.startPicker!=='1'){
+ const toggle=document.querySelector('#minivr-interface-toggle');
+ if(toggle){
+  let hidden=false;
+  try{hidden=sessionStorage.getItem('minivr-interface-hidden')==='1'}catch{}
+  const apply=()=>{
+   document.body.classList.toggle('minivr-interface-hidden',hidden);
+   const label=hidden?'Показать интерфейс':'Скрыть интерфейс';
+   toggle.textContent=hidden?'☰':'−';
+   toggle.title=label;toggle.setAttribute('aria-label',label);
+   toggle.setAttribute('aria-pressed',String(hidden));
+  };
+  toggle.addEventListener('click',()=>{
+   hidden=!hidden;apply();
+   try{sessionStorage.setItem('minivr-interface-hidden',hidden?'1':'0')}catch{}
+  });
+  apply();
+ }
+}
 let classroomInkActive=false;
 let classroomVoiceActive=false;
 let classroomAudio=false, classroomHidden=false, classroomTarget=null, classroomStamp=null, classroomGyroOffset=null;
@@ -1370,7 +1390,7 @@ function mobileMotionEligible(){
   &&!!parallaxDepthPixels&&effectSettings.parallaxEnabled===true;
 }
 function syncMobileMotionButton(){
- mobileMotionButton.hidden=!mobileMotionEligible();
+ mobileMotionButton.hidden=true; // No separate 3D toggle on the phone viewer.
  mobileMotionButton.setAttribute('aria-pressed',String(mobileMotion.isActive()));
  mobileMotionButton.textContent=mobileMotionPending?'3D…':mobileMotion.isActive()?'↔ 3D ✓':'↔ 3D';
  mobileMotionButton.title=mobileMotion.isActive()?'Выключить параллакс от наклона телефона':'Включить параллакс от наклона телефона (требуется доступ к датчику)';
