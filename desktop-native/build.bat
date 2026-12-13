@@ -13,6 +13,10 @@ if not exist "%QT_ROOT%\lib\cmake\Qt6\Qt6Config.cmake" (
  goto fail
 )
 if not exist "%QT_ROOT%\bin\windeployqt.exe" goto fail
+if not exist "%QT_ROOT%\plugins\imageformats\qwebp.dll" (
+ echo Missing WebP plugin. Open Qt MaintenanceTool and install Qt Image Formats for the selected Qt kit.
+ goto fail
+)
 set "PATH=%QT_ROOT%\bin;%PATH%"
 where cmake.exe >nul 2>&1
 if errorlevel 1 (
@@ -32,6 +36,12 @@ if errorlevel 1 goto fail
 "%QT_ROOT%\bin\windeployqt.exe" --release --compiler-runtime "dist\MiniVR\MiniVR.exe"
 if errorlevel 1 goto fail
 echo.
+if not exist "dist\MiniVR\imageformats\qwebp.dll" (
+ echo WebP plugin was not deployed.
+ goto fail
+)
+start "" /wait "dist\MiniVR\MiniVR.exe" --check-image-formats
+if errorlevel 1 goto fail
 echo Build complete: "%CD%\dist\MiniVR\MiniVR.exe"
 echo Keep the complete dist\MiniVR folder with its DLLs and plugins.
 pause
