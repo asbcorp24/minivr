@@ -105,6 +105,7 @@ public:
   if(l.cols>0&&l.rows>0){tileTable=QImage(l.cols,l.rows,QImage::Format_RGBA8888);tileTable.fill(Qt::transparent);atlas=texture({});lookup=texture(tileTable,true);}
  }
  void pushTile(TileStream::Patch p){for(auto it=tileQueue.begin();it!=tileQueue.end();++it)if(it->slot==p.slot){tileQueue.erase(it);break;}tileQueue.push_back(std::move(p));}
+ bool hasImage()const{return hasPhoto;}
  bool workPending()const{return !tileQueue.empty()||layerBuilding;}
  double lastTileMs()const{return tileUploadMs;}
  double lastLayerMs()const{return layerUploadMs;}
