@@ -19,6 +19,7 @@ public:
  std::function<void(const QImage&,const QImage&,Level)> changed;
  std::function<void(QImage)> baseReady;
  std::function<void()> failed;
+ std::function<void(QString)> diagnostic;
  explicit TileStream(QNetworkAccessManager &manager,QObject *parent=nullptr):QObject(parent),net(manager){}
  void reset(){
   ++generation;auto old=replies;replies.clear();for(auto *r:old)r->abort();pending.clear();bad.clear();levels.clear();cacheSlots.fill(Slot{});level={};atlas={};lookup={};fallback={};baseRemaining=0;clock=0;active=false;
@@ -85,6 +86,6 @@ private:
  QUrl tileUrl(Level l,int x,int y){auto u=source;auto p=u.path();p=p.left(p.lastIndexOf('/')+1)+QString("%1/%2_%3.jpg").arg(l.id).arg(x).arg(y);u.setPath(p);return u;}
  void get(QUrl u,std::function<void(QByteArray)> done){
   QNetworkRequest req(u);req.setTransferTimeout(30000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);
-  auto *r=net.get(req);replies.insert(r);connect(r,&QNetworkReply::finished,this,[this,r,done]{replies.remove(r);QByteArray b;if(r->error()==QNetworkReply::NoError&&r->bytesAvailable()<16777216)b=r->readAll();r->deleteLater();done(b);});
+  auto *r=net.get(req);replies.insert(r);connect(r,&QNetworkReply::finished,this,[this,r,done]{replies.remove(r);QByteArray b;if(r->error()==QNetworkReply::NoError&&r->bytesAvailable()<16777216)b=r->readAll();if(diagnostic){auto u=r->url();u.setQuery(QString());u.setUserInfo(QString());u.setFragment(QString());diagnostic(QString("Tile HTTP %1 | %2 | %3 bytes | %4").arg(r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()).arg(u.toString()).arg(b.size()).arg(r->error()==QNetworkReply::NoError?QString("OK"):r->errorString()));}r->deleteLater();done(b);});
  }
 };
