@@ -20,6 +20,7 @@ public:
  std::function<void(QImage)> baseReady;
  std::function<void()> failed;
  std::function<void(QString)> diagnostic;
+ std::function<void(const char*,double)> performance;
  explicit TileStream(QNetworkAccessManager &manager,QObject *parent=nullptr):QObject(parent),net(manager){}
  void reset(){
   ++generation;auto old=replies;replies.clear();for(auto *r:old)r->abort();pending.clear();bad.clear();levels.clear();cacheSlots.fill(Slot{});level={};atlas={};lookup={};fallback={};baseRemaining=0;clock=0;active=false;
@@ -70,11 +71,12 @@ public:
   for(auto c:candidates){if(replies.size()>=6)break;int x=c.second.x(),y=c.second.y(),k=y*level.cols+x;if(!wanted.contains(k)||pending.contains(k)||bad.contains(k)||lookup.pixelColor(x,y).alpha())continue;
    pending.insert(k);int g=generation;auto l=level;
    get(tileUrl(l,x,y),[this,g,l,x,y,k](QByteArray bytes){
-    if(g!=generation||l.id!=level.id)return;pending.remove(k);QImage im;im.loadFromData(bytes);
+    if(g!=generation||l.id!=level.id)return;pending.remove(k);QElapsedTimer timer;timer.start();QImage im;im.loadFromData(bytes);if(performance)performance("tile_decode",timer.nsecsElapsed()/1e6);
     if(im.size()!=QSize(qMin(Tile,l.w-x*Tile),qMin(Tile,l.h-y*Tile))){bad.insert(k);return;}
     int n=0;for(int i=0;i<Slots;i++)if(cacheSlots[i].x<0||cacheSlots[i].used<cacheSlots[n].used){n=i;if(cacheSlots[i].x<0)break;}
     auto &s=cacheSlots[n];if(s.x>=0)lookup.setPixelColor(s.x,s.y,Qt::transparent);
-    QPainter p(&atlas);p.drawImage((n%Side)*Tile,(n/Side)*Tile,im);p.end();
+    timer.restart();QPainter p(&atlas);p.drawImage((n%Side)*Tile,(n/Side)*Tile,im);p.end();
+    if(performance)performance("atlas_copy",timer.nsecsElapsed()/1e6);
     s={x,y,clock};lookup.setPixelColor(x,y,QColor(n%Side,n/Side,0,255));
     if(changed)changed(atlas,lookup,level);
    });
