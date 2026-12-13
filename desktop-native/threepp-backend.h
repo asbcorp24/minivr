@@ -57,6 +57,7 @@ class Backend {
  bool layerBuilding=false;
  double tileUploadMs=0,layerUploadMs=0;
  int uploadedTiles=0;
+ bool preferLayerNext=false;
  GLuint readFbo=0;
  void common(RawShaderMaterial& m,const Frame& f,int w,int h){
   uniform(m,"yaw",f.yaw*.0174532925f);uniform(m,"pitch",f.pitch*.0174532925f);uniform(m,"scale",std::tan(f.fov*.00872664625f));uniform(m,"aspect",float(w)/h);uniform(m,"shift",vec(f.shift));uniform(m,"phase",f.phase);
@@ -101,8 +102,9 @@ public:
  void setImage(QImage im){hasPhoto=!im.isNull();photo=hasPhoto?texture(im):nullptr;}
  void setMap(int i,QImage im){if(i>=0&&i<3)maps[i]=im.isNull()?nullptr:texture(im);}
  void resetTiles(TileStream::Level l){
-  tileQueue.clear();tileSlots.fill(QPoint(-1,-1));atlas.reset();lookup.reset();tileTable={};atlasAllocated=false;
-  if(l.cols>0&&l.rows>0){tileTable=QImage(l.cols,l.rows,QImage::Format_RGBA8888);tileTable.fill(Qt::transparent);atlas=texture({});lookup=texture(tileTable,true);}
+  tileQueue.clear();tileSlots.fill(QPoint(-1,-1));lookup.reset();tileTable={};
+  if(l.cols>0&&l.rows>0){tileTable=QImage(l.cols,l.rows,QImage::Format_RGBA8888);tileTable.fill(Qt::transparent);if(!atlas){atlas=texture({});atlasAllocated=false;}lookup=texture(tileTable,true);}
+  else{atlas.reset();atlasAllocated=false;}
  }
  void pushTile(TileStream::Patch p){for(auto it=tileQueue.begin();it!=tileQueue.end();++it)if(it->slot==p.slot){tileQueue.erase(it);break;}tileQueue.push_back(std::move(p));}
  bool hasImage()const{return hasPhoto;}
@@ -129,7 +131,10 @@ public:
  bool hasLayers()const{return !layers.empty()&&backdrop;}
  bool draw(QOpenGLFunctions_3_3_Core& gl,GLuint destination,int w,int h,const Frame& f){
   if(!renderer||!hasPhoto||w<=0||h<=0)return false;
-  uploadTiles(gl);QElapsedTimer layerClock;layerClock.start();stageLayer();layerUploadMs=layerClock.nsecsElapsed()/1e6;renderer->resetState();
+  bool layerTurn=layerBuilding&&(tileQueue.empty()||preferLayerNext);
+  preferLayerNext=layerBuilding&&!layerTurn;
+  if(layerTurn){uploadedTiles=0;tileUploadMs=0;}else uploadTiles(gl);
+  QElapsedTimer layerClock;layerClock.start();if(layerTurn)stageLayer();layerUploadMs=layerClock.nsecsElapsed()/1e6;renderer->resetState();
   if(!target||target->width!=unsigned(w)||target->height!=unsigned(h)){
    renderer->setRenderTarget(nullptr);target.reset();RenderTarget::Options opts;opts.encoding=ColorSpace::NoColorSpace;opts.depthBuffer=false;target=RenderTarget::create(w,h,opts);renderer->setSize({w,h});}
   bool layered=f.layered&&hasLayers();group->visible=layered;
