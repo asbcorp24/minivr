@@ -1,5 +1,7 @@
 #include <QtWidgets>
 #include <QOpenGLWidget>
+#include <QSurfaceFormat>
+#include <QImageReader>
 #include <QOpenGLFunctions_3_3_Core>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLTexture>
@@ -52,7 +54,7 @@ class Window final:public QMainWindow{
  Sphere *sphere; QListWidget *catalog; QComboBox *groups,*tours; QLabel *status;
  QWidget *teacher; QTimer poll,advance,rotate; QMediaPlayer audio; QAudioOutput output;
  QJsonArray scenes; QJsonObject lesson; QString csrf,role,mode="viewer",currentKey; int generation=0,index=0,group=0; bool polling=false,commanding=false;
- QJsonArray tourCatalog;
+ QJsonArray tourCatalog; bool authenticating=false;
  static int number(QJsonValue v){return v.isString()?v.toString().toInt():v.toInt();}
  static double real(QJsonValue v,double def=0){return v.isString()?v.toString().toDouble():v.toDouble(def);}
  QUrl url(QString path){return base.resolved(QUrl(path));}
@@ -90,22 +92,23 @@ class Window final:public QMainWindow{
   status->setText(state.isEmpty()?"Ожидание экскурсии":state);
   if(i<0||i>=list.size()||(role=="student"&&state!="running"&&state!="paused")){currentKey.clear();++generation;sphere->image({});audio.stop();return;}
   auto scene=list.at(i).toObject();int tid=number(s["tour"]),sid=number(scene["id"]);QString key=QString("lesson:%1:%2").arg(s["lesson"].toString()).arg(sid);
-  if(key!=currentKey){currentKey=key;int g=++generation;request(QString("/api/mobile.php?action=tour&id=%1").arg(tid),[this,g,key,sid](QJsonObject o){if(g!=generation)return;for(auto v:o["scenes"].toArray())if(number(v.toObject()["id"])==sid){currentKey.clear();showScene(v.toObject(),key);break;}});}
+  if(key!=currentKey){currentKey=key;int g=++generation;request(QString("/api/mobile.php?action=tour&id=%1").arg(tid),[this,g,key,sid](QJsonObject o){if(g!=generation)return;if(o.isEmpty()){currentKey.clear();return;}for(auto v:o["scenes"].toArray())if(number(v.toObject()["id"])==sid){currentKey.clear();showScene(v.toObject(),key);break;}});}
   auto view=s["view"].toObject();sphere->locked=role=="student"&&!view.isEmpty();if(sphere->locked){sphere->yaw=real(view["yaw"]);sphere->pitch=real(view["pitch"]);sphere->fov=real(view["fov"],75);sphere->update();}
-  audio.setMuted(false);
+  output.setMuted(!s["audio"].toBool(true));
  }
  void tick(){if(!group||polling||commanding)return;polling=true;int gid=group;request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid](QJsonObject o){polling=false;if(group==gid&&!o.isEmpty()&&!commanding)applyLesson(o["state"].toObject());});}
  void cmd(QString action,QJsonObject extra={}){
-  if(role!="teacher"||!group||commanding||polling)return;commanding=true;extra["action"]=action;extra["lesson"]=lesson["lesson"];int gid=group;
+  if(role!="teacher"||!group||commanding)return;commanding=true;extra["action"]=action;extra["lesson"]=lesson["lesson"];int gid=group;
   request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid](QJsonObject o){commanding=false;if(group==gid&&!o.isEmpty())applyLesson(o["state"].toObject());},extra,true);
  }
  void selectMode(QString m){
+  if(authenticating)return;
   if(!role.isEmpty()){status->setText("Сначала выйдите из учётной записи");return;}
-  mode=m;teacher->setVisible(false);groups->clear();group=0;poll.stop();advance.stop();rotate.stop();audio.stop();currentKey.clear();++generation;sphere->image({});sphere->locked=false;
+  mode=m;teacher->setVisible(false);groups->clear();group=0;poll.stop();advance.stop();rotate.stop();audio.stop();currentKey.clear();++generation;sphere->image({});sphere->locked=false;output.setMuted(false);
   catalog->setVisible(m=="viewer");if(m=="viewer"){loadCatalog();return;}
-  bool ok=false;QString login=QInputDialog::getText(this,"MiniVR","Логин",QLineEdit::Normal,{},&ok);if(!ok)return;
-  QString password=QInputDialog::getText(this,"MiniVR","Пароль",QLineEdit::Password,{},&ok);if(!ok)return;
-  request("/api/desktop-session.php?action=login",[this,m](QJsonObject o){if(o.isEmpty())return;role=o["role"].toString();csrf=o["csrf"].toString();groups->addItem("Выберите группу",0);for(auto v:o["groups"].toArray()){auto g=v.toObject();groups->addItem(g["name"].toString(),number(g["id"]));}teacher->setVisible(role=="teacher");status->setText(o["name"].toString());poll.start(750);},{{"username",login},{"password",password},{"role",m}},true);
+  bool ok=false;QString login=QInputDialog::getText(this,"MiniVR","Логин",QLineEdit::Normal,{},&ok);if(!ok){selectMode("viewer");return;}
+  QString password=QInputDialog::getText(this,"MiniVR","Пароль",QLineEdit::Password,{},&ok);if(!ok){selectMode("viewer");return;}
+  authenticating=true;request("/api/desktop-session.php?action=login",[this,m](QJsonObject o){authenticating=false;if(o.isEmpty()){selectMode("viewer");return;}role=o["role"].toString();csrf=o["csrf"].toString();groups->addItem("Выберите группу",0);for(auto v:o["groups"].toArray()){auto g=v.toObject();groups->addItem(g["name"].toString(),number(g["id"]));}teacher->setVisible(role=="teacher");status->setText(o["name"].toString());poll.start(750);},{{"username",login},{"password",password},{"role",m}},true);
  }
 public:
  Window(){
@@ -127,4 +130,4 @@ public:
   loadCatalog();
  }
 };
-int main(int argc,char**argv){QSurfaceFormat format;format.setVersion(3,3);format.setProfile(QSurfaceFormat::CoreProfile);QSurfaceFormat::setDefaultFormat(format);QApplication app(argc,argv);app.setApplicationName("MiniVR");Window window;window.show();return app.exec();}
+int main(int argc,char**argv){QSurfaceFormat format;format.setVersion(3,3);format.setProfile(QSurfaceFormat::CoreProfile);QSurfaceFormat::setDefaultFormat(format);QApplication app(argc,argv);QImageReader::setAllocationLimit(512);app.setApplicationName("MiniVR");Window window;window.show();return app.exec();}
