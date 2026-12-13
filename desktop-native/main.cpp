@@ -1,5 +1,6 @@
 #include "panorama-shaders.h"
 #include "frame-trace.h"
+#include "seam-motion.h"
 #ifdef MINIVR_WITH_THREEPP
 #include "threepp-backend.h"
 #endif
@@ -53,7 +54,7 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  LayerDepth::Prepared pendingLayers;bool layersChanged=false,layerReady=false,prepRunning=false,prepAgain=false;
  quint64 layerEpoch=0; QFutureWatcher<LayerDepth::Prepared> layerWatcher;
  void clearGpuLayers(){for(auto &l:gpuLayers){if(l.vbo)glDeleteBuffers(1,&l.vbo);if(l.vao)glDeleteVertexArrays(1,&l.vao);}gpuLayers.clear();if(layerEbo)glDeleteBuffers(1,&layerEbo);layerEbo=0;layerIndexCount=0;cleanBackdrop.reset();}
- void clearLayers(){++layerEpoch;layerPhoto={};layerDepth={};layerEffects={};pendingLayers={};layersChanged=true;prepAgain=false;update();}
+ void clearLayers(){seamPoints=SeamMotion::sphereSeam();++layerEpoch;layerPhoto={};layerDepth={};layerEffects={};pendingLayers={};layersChanged=true;prepAgain=false;update();}
  void scheduleLayers(){
   if(layerPhoto.isNull()||layerDepth.isNull()||strength<=0||projection!=360||stereo!=0||!layerEffects["parallaxEnabled"].toBool())return;
   if(prepRunning){prepAgain=true;return;}
@@ -63,7 +64,7 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
   auto connection=std::make_shared<QMetaObject::Connection>();
   *connection=connect(&layerWatcher,&QFutureWatcher<LayerDepth::Prepared>::finished,this,[this,epoch,connection]{
    disconnect(*connection);prepRunning=false;auto result=layerWatcher.result();
-   if(epoch==layerEpoch&&!result.layers.isEmpty()){if(layerDiagnostic)layerDiagnostic(QString("[%1] Подготовленные слои: %2").arg(result.cacheHit?"КЕШ":"РАСЧЁТ").arg(result.layers.size()));pendingLayers=std::move(result);layersChanged=true;update();}
+   if(epoch==layerEpoch&&!result.layers.isEmpty()){if(layerDiagnostic)layerDiagnostic(QString("[%1] Подготовленные слои: %2").arg(result.cacheHit?"КЕШ":"РАСЧЁТ").arg(result.layers.size()));seamPoints=SeamMotion::sphereSeam();for(const auto &l:result.layers)for(qsizetype i=0;i+4<l.vertices.size();i+=5)if(l.vertices[i+3]<.00001f)seamPoints.append({l.vertices[i],l.vertices[i+1],l.vertices[i+2]});pendingLayers=std::move(result);layersChanged=true;update();}
    if(prepAgain)scheduleLayers();
   });
   layerWatcher.setFuture(QtConcurrent::run([photo,depth,fx,root]{return LayerDepth::cached(photo,depth,fx,root);}));
@@ -81,15 +82,19 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  std::deque<TileStream::Patch> tilePatches; QImage legacyLookup; std::array<QPoint,64> legacySlots; TileStream::Level tileLevel; bool tilesChanged=false; std::unique_ptr<QOpenGLTexture> tileAtlas,tileLookup;
  std::unique_ptr<QOpenGLTexture> maps[3]; QImage mapImages[3]; bool mapAvailable[3]={false,false,false}; bool mapChanged[3]={false,false,false};
  std::array<float,12> depthLevels{};
- QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock,animationClock,paintClock; qint64 paintNs=0; int paintCount=0; double cpuMs=0; float manualGain=1,rotationGain=1,windowStrength=0,autoAmplitude=0,autoSpeed=1; bool autoDepth=false,autoRotation=false; float rotationRate=0,autoPhase=0; QVector2D pointer,pointerSmooth,windowOffset,windowVelocity; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector3D shift,targetShift,shiftVelocity; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
+ QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock,animationClock,paintClock; qint64 paintNs=0; int paintCount=0; double cpuMs=0; float manualGain=1,rotationGain=1,windowStrength=0,autoAmplitude=0,autoSpeed=1; bool autoDepth=false,autoRotation=false; float rotationRate=0,autoPhase=0; bool hideSeam=false; int rotationDirection=1; QVector<QVector3D> seamPoints=SeamMotion::sphereSeam(); QVector2D pointer,pointerSmooth,windowOffset,windowVelocity; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector3D shift,targetShift,shiftVelocity; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
  std::unique_ptr<QOpenGLTexture> makeTexture(QImage im){if(im.isNull())return {};GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(im.width()>max||im.height()>max)im=im.scaled(max,max,Qt::KeepAspectRatio,Qt::SmoothTransformation);auto t=std::make_unique<QOpenGLTexture>(im.convertToFormat(QImage::Format_RGBA8888),QOpenGLTexture::DontGenerateMipMaps);t->setWrapMode(QOpenGLTexture::DirectionS,QOpenGLTexture::Repeat);t->setWrapMode(QOpenGLTexture::DirectionT,QOpenGLTexture::ClampToEdge);t->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);return t;}
  void requestMotion(){if(!frameTimer.isActive()){animationClock.invalidate();frameTimer.start(16);}update();}
  bool motionActive()const{return (autoRotation&&!locked&&!dragging)||particleCount>0||fog>0||cycle||(water>0&&mapAvailable[1])||(foliage>0&&mapAvailable[2])||(strength>0&&mapAvailable[0]&&depthMode!=0&&projection==360&&stereo==0&&(!locked&&!dragging)&&(pointer.lengthSquared()>0.000001f||pointerSmooth.lengthSquared()>0.000001f||windowOffset.lengthSquared()>0.000001f||windowVelocity.lengthSquared()>0.000001f||shift.lengthSquared()>0.000001f||windowStrength>0));}
  void animate(){if(motionActive())update();else{frameTimer.stop();animationClock.invalidate();}}
+ SeamMotion::Result limitView(float y,float p){
+  if(!hideSeam||projection!=360||stereo!=0)return {y,p,false};
+  return SeamMotion::limit(yaw,pitch,y,p,[this](float a,float b){return SeamMotion::penetration(seamPoints,dragging?QVector3D{}:shift,a,b,fov,width(),height());});
+ }
  void advanceMotion(){
   float dt=animationClock.isValid()?qBound(0.f,float(animationClock.nsecsElapsed())/1e9f,.05f):1.f/60;
   animationClock.start();
-  if(autoRotation&&!locked&&!dragging)yaw=std::fmod(yaw+rotationRate*dt,360.f);
+  if(autoRotation&&!locked&&!dragging){auto next=limitView(yaw+rotationDirection*rotationRate*dt,pitch);yaw=std::remainder(next.yaw,360.f);pitch=next.pitch;if(next.blocked){rotationDirection=-rotationDirection;trace.event("seam_bounce",yaw);}}
   bool eligible=!locked&&!dragging&&depthMode!=0&&projection==360&&stereo==0&&mapAvailable[0]&&strength>0;
   if(!eligible){shift={};pointerSmooth={};windowOffset={};windowVelocity={};if(!motionActive()){frameTimer.stop();animationClock.invalidate();}return;}
   pointerSmooth+=(pointer-pointerSmooth)*(1-std::exp(-dt*7));
@@ -102,7 +107,7 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
   QVector3D desired(pointerSmooth.x()*amount*manualGain*.35f+std::sin(autoPhase)*sway*.85f+windowOffset.x()*manualGain,
   pointerSmooth.y()*amount*manualGain*.2f+std::sin(autoPhase*.65f+.4f)*sway*.18f+windowOffset.y()*manualGain,
   std::cos(autoPhase)*sway*.2f+windowStrength*amount*.12f*manualGain);
-  shift+=(desired-shift)*(1-std::exp(-dt*8));
+  shift=SeamMotion::smooth(shift,SeamMotion::world(desired,yaw),dt);
   if(!motionActive()){frameTimer.stop();animationClock.invalidate();}
  }
 
@@ -129,8 +134,8 @@ public:
  }
  void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);if(i==0){computeDepthLevels(im);layerDepth=im;scheduleLayers();}mapAvailable[i]=!im.isNull();mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull())requestMotion();else update();}
  void setAutoRotation(bool on,float speed=0){autoRotation=on&&speed>0;rotationRate=speed;if(autoRotation)requestMotion();}
- void resetEffects(){clearLayers();for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;autoDepth=false;autoRotation=false;autoPhase=0;pointer={};pointerSmooth={};windowOffset={};windowVelocity={};animationClock.invalidate();particleCount=particleKind=0;day=cycle=false;shift=targetShift=shiftVelocity={};dragging=false;frameTimer.stop();update();}
- void effects(QJsonObject fx){layerEffects=fx;auto n=[&](const char*k,double d){auto v=fx.value(k);return v.isString()?v.toString().toDouble():v.toDouble(d);};strength=fx["parallaxEnabled"].toBool()?qBound(0.,n("parallaxStrength",0),100.)/100.:0;
+ void resetEffects(){clearLayers();for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;autoDepth=false;autoRotation=false;autoPhase=0;hideSeam=false;rotationDirection=1;pointer={};pointerSmooth={};windowOffset={};windowVelocity={};animationClock.invalidate();particleCount=particleKind=0;day=cycle=false;shift=targetShift=shiftVelocity={};dragging=false;frameTimer.stop();update();}
+ void effects(QJsonObject fx){layerEffects=fx;hideSeam=fx["hideSeamDuringRotation"].toBool();auto n=[&](const char*k,double d){auto v=fx.value(k);return v.isString()?v.toString().toDouble():v.toDouble(d);};strength=fx["parallaxEnabled"].toBool()?qBound(0.,n("parallaxStrength",0),100.)/100.:0;
  manualGain=qBound(0.,n("parallaxMotionStrength",100),200.)/100.;rotationGain=qBound(0.,n("parallaxRotationStrength",100),200.)/100.;windowStrength=fx["parallaxDepthWindow"].toBool()?qBound(0.,n("parallaxDepthWindowStrength",50),100.)/100.:0;autoDepth=strength>0&&fx["rotation"].toBool()&&fx["parallaxAuto"].toBool(true);autoAmplitude=qBound(0.,n("parallaxAutoAmplitude",35),100.)/100.;autoSpeed=qBound(.1,n("parallaxAutoSpeed",.6),3.);nonlinear=fx["parallaxNonlinear"].toBool()?qBound(0.,n("parallaxNonlinearStrength",50),100.)/100.:0;water=fx["parallaxWaterMotion"].toBool()?qBound(0.,n("parallaxWaterStrength",45),100.)/100.:0;foliage=fx["parallaxMicroMotion"].toBool()?qBound(0.,n("parallaxMicroMotionStrength",60),100.)/100.:0;waterSpeed=qBound(.1,n("parallaxWaterSpeed",1),5.);foliageSpeed=qBound(.1,n("parallaxMicroMotionSpeed",1),5.);QStringList kinds={"none","rain","snow","leaves","insects","dust","birds","bubbles"};particleKind=int(qMax<qsizetype>(0,kinds.indexOf(fx["particles"].toString())));if(!particleKind&&fx["fireflies"].toBool())particleKind=4;double density=qBound(0.,n("density",0),100.);if(particleKind==4&&fx["fireflies"].toBool())density=qMax(density,qBound(0.,n("fireflyDensity",40),100.));particleCount=particleKind?int(density*(particleKind==1?8:particleKind==6?.4:4)):0;
  particleSpeed=qBound(.1,n("speed",1),4.);particleWind=qBound(-8.,n("wind",0),8.);particleOpacity=qBound(0.,n("opacity",80),100.)/100.;
  fog=fx["fog"].toBool()?qBound(0.,n("fogDensity",40),100.)/100.:0;fogHeight=qBound(-10.,n("fogHeight",0),10.);
@@ -276,7 +281,7 @@ protected:
  void mousePressEvent(QMouseEvent*e)override{last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;if(dragging){shift={};pointerSmooth={};windowOffset={};windowVelocity={};update();}}
  void mouseMoveEvent(QMouseEvent*e)override{trace.mouse();if(locked)return;
   auto pos=e->position();pointer=QVector2D(qBound(-1.f,float(2*pos.x()/qMax(1,width())-1),1.f),qBound(-1.f,float(1-2*pos.y()/qMax(1,height())),1.f));
-  if(dragging&&(e->buttons()&Qt::LeftButton)){auto d=pos-last;yaw=std::fmod(yaw-float(d.x())*.12f,360.f);pitch=qBound(-85.f,pitch+float(d.y())*.12f,85.f);update();}
+  if(dragging&&(e->buttons()&Qt::LeftButton)){auto d=pos-last;auto next=limitView(yaw-float(d.x())*.12f,qBound(-85.f,pitch+float(d.y())*.12f,85.f));yaw=std::remainder(next.yaw,360.f);pitch=next.pitch;if(next.blocked)trace.event("seam_drag_block",yaw);update();}
   else if(depthMode&&strength>0&&projection==360&&stereo==0)requestMotion();
   last=pos;
  }
