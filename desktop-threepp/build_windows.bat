@@ -35,7 +35,11 @@ cmake --fresh -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_GENERATOR_
 if errorlevel 1 goto fail
 cmake --build build --config Release --parallel 4
 if errorlevel 1 goto fail
-if defined CMAKE_PREFIX_PATH if exist "%CMAKE_PREFIX_PATH%\bin\windeployqt.exe" "%CMAKE_PREFIX_PATH%\bin\windeployqt.exe" --release --no-translations "build\Release\MiniVRThreePP.exe"
+set "QT_BIN="
+if exist "build\qt-bin.txt" set /p "QT_BIN="<"build\qt-bin.txt"
+if not defined QT_BIN goto fail
+set "PATH=%QT_BIN%;%PATH%"
+"build\Release\MiniVRThreePP.exe" --check-image-formats
 if errorlevel 1 goto fail
 echo Build successful.
 pause

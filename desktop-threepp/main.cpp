@@ -41,14 +41,17 @@ static std::shared_ptr<Mesh> sphere(QImage image){
  for(int y=0;y<ny;++y)for(int x=0;x<nx;++x){quint32 a=y*(nx+1)+x,b=a+nx+1;ix<<a<<b<<a+1<<a+1<<b<<b+1;}return mesh(v,ix,image,-20,false);
 }
 int main(int argc,char**argv){
- QApplication app(argc,argv);app.setApplicationName("MiniVRThreePP");QImageReader::setAllocationLimit(512);auto args=app.arguments();LaunchScene selected;if(args.size()<2){selected=selectScene();if(selected.photo.isEmpty())return 0;args<<selected.photo;if(!selected.depth.isEmpty())args<<selected.depth;}
+ QApplication app(argc,argv);app.setApplicationName("MiniVRThreePP");QImageReader::setAllocationLimit(512);QCoreApplication::addLibraryPath(QCoreApplication::applicationDirPath());
+ QStringList supported;for(auto f:QImageReader::supportedImageFormats())supported<<QString::fromLatin1(f);std::cout<<"Image formats: "<<supported.join(", ").toStdString()<<std::endl;
+ if(app.arguments().contains("--check-image-formats")){QImage source(8,8,QImage::Format_RGB32);source.fill(Qt::red);QByteArray bytes;QBuffer buf(&bytes);buf.open(QIODevice::WriteOnly);if(!source.save(&buf,"WEBP")){std::cerr<<"WebP encoder unavailable"<<std::endl;return 2;}buf.close();if(QImage::fromData(bytes,"WEBP").size()!=source.size()){std::cerr<<"WebP decode test failed"<<std::endl;return 3;}std::cout<<"WebP encode/decode OK"<<std::endl;return 0;}
+ if(!supported.contains("webp"))std::cerr<<"WARNING: WebP plugin missing; rebuild with Qt Image Formats installed."<<std::endl;auto args=app.arguments();LaunchScene selected;if(args.size()<2){selected=selectScene();if(selected.photo.isEmpty())return 0;args<<selected.photo;if(!selected.depth.isEmpty())args<<selected.depth;}
  if(args.size()<2){std::cerr<<"Usage: MiniVRThreePP panorama.jpg [depth.png] [effects.json] [--uncapped]\n";return 2;}
  auto readImage=[](const QString &path,int limit)->QImage{
  QImageReader reader(path);reader.setDecideFormatFromContent(true);auto size=reader.size();
  std::cout<<"Image: "<<path.toStdString()<<" | format="<<reader.format().toStdString()<<" | "<<size.width()<<" x "<<size.height()<<std::endl;
  if(size.isValid()&&(size.width()>limit||size.height()>limit)){size.scale(limit,limit,Qt::KeepAspectRatio);reader.setScaledSize(size);}
  auto im=reader.read();
- if(im.isNull()){QStringList formats;for(auto f:QImageReader::supportedImageFormats())formats<<QString::fromLatin1(f);std::cerr<<"Decode failed: "<<reader.errorString().toStdString()<<" | supported: "<<formats.join(", ").toStdString()<<std::endl;return {};}
+ if(im.isNull()){QStringList formats;for(auto f:QImageReader::supportedImageFormats())formats<<QString::fromLatin1(f);QFile probe(path);if(probe.open(QIODevice::ReadOnly)){auto header=probe.read(16);std::cerr<<"File header: "<<header.toHex(' ').toStdString()<<std::endl;if(header.startsWith("RIFF")&&header.mid(8,4)=="WEBP")std::cerr<<"Detected WebP file; check qwebp.dll and Qt plugin dependencies."<<std::endl;}std::cerr<<"Decode failed: "<<reader.errorString().toStdString()<<" | supported: "<<formats.join(", ").toStdString()<<std::endl;return {};}
  std::cout<<"Decoded: "<<im.width()<<" x "<<im.height()<<std::endl;
  return im;
  };
