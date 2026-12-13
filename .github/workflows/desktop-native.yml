@@ -20,7 +20,7 @@ jobs:
         with:
           version: '6.8.3'
           arch: win64_msvc2022_64
-          modules: qtmultimedia
+          modules: qtmultimedia qtimageformats
       - name: Compile
         run: |
           cmake -S desktop-native -B build-desktop -A x64
@@ -32,6 +32,9 @@ jobs:
           Copy-Item build-desktop/Release/MiniVR.exe dist/MiniVR/
           windeployqt --release dist/MiniVR/MiniVR.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path dist/MiniVR/imageformats/qwebp.dll)) { throw 'Missing WebP image plugin' }
+          $p = Start-Process -FilePath (Resolve-Path dist/MiniVR/MiniVR.exe).Path -ArgumentList '--check-image-formats' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Packaged WebP decoder self-test failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: MiniVR-Desktop-Windows-x64
