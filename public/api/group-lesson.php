@@ -3,6 +3,7 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');header('Cache-Control: private, no-store');
 try{
     require_once __DIR__.'/../../src/classroom-voice.php';
+    require_once __DIR__.'/../../src/classroom-presence.php';
     $db=dbConnection();
     // The classroom page initializes the schema before polling begins.
     // Do not run catalog migrations or schema DDL on every 750 ms poll.
@@ -22,7 +23,15 @@ try{
         $state=lessonCommand($db,$u,$id,$in,lessonNow());
     }elseif($method==='GET'){$state=lessonRead($db,$id,lessonNow());}
     else{http_response_code(405);exit;}
-    echo json_encode(['state'=>$state,'now'=>lessonNow(),'voice'=>voiceList($db,$id,$state,lessonNow())],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+    $now=lessonNow();
+    $response=['state'=>$state,'now'=>$now,'voice'=>voiceList($db,$id,$state,$now)];
+    // Presence is optional telemetry; a failure must not interrupt a lesson.
+    try{
+        if(!dbTableExists($db,'classroom_presence'))presenceSchema($db);
+        if($u['role']==='student'&&$method==='GET')presenceTouch($db,$id,(int)$u['id'],$now);
+        elseif($u['role']!=='student')$response['members']=presenceMembers($db,$id,$now);
+    }catch(Throwable $e){error_log('MiniVR presence: '.$e->getMessage());if($u['role']!=='student')$response['presence_unavailable']=true;}
+    echo json_encode($response,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 }catch(PDOException $e){
     $native=(int)($e->errorInfo[1]??0);$busy=in_array($native&255,[5,6],true);
     $ref=bin2hex(random_bytes(5));
