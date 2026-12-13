@@ -551,7 +551,7 @@ class Window final:public QMainWindow{
  void tick(){if(!group||polling||commanding)return;polling=true;int gid=group;auto epoch=commandEpoch;request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid,epoch](QJsonObject o){polling=false;if(group==gid&&!commanding&&epoch==commandEpoch){if(!o.isEmpty()){applyLesson(o["state"].toObject());receiveVoice(o);refreshMembers(o);}else if(role=="student"){sphere->clearRemoteView();clearVoice();output.setMuted(true);}else refreshMembers({});}});}
  void cmd(QString action,QJsonObject extra={}){
   if(role!="teacher"||!group)return;if(commanding){if(action!="view"&&teacherCommands.size()<32)teacherCommands.enqueue({action,extra});return;}commanding=true;++commandEpoch;extra["action"]=action;extra["lesson"]=lesson["lesson"];int gid=group;
-  request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid,action](QJsonObject o){commanding=false;if(group==gid&&!o.isEmpty())applyLesson(o["state"].toObject());else if(action=="view")lastSentView={};if(group==gid&&!teacherCommands.isEmpty()){auto next=teacherCommands.dequeue();cmd(next.first,next.second);}},extra,true);
+  request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid,action](QJsonObject o){commanding=false;if(group==gid&&!o.isEmpty()){applyLesson(o["state"].toObject());refreshMembers(o);}else if(action=="view")lastSentView={};if(group==gid&&!teacherCommands.isEmpty()){auto next=teacherCommands.dequeue();cmd(next.first,next.second);}},extra,true);
  }
  void selectMode(QString m){
   if(authenticating)return;
