@@ -25,14 +25,14 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QImage pending; bool changed=false,ready=false;
  QImage pendingAtlas,pendingLookup; TileStream::Level tileLevel; bool tilesChanged=false; std::unique_ptr<QOpenGLTexture> tileAtlas,tileLookup;
  std::unique_ptr<QOpenGLTexture> maps[3]; QImage mapImages[3]; bool mapChanged[3]={false,false,false};
- QTimer frameTimer; QElapsedTimer clock; QVector2D shift,targetShift; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
+ QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector2D shift,targetShift; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
  std::unique_ptr<QOpenGLTexture> makeTexture(QImage im){if(im.isNull())return {};GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(im.width()>max||im.height()>max)im=im.scaled(max,max,Qt::KeepAspectRatio,Qt::SmoothTransformation);auto t=std::make_unique<QOpenGLTexture>(im.convertToFormat(QImage::Format_RGBA8888),QOpenGLTexture::DontGenerateMipMaps);t->setWrapMode(QOpenGLTexture::DirectionS,QOpenGLTexture::Repeat);t->setWrapMode(QOpenGLTexture::DirectionT,QOpenGLTexture::ClampToEdge);t->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);return t;}
  void animate(){if(!dragging)targetShift*=.85f;shift+=(targetShift-shift)*.18f;if(shift.lengthSquared()<.000001f)shift={};if(particleCount>0||fog>0||cycle||(water>0&&maps[1])||(foliage>0&&maps[2])||shift.lengthSquared()>0||targetShift.lengthSquared()>0)update();else{update();frameTimer.stop();}}
  GLuint vao=0; QPointF last;
  QOpenGLShaderProgram particleShader; bool particleReady=false; int particleKind=0,particleCount=0;float particleSpeed=1,particleWind=0,particleOpacity=.8f,fog=0,fogHeight=0,stars=0,dayPhase=.65f,dayCycleSeconds=180,beam=0;bool day=false,cycle=false;QVector3D sunDirection{0,0,1};
 public:
  float yaw=0,pitch=0,fov=75; int projection=360,stereo=0; bool locked=false;
- explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
+ explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();fpsClock.start();connect(this,&QOpenGLWidget::frameSwapped,this,[this]{++frames;});connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
  ~Sphere(){if(context()){makeCurrent();texture.reset();tileAtlas.reset();tileLookup.reset();for(auto &m:maps)m.reset();if(vao)glDeleteVertexArrays(1,&vao);doneCurrent();}}
  void tiles(QImage atlas,QImage lookup,TileStream::Level l={}){pendingAtlas=std::move(atlas);pendingLookup=std::move(lookup);tileLevel=l;tilesChanged=true;update();}
  void image(QImage im){pending=std::move(im);changed=true;update();}
@@ -47,9 +47,12 @@ public:
  clock.restart();if(water>0||foliage>0||particleCount||fog>0||cycle)frameTimer.start(16);update();}
  void setDepthMode(int m){depthMode=m;update();}
  bool interacting()const{return dragging;}
+ QString diagnostics(){const auto elapsed=fpsClock.restart();if(elapsed>0){fps=frames*1000.0/elapsed;frameMs=frames?double(elapsed)/frames:0;}frames=0;return gpuInfo+QString(" | FPS: %1 | Интервал кадра: %2 мс").arg(fps,0,'f',1).arg(frameMs,0,'f',1);}
 protected:
  void initializeGL() override{
   initializeOpenGLFunctions();
+  auto glText=[this](GLenum key){auto p=glGetString(key);return p?QString::fromLatin1(reinterpret_cast<const char*>(p)):QString("Unknown");};
+  gpuInfo=QString("%1 | %2 | OpenGL %3").arg(glText(GL_VENDOR),glText(GL_RENDERER),glText(GL_VERSION));
   ready=shader.addShaderFromSourceCode(QOpenGLShader::Vertex,R"(#version 330 core
 out vec2 uv;
 void main(){vec2 p=vec2((gl_VertexID==1)?3.0:-1.0,(gl_VertexID==2)?3.0:-1.0);uv=p;gl_Position=vec4(p,0,1);})") &&
@@ -151,7 +154,15 @@ class Window final:public QMainWindow{
  TileStream tiles{net}; QTimer tileTick;
  QUrl base{"https://vr.specdpo.ru"};
  Sphere *sphere; QListWidget *catalog,*tourList,*sceneList; QTabWidget *library; QLineEdit *search; QLabel *sceneTitle,*musicTitle; QPushButton *guideButton,*musicButton,*autoButton; QSlider *guideSeek; QAudioOutput musicOutput; QMediaPlayer music; QJsonArray tracks; int trackIndex=-1; bool guideEnabled=true,autoTour=false; QJsonObject activeScene; QJsonArray cameraKeys; QTimer cameraTick; int catalogueGeneration=0; QQueue<QPair<QString,QUrl>> previewQueue; int previewActive=0; QComboBox *groups,*tours; QLabel *status;
- QWidget *teacher; QTimer poll,advance,rotate; QMediaPlayer audio; QAudioOutput output;
+ QWidget *teacher; QTimer poll,advance,rotate,gpuTick; QLabel *gpuLabel=nullptr; QList<QWidget*> hiddenForFullscreen; bool immersive=false,wasMaximized=false;
+ void toggleImmersive(){
+  if(immersive){immersive=false;for(auto *w:hiddenForFullscreen)w->show();hiddenForFullscreen.clear();if(wasMaximized)showMaximized();else showNormal();return;}
+  immersive=true;wasMaximized=isMaximized();hiddenForFullscreen.clear();
+  for(auto *w:centralWidget()->findChildren<QWidget*>(QString(),Qt::FindDirectChildrenOnly)){if(w!=sphere&&w->isVisible()){hiddenForFullscreen.append(w);w->hide();}}
+  for(auto *w:findChildren<QToolBar*>())if(w->isVisible()){hiddenForFullscreen.append(w);w->hide();}
+  if(statusBar()->isVisible()){hiddenForFullscreen.append(statusBar());statusBar()->hide();}
+  showFullScreen();sphere->setFocus();
+ } QMediaPlayer audio; QAudioOutput output;
  QJsonArray scenes; QJsonObject lesson; QString csrf,role,mode="viewer",currentKey; int generation=0,index=0,group=0; bool polling=false,commanding=false;
  QJsonArray tourCatalog; bool authenticating=false; double rotationSpeed=1;
  static int number(QJsonValue v){return v.isString()?v.toString().toInt():v.toInt();}
@@ -241,7 +252,7 @@ public:
   action("Журнал",[this]{journal->show();journal->raise();journal->activateWindow();});action("Просмотр",[this]{selectMode("viewer");});action("Преподаватель",[this]{selectMode("teacher");});action("Ученик",[this]{selectMode("student");});
   action("Выйти",[this]{if(role.isEmpty()){selectMode("viewer");return;}request("/api/desktop-session.php?action=logout",[this](QJsonObject o){if(o["ok"].toBool()){role.clear();csrf.clear();selectMode("viewer");}}, {},true);});
   auto *depthMenu=new QComboBox;depthMenu->addItems({"3D выключено","Параллакс 12 уровней","Ray Marching"});depthMenu->setCurrentIndex(1);bar->addWidget(depthMenu);connect(depthMenu,&QComboBox::currentIndexChanged,this,[this](int i){sphere->setDepthMode(i);});
-  action("Полный экран",[this]{isFullScreen()?showNormal():showFullScreen();});
+  action("Полный экран (F11)",[this]{toggleImmersive();});auto *fullKey=new QShortcut(QKeySequence(Qt::Key_F11),this);connect(fullKey,&QShortcut::activated,this,[this]{toggleImmersive();});auto *escapeKey=new QShortcut(QKeySequence(Qt::Key_Escape),this);connect(escapeKey,&QShortcut::activated,this,[this]{if(immersive)toggleImmersive();});
   action("Назад",[this]{if(mode=="viewer")freeScene(index-1);else cmd("scene",{{"index",number(lesson["index"])-1}});});
   action("Далее",[this]{if(mode=="viewer")freeScene(index+1);else cmd("scene",{{"index",number(lesson["index"])+1}});});
   groups=new QComboBox;bar->addWidget(groups);connect(groups,&QComboBox::currentIndexChanged,this,[this]{group=groups->currentData().toInt();lesson={};currentKey.clear();++generation;audio.stop();sphere->image({});sphere->resetEffects();tick();});
@@ -255,7 +266,7 @@ public:
   guideButton=new QPushButton("Аудиогид");guideButton->setEnabled(false);media->addWidget(guideButton);connect(guideButton,&QPushButton::clicked,this,[this]{if(audio.playbackState()==QMediaPlayer::PlayingState){guideEnabled=false;audio.pause();}else{guideEnabled=true;if(mode=="viewer"||lesson["audio"].toBool(true))audio.play();}});guideSeek=new QSlider(Qt::Horizontal);guideSeek->setRange(0,0);media->addWidget(guideSeek,1);connect(guideSeek,&QSlider::sliderMoved,this,[this](int p){audio.setPosition(qint64(p)*1000);});connect(&audio,&QMediaPlayer::durationChanged,this,[this](qint64 d){guideSeek->setRange(0,int(d/1000));});connect(&audio,&QMediaPlayer::positionChanged,this,[this](qint64 p){if(!guideSeek->isSliderDown())guideSeek->setValue(int(p/1000));});connect(&audio,&QMediaPlayer::playbackStateChanged,this,[this](auto state){guideButton->setText(state==QMediaPlayer::PlayingState?"Пауза аудиогида":"Аудиогид");});
   auto *musicRow=new QHBoxLayout;right->addLayout(musicRow);auto *prev=new QPushButton("◀");musicButton=new QPushButton("Музыка ▶");auto *next=new QPushButton("▶▶");musicTitle=new QLabel("Музыка");auto *volume=new QSlider(Qt::Horizontal);volume->setRange(0,100);volume->setValue(35);volume->setMaximumWidth(110);musicRow->addWidget(prev);musicRow->addWidget(musicButton);musicRow->addWidget(next);musicRow->addWidget(musicTitle,1);musicRow->addWidget(new QLabel("Громкость"));musicRow->addWidget(volume);
   music.setAudioOutput(&musicOutput);musicOutput.setVolume(.35f);connect(volume,&QSlider::valueChanged,this,[this](int v){musicOutput.setVolume(v/100.f);});connect(prev,&QPushButton::clicked,this,[this]{playMusic(trackIndex<0?0:trackIndex-1);});connect(next,&QPushButton::clicked,this,[this]{playMusic(trackIndex+1);});connect(musicButton,&QPushButton::clicked,this,[this]{if(music.playbackState()==QMediaPlayer::PlayingState)music.pause();else if(trackIndex<0)playMusic(0);else music.play();});connect(&music,&QMediaPlayer::playbackStateChanged,this,[this](auto state){musicButton->setText(state==QMediaPlayer::PlayingState?"Музыка II":"Музыка ▶");});connect(&music,&QMediaPlayer::mediaStatusChanged,this,[this](auto state){if(state==QMediaPlayer::EndOfMedia)playMusic(trackIndex+1);});connect(&music,&QMediaPlayer::errorOccurred,this,[this](auto,QString message){log("Музыка: "+message);});connect(&audio,&QMediaPlayer::errorOccurred,this,[this](auto,QString message){log("Аудиогид: "+message);});
-  setStyleSheet("QMainWindow,QWidget{background:#071824;color:#e0fbff;} QToolBar,QTabWidget::pane{border:1px solid #285569;} QPushButton,QToolButton,QComboBox,QLineEdit{background:#153849;border:1px solid #43849d;border-radius:6px;padding:6px;color:#e0fbff;} QPushButton:hover,QToolButton:hover{background:#23576c;} QPushButton:checked{background:#00a9ce;color:#00141d;} QListWidget{background:#0a202c;border:1px solid #285569;} QListWidget::item:selected{background:#23576c;} QTabBar::tab{background:#153849;padding:9px;} QTabBar::tab:selected{background:#23576c;}");setCentralWidget(root);status=new QLabel;statusBar()->addWidget(status,1);
+  setStyleSheet("QMainWindow,QWidget{background:#071824;color:#e0fbff;} QToolBar,QTabWidget::pane{border:1px solid #285569;} QPushButton,QToolButton,QComboBox,QLineEdit{background:#153849;border:1px solid #43849d;border-radius:6px;padding:6px;color:#e0fbff;} QPushButton:hover,QToolButton:hover{background:#23576c;} QPushButton:checked{background:#00a9ce;color:#00141d;} QListWidget{background:#0a202c;border:1px solid #285569;} QListWidget::item:selected{background:#23576c;} QTabBar::tab{background:#153849;padding:9px;} QTabBar::tab:selected{background:#23576c;}");setCentralWidget(root);status=new QLabel;statusBar()->addWidget(status,1);gpuLabel=new QLabel;statusBar()->addPermanentWidget(gpuLabel);connect(&gpuTick,&QTimer::timeout,this,[this]{gpuLabel->setText(sphere->diagnostics());});gpuTick.start(1000);
   audio.setAudioOutput(&output);advance.setSingleShot(true);connect(&advance,&QTimer::timeout,this,[this]{freeScene(index+1);});connect(&poll,&QTimer::timeout,this,[this]{tick();});connect(&rotate,&QTimer::timeout,this,[this]{if(!sphere->interacting()&&!sphere->locked){sphere->yaw=std::fmod(sphere->yaw+float(rotationSpeed*.03),360.f);sphere->update();}});connect(catalog,&QListWidget::itemDoubleClicked,this,[this](auto *i){openItem(i);});
   connect(&tileTick,&QTimer::timeout,this,[this]{tiles.view(sphere->yaw,sphere->pitch,sphere->fov,sphere->width(),sphere->height());});tileTick.start(100);
   connect(&net,&QNetworkAccessManager::sslErrors,this,[this](QNetworkReply *r,const QList<QSslError>& errors){for(const auto &e:errors)log("TLS "+safeUrl(r->url())+": "+e.errorString());});
