@@ -19,3 +19,21 @@ endif()
 if(MSVC)
  target_compile_options(MiniVRThreePP PRIVATE /utf-8)
 endif()
+
+# Deploy from the exact Qt installation selected by CMake, not another kit on PATH.
+if(WIN32)
+ get_target_property(_qt_qmake Qt6::qmake IMPORTED_LOCATION)
+ get_filename_component(_qt_bin "${_qt_qmake}" DIRECTORY)
+ execute_process(COMMAND "${_qt_qmake}" -query QT_INSTALL_PLUGINS
+  OUTPUT_VARIABLE _qt_plugins OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+ file(TO_CMAKE_PATH "${_qt_plugins}" _qt_plugins)
+ file(WRITE "${CMAKE_BINARY_DIR}/qt-bin.txt" "${_qt_bin}\n")
+ if(NOT EXISTS "${_qt_plugins}/imageformats/qwebp.dll")
+  message(FATAL_ERROR "Qt WebP plugin missing in ${_qt_plugins}/imageformats. Install Qt Image Formats for this exact Qt MSVC kit using Qt MaintenanceTool.")
+ endif()
+ add_custom_command(TARGET MiniVRThreePP POST_BUILD
+  COMMAND "${_qt_bin}/windeployqt.exe" --release --no-translations "$<TARGET_FILE:MiniVRThreePP>"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MiniVRThreePP>/imageformats"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_qt_plugins}/imageformats/qwebp.dll" "$<TARGET_FILE_DIR:MiniVRThreePP>/imageformats/qwebp.dll"
+  VERBATIM)
+endif()
