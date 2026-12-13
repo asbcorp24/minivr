@@ -19,3 +19,5 @@ Legacy particles (rain, snow, leaves, insects, dust, birds, bubbles) use bounded
 
 ## Local Windows build
 Install Visual Studio 2022 Desktop development with C++, Windows SDK, CMake 3.24+, and Qt 6.7+ MSVC 2022 64-bit with Qt Multimedia. Run `build.bat` or `build.bat "C:\Qt\6.8.3\msvc2022_64"`. The script searches C:\Qt automatically, configures and compiles Release x64, and deploys Qt DLLs/plugins into `dist/MiniVR/`. Keep the entire folder. No Python or browser engine required. Delete `build-windows` before changing Qt kits.
+
+WebP requires the Qt Image Formats add-on for the selected Qt kit (MaintenanceTool). Windows packaging must contain imageformats/qwebp.dll. The build script and CI run a WebP encode/decode self-test before reporting success. The diagnostic journal lists available image formats.
