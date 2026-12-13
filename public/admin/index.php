@@ -38,7 +38,7 @@ function panoramaAdminImageInfo(string $url): string {
 <a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a>
 <a href="/admin/embeds.php">⇧ Встраивание</a><a href="/admin/music.php">♫ Музыка</a><a href="/admin/applications.php">↓ Приложения</a><a href="/admin/models.php">✦ Нейросети</a><a href="/admin/ai-catalog.php">✦ ИИ-каталогизация</a>
 <a href="/admin/storage.php">▥ Статистика</a><a href="/admin/cleanup.php">♻ Очистка файлов</a><a href="/">↗ Открыть сайт</a><a href="?logout=1">⏻ Выход</a>
-</aside><main>
+<a href="/admin/quest-depth-editor.php">◈ Quest — редактор глубины</a></aside><main>
 <header><div><small>CONTENT SYSTEM</small><h1>Панорамы</h1></div><a class="btn" href="/admin/panorama.php">＋ ЗАГРУЗИТЬ</a></header>
 <div class="stats"><div><b><?=$list['all']?></b><span>ПАНОРАМ</span></div><div><b><?=$list['online']?></b><span>ОПУБЛИКОВАНО</span></div></div>
 <?php require __DIR__.'/../../src/admin-panorama-bulk-panel.php'; ?>

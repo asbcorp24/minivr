@@ -330,7 +330,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <a href="/admin/">◉ Панорамы</a><a class="active" href="/admin/gallery.php">▣ Галерея рисунков</a>
 <a href="/admin/tours.php">◇ Экскурсии</a><a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a>
 <a href="/admin/embeds.php">⇧ Встраивание</a><a href="/admin/music.php">♫ Музыка</a><a href="/admin/models.php">✦ Нейросети</a><a href="/admin/ai-catalog.php">✦ ИИ-каталогизация</a>
-<a href="/admin/cleanup.php">♻ Очистка файлов</a><a href="/">↗ Открыть сайт</a><a href="/admin/?logout=1">⏻ Выход</a></aside>
+<a href="/admin/cleanup.php">♻ Очистка файлов</a><a href="/">↗ Открыть сайт</a><a href="/admin/?logout=1">⏻ Выход</a><a href="/admin/quest-depth-editor.php">◈ Quest — редактор глубины</a></aside>
 <main><div class="gallery-wrap">
 <div class="gallery-head"><div><small>CONTENT LIBRARY</small><h1>Галерея рисунков</h1><div class="gallery-count">Просмотр и редактирование панорам</div></div><div class="gallery-actions"><button type="button" onclick="document.getElementById('gallery-upload-dialog').showModal()">＋ ЗАГРУЗИТЬ</button><button type="button" onclick="document.getElementById('bulk-parallax').showModal()">Массовый параллакс</button><button type="button" id="gallery-auto-depth-start" <?=$count?'':'disabled'?>>Авто 3D и вращение</button><span class="gallery-count"><?= $count ?> изображений</span></div></div>
 <?php if($message):?><div class="gallery-notice" role="status"><?=galleryH($message)?></div><?php endif;?>
