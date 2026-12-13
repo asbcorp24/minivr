@@ -97,6 +97,7 @@ public:
  clearGpuLayers();texture.reset();tileAtlas.reset();tileLookup.reset();for(auto &m:maps)m.reset();if(vao)glDeleteVertexArrays(1,&vao);doneCurrent();}}
  void resetTiles(TileStream::Level l={}){tilePatches.clear();tileLevel=l;tilesChanged=true;update();}
  void pushTile(TileStream::Patch p){for(auto it=tilePatches.begin();it!=tilePatches.end();++it)if(it->slot==p.slot){tilePatches.erase(it);break;}tilePatches.push_back(std::move(p));update();}
+ bool hasLayerPhoto()const{return !layerPhoto.isNull();}
  void baseImage(QImage im){pending=std::move(im);changed=true;update();}
  void image(QImage im){if(im.isNull())clearLayers();else{layerPhoto=im;scheduleLayers();}baseImage(std::move(im));}
  void computeDepthLevels(const QImage &im){
@@ -216,12 +217,12 @@ protected:
    if(!locked&&!dragging&&autoDepth){float phase=f.phase*autoSpeed,sway=strength*autoAmplitude*rotationGain;f.shift+=QVector3D(std::sin(phase)*sway*.85f,std::sin(phase*.65f+.4f)*sway*.18f,std::cos(phase)*sway*.2f);}
    f.water=water;f.foliage=foliage;f.waterSpeed=waterSpeed;f.foliageSpeed=foliageSpeed;f.fog=fog;f.fogHeight=fogHeight;f.stars=stars;f.day=int(day);f.dayPhase=cycle?std::fmod(dayPhase+f.phase/dayCycleSeconds,1.f):dayPhase;f.beam=beam;f.sun=sunDirection;
    f.particleKind=particleKind;f.particleCount=particleCount;f.particleSpeed=particleSpeed;f.particleWind=particleWind;f.particleOpacity=particleOpacity;f.tileW=tileLevel.w;f.tileH=tileLevel.h;
-   try{if(threeBackend->draw(*this,defaultFramebufferObject(),qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),f)){activeBackend="ThreePP";trace.tileMs+=threeBackend->lastTileMs();trace.layerMs+=threeBackend->lastLayerMs();trace.renderMs=stage.nsecsElapsed()/1e6; if(threeBackend->lastTileCount())trace.event("gpu_tile_upload",threeBackend->lastTileMs());if(threeBackend->lastLayerMs()>0.1)trace.event("gpu_layer_stage",threeBackend->lastLayerMs());if(threeBackend->workPending())update();return;}disableThree("framebuffer presentation failed");}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}
+   try{if(threeBackend->draw(*this,defaultFramebufferObject(),qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),f)){activeBackend="ThreePP";trace.tileMs+=threeBackend->lastTileMs();trace.layerMs+=threeBackend->lastLayerMs();trace.renderMs=qMax(0.,stage.nsecsElapsed()/1e6-threeBackend->lastTileMs()-threeBackend->lastLayerMs()); if(threeBackend->lastTileCount())trace.event("gpu_tile_upload",threeBackend->lastTileMs());if(threeBackend->lastLayerMs()>0.1)trace.event("gpu_layer_stage",threeBackend->lastLayerMs());if(threeBackend->workPending())update();return;}disableThree("framebuffer presentation failed");}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}
   }
 #endif
   if(!texture){
 #ifdef MINIVR_WITH_THREEPP
-   if(threeFailed&&threeOwnsResources){QPainter p(this);p.setPen(Qt::white);p.drawText(rect(),Qt::AlignCenter,"ThreePP error. Restart with MINIVR_LEGACY_GL=1.");}
+   if(threeFailed&&threeOwnsResources){activeBackend="ThreePP error";QPainter p(this);p.setPen(Qt::white);p.drawText(rect(),Qt::AlignCenter,"ThreePP error. Restart with MINIVR_LEGACY_GL=1.");}
 #endif
    return;
   }
@@ -376,7 +377,7 @@ class Window final:public QMainWindow{
   };
   auto manifest=url(p["tiles_manifest"].toString());
   if(sphere->projection==360&&sphere->stereo==0&&!p["tiles_manifest"].toString().isEmpty()&&manifest.scheme()=="https"&&manifest.host()==base.host()&&manifest.port(443)==base.port(443)){
-   tiles.baseReady=[this,g,p](QImage im){if(g!=generation)return;log("Базовый уровень тайлов загружен");sphere->baseImage(im);status->setText(p["title"].toString());};
+   tiles.baseReady=[this,g,p](QImage im){if(g!=generation)return;log("Базовый уровень тайлов загружен");if(!p["effects"].toObject()["parallaxEnabled"].toBool()||!sphere->hasLayerPhoto())sphere->baseImage(im);status->setText(p["title"].toString());};
    tiles.levelChanged=[this,g](TileStream::Level level){if(g==generation)sphere->resetTiles(level);};
    tiles.patchReady=[this,g](TileStream::Patch p){if(g==generation)sphere->pushTile(std::move(p));};
    tiles.failed=[this,g,original]{if(g==generation){log("Ошибка тайлов, переход к оригиналу");sphere->resetTiles();original();}};
