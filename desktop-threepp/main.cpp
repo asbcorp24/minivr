@@ -1,7 +1,13 @@
 #include "threepp/threepp.hpp"
 #include "threepp/textures/DataTexture.hpp"
 #include "../desktop-native/layer-depth.h"
-#include <QCoreApplication>
+#include <QApplication>
+#include "launcher.h"
+#include <QTextStream>
+#include <limits>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <QImageReader>
 #include <QFile>
 #include <QElapsedTimer>
@@ -30,10 +36,11 @@ static std::shared_ptr<Mesh> sphere(QImage image){
  for(int y=0;y<ny;++y)for(int x=0;x<nx;++x){quint32 a=y*(nx+1)+x,b=a+nx+1;ix<<a<<b<<a+1<<a+1<<b<<b+1;}return mesh(v,ix,image,-20,false);
 }
 int main(int argc,char**argv){
- QCoreApplication app(argc,argv);auto args=app.arguments();
+ QApplication app(argc,argv);app.setApplicationName("MiniVRThreePP");auto args=app.arguments();LaunchScene selected;if(args.size()<2){selected=selectScene();if(selected.photo.isEmpty())return 0;args<<selected.photo;if(!selected.depth.isEmpty())args<<selected.depth;}
  if(args.size()<2){std::cerr<<"Usage: MiniVRThreePP panorama.jpg [depth.png] [effects.json] [--uncapped]\n";return 2;}
- QImageReader reader(args[1]);auto size=reader.size();if(size.width()>8192){size.scale(8192,4096,Qt::KeepAspectRatio);reader.setScaledSize(size);}auto photo=reader.read();if(photo.isNull()||photo.width()!=2*photo.height()){std::cerr<<"Expected a 2:1 panorama\n";return 2;}
- QImage depth;if(args.size()>2&&!args[2].startsWith("--"))depth.load(args[2]);QJsonObject fx{{"parallaxEnabled",true},{"parallaxStrength",75},{"parallaxGroups",12}};
+ QImageReader reader(args[1]);reader.setDecideFormatFromContent(true);auto size=reader.size();if(size.width()>8192){size.scale(8192,4096,Qt::KeepAspectRatio);reader.setScaledSize(size);}auto photo=reader.read();if(photo.isNull()||photo.width()!=2*photo.height()){std::cerr<<"Expected a 2:1 panorama\n";return 2;}
+ QImage depth;if(args.size()>2&&!args[2].startsWith("--")){QImageReader dr(args[2]);dr.setDecideFormatFromContent(true);depth=dr.read();}QJsonObject fx{{"parallaxEnabled",true},{"parallaxStrength",75},{"parallaxGroups",12}};
+ if(!selected.effects.isEmpty())fx=selected.effects;
  if(args.size()>3&&!args[3].startsWith("--")){QFile f(args[3]);if(f.open(QIODevice::ReadOnly))fx=QJsonDocument::fromJson(f.readAll()).object();}
  LayerDepth::Prepared prepared;if(!depth.isNull()&&depth.width()==2*depth.height()){
  auto root=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);prepared=LayerDepth::cached(photo,depth,fx,root.isEmpty()?QString():root+"/threepp-layers");
@@ -43,27 +50,33 @@ int main(int argc,char**argv){
  auto flat=sphere(photo);scene.add(flat);
  auto group=Group::create();scene.add(group);
  if(!prepared.layers.isEmpty()){group->add(sphere(prepared.backdrop));int order=0;for(auto &l:prepared.layers)group->add(mesh(l.vertices,prepared.indices,l.image,order++,true));}
- bool layered=!prepared.layers.isEmpty(),drag=false,autoRotate=false;float yaw=0,pitch=0,fov=75;Vector2 last,ptr;float sx=0,sy=0;prepared={};
+ bool hasLayers=!prepared.layers.isEmpty(),layered=hasLayers,drag=false,autoRotate=false;bool benchmark=false;int stage=0;double benchElapsed=0,benchMin=1e9,benchMax=0,benchTotal=0;int benchFrames=0;QString report;float yaw=0,pitch=0,fov=75;Vector2 last,ptr;float sx=0,sy=0;prepared={};
  auto applyMode=[&]{flat->visible=!layered;group->visible=layered;};applyMode();
  canvas.onMouseDown([&](int button,Vector2 p){if(button==0){drag=true;last=p;sx=sy=0;}});
  canvas.onMouseUp([&](int button,Vector2){if(button==0)drag=false;});
- canvas.onMouseMove([&](Vector2 p){if(drag){yaw-=(p.x-last.x)*.18f;pitch=std::clamp(pitch+(p.y-last.y)*.18f,-85.f,85.f);last=p;}auto s=canvas.size();ptr.set(std::clamp(2*p.x/std::max(1,s.width())-1,-1.f,1.f),std::clamp(1-2*p.y/std::max(1,s.height()),-1.f,1.f));});
- canvas.onMouseWheel([&](Vector2 p){fov=std::clamp(fov-p.y*5,30.f,95.f);camera.fov=fov;camera.updateProjectionMatrix();});
- canvas.onKeyPressed([&](KeyEvent e){if(e.key==Key::SPACE&&!group->children.empty()){layered=!layered;applyMode();}if(e.key==Key::R)autoRotate=!autoRotate;});
+ canvas.onMouseMove([&](Vector2 p){if(drag&&!benchmark){yaw-=(p.x-last.x)*.18f;pitch=std::clamp(pitch+(p.y-last.y)*.18f,-85.f,85.f);last=p;}auto s=canvas.size();ptr.set(std::clamp(2*p.x/std::max(1,s.width())-1,-1.f,1.f),std::clamp(1-2*p.y/std::max(1,s.height()),-1.f,1.f));});
+ canvas.onMouseWheel([&](Vector2 p){if(benchmark)return;fov=std::clamp(fov-p.y*5,30.f,95.f);camera.fov=fov;camera.updateProjectionMatrix();});
+ canvas.onKeyPressed([&](KeyEvent e){if(e.key==Key::B&&!benchmark){benchmark=true;stage=0;benchElapsed=benchTotal=0;benchFrames=0;benchMin=1e9;benchMax=0;report.clear();layered=false;applyMode();yaw=0;pitch=0;fov=75;camera.fov=fov;camera.updateProjectionMatrix();sx=sy=0;}if(benchmark)return;if(e.key==Key::SPACE&&hasLayers){layered=!layered;applyMode();}if(e.key==Key::R)autoRotate=!autoRotate;});
  canvas.onWindowResize([&](WindowSize s){camera.aspect=s.aspect();camera.updateProjectionMatrix();renderer.setSize(s);});
  QElapsedTimer timer,frame;timer.start();frame.start();int frames=0;
  float strength=std::clamp(LayerDepth::number(fx,"parallaxStrength",75),0.f,100.f)/100;
  float gain=std::clamp(LayerDepth::number(fx,"parallaxMotionStrength",100),0.f,200.f)/100;
  std::cout<<"SPACE: toggle layers, R: automatic rotation, drag: look, wheel: zoom, ESC: exit\n";
  canvas.animate([&]{
- float dt=std::clamp(float(frame.restart())/1000.f,.001f,.05f);if(autoRotate&&!drag)yaw+=15*dt;
+ float rawDt=std::max(.0001f,float(frame.nsecsElapsed())/1e9f);frame.restart();float dt=std::clamp(rawDt,.001f,.05f);if(benchmark){benchElapsed+=rawDt;yaw=std::fmod(float(std::max(0.,benchElapsed-2)*30),360.f);}else if(autoRotate&&!drag)yaw+=15*dt;
  float a=yaw*.0174532925f,b=pitch*.0174532925f;
- float tx=drag||!layered?0:(ptr.x*(1-.24f*ptr.x*ptr.x)*.9f+ptr.x*strength*.35f)*gain;
- float ty=drag||!layered?0:(ptr.y*(1-.24f*ptr.y*ptr.y)*.54f+ptr.y*strength*.2f)*gain;
- float k=1-std::exp(-8*dt);sx+=(tx-sx)*k;sy+=(ty-sy)*k;if(drag)sx=sy=0;
+ float tx=benchmark||drag||!layered?0:(ptr.x*(1-.24f*ptr.x*ptr.x)*.9f+ptr.x*strength*.35f)*gain;
+ float ty=benchmark||drag||!layered?0:(ptr.y*(1-.24f*ptr.y*ptr.y)*.54f+ptr.y*strength*.2f)*gain;
+ float k=1-std::exp(-8*dt);sx+=(tx-sx)*k;sy+=(ty-sy)*k;if(drag||benchmark)sx=sy=0;
  camera.position.set(-std::cos(a)*sx,sy,std::sin(a)*sx);
  camera.lookAt(Vector3(camera.position.x-std::sin(a)*std::cos(b),camera.position.y+std::sin(b),camera.position.z-std::cos(a)*std::cos(b)));
  renderer.render(scene,camera);++frames;
- if(timer.elapsed()>=1000){double elapsed=timer.restart();std::cout<<(layered?"LAYERS":"SPHERE")<<" | "<<(drag?"DRAG":autoRotate?"AUTO":"IDLE")<<" | FPS "<<frames*1000./elapsed<<" | "<<elapsed/frames<<" ms/frame"<<std::endl;frames=0;}
+ if(benchmark&&benchElapsed>2){benchTotal+=rawDt;++benchFrames;benchMin=std::min(benchMin,1./rawDt);benchMax=std::max(benchMax,1./rawDt);
+ if(benchElapsed>=14){report+=QString("%1 | %2 x %3 | min %4 | avg %5 | max %6 FPS\n").arg(layered?"LAYERS":"SPHERE").arg(canvas.size().width()).arg(canvas.size().height()).arg(benchMin,0,'f',1).arg(benchFrames/benchTotal,0,'f',1).arg(benchMax,0,'f',1);if(stage==0&&hasLayers){stage=1;layered=true;applyMode();benchElapsed=benchTotal=0;benchFrames=0;benchMin=1e9;benchMax=0;}else{benchmark=false;QString path=QDir::current().filePath("threepp-benchmark.txt");QFile file(path);if(file.open(QIODevice::WriteOnly|QIODevice::Text)){file.write(report.toUtf8());file.close();}std::cout<<report.toStdString()<<"Report: "<<path.toStdString()<<std::endl;}}}
+ if(timer.elapsed()>=1000){double elapsed=timer.restart();auto title=QString("MiniVR ThreePP | %1 | %2 FPS | %3 ms | B: benchmark | Space: layers").arg(layered?"LAYERS":"SPHERE").arg(frames*1000./elapsed,0,'f',1).arg(elapsed/frames,0,'f',1);if(benchmark)title+=" | TEST";std::cout<<title.toStdString()<<std::endl;
+#ifdef _WIN32
+ if(auto hwnd=GetActiveWindow())SetWindowTextW(hwnd,reinterpret_cast<LPCWSTR>(title.utf16()));
+#endif
+ frames=0;}
  });return 0;
 }
