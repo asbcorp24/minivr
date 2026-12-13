@@ -94,7 +94,10 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
   if(!hideSeam||projection!=360||stereo!=0)return {y,p,false};
   return SeamMotion::limit(yaw,pitch,y,p,[this](float a,float b){return SeamMotion::penetration(seamPoints,dragging?QVector3D{}:shift,a,b,fov,width(),height());});
  }
+public:
+ void clearRemoteView(){remoteMoving=false;remoteStamp.clear();locked=false;}
  void setRemoteView(QString stamp,float y,float p,float f){locked=true;if(stamp==remoteStamp)return;remoteStamp=stamp;remoteFrom={yaw,pitch,fov};remoteTo={yaw+float(std::remainder(double(y-yaw),360.)),p,f};remoteClock.start();remoteMoving=true;requestMotion();}
+private:
  void advanceMotion(){
   if(remoteMoving){float t=qBound(0.f,float(remoteClock.elapsed())/350.f,1.f);float e=t*t*(3-2*t);auto v=remoteFrom+(remoteTo-remoteFrom)*e;yaw=v.x();pitch=v.y();fov=v.z();if(t>=1)remoteMoving=false;}
   float dt=animationClock.isValid()?qBound(0.f,float(animationClock.nsecsElapsed())/1e9f,.05f):1.f/60;
@@ -366,7 +369,7 @@ class Window final:public QMainWindow{
   if(statusBar()->isVisible()){hiddenForFullscreen.append(statusBar());statusBar()->hide();}
   showFullScreen();sphere->setFocus();
  } QMediaPlayer audio; QAudioOutput output;
- QJsonArray scenes; QJsonObject lesson; QString csrf,role,mode="viewer",currentKey; int generation=0,index=0,group=0; bool polling=false,commanding=false;
+ QJsonArray scenes; QJsonObject lesson; QString csrf,role,mode="viewer",currentKey; int generation=0,index=0,group=0; bool polling=false,commanding=false; quint64 commandEpoch=0;
  QJsonArray tourCatalog; bool authenticating=false; double rotationSpeed=1;
  static int number(QJsonValue v){return v.isString()?v.toString().toInt():v.toInt();}
  static double real(QJsonValue v,double def=0){return v.isString()?v.toString().toDouble():v.toDouble(def);}
@@ -447,7 +450,7 @@ class Window final:public QMainWindow{
  }
  void freeScene(int i){if(i<0||i>=scenes.size())return;index=i;sceneNavigation();auto p=scenes.at(i).toObject();showScene(p,QString("free:%1:%2").arg(generation).arg(i));advance.stop();int sec=number(p["duration_seconds"]);if(autoTour&&sec>0&&i+1<scenes.size())advance.start(qBound(1,sec,86400)*1000);}
  void openItem(QListWidgetItem *it){
-  if(!it)return;if(role=="teacher"){if(!group){status->setText("Сначала выберите группу");return;}if(it->data(Qt::UserRole+1).toBool()){cmd("assign",{{"tour",it->data(Qt::UserRole).toInt()}});stage->showCatalog(false);}return;}if(mode!="viewer")return;int id=it->data(Qt::UserRole).toInt();bool t=it->data(Qt::UserRole+1).toBool();int g=++generation;advance.stop();
+  if(!it)return;if(role=="teacher"){if(commanding)return;if(!group){status->setText("Сначала выберите группу");return;}if(it->data(Qt::UserRole+1).toBool()){cmd("assign",{{"tour",it->data(Qt::UserRole).toInt()}});stage->showCatalog(false);}return;}if(mode!="viewer")return;int id=it->data(Qt::UserRole).toInt();bool t=it->data(Qt::UserRole+1).toBool();int g=++generation;advance.stop();
   request(QString("/api/mobile.php?action=%1&id=%2").arg(t?"tour":"panorama").arg(id),[this,g,t](QJsonObject o){if(g!=generation||o.isEmpty())return;if(t){scenes=o["scenes"].toArray();tourTitle=o["tour"].toObject()["title"].toString();int start=number(o["tour"].toObject()["start_scene_id"]);int i=0;for(int j=0;j<scenes.size();j++)if(number(scenes.at(j).toObject()["id"])==start)i=j;index=i;sceneNavigation(true);stage->showScenes(!scenes.isEmpty());freeScene(i);}else{scenes={};tourTitle.clear();sceneNavigation();stage->showCatalog(false);showScene(o["panorama"].toObject(),QString("p:%1").arg(g));}});
  }
  void sendView(bool force=false){
@@ -479,18 +482,18 @@ class Window final:public QMainWindow{
    if(loadedLessonTour==tourKey&&!lessonDetails.isEmpty())applyDetails(lessonDetails,tourTitle);
    else request(QString("/api/mobile.php?action=tour&id=%1").arg(tid),[this,g,applyDetails](QJsonObject o){if(g!=generation)return;if(o.isEmpty()){currentKey.clear();return;}applyDetails(o["scenes"].toArray(),o["tour"].toObject()["title"].toString());});
   }
-  auto view=s["view"].toObject();sphere->locked=role=="student"&&!view.isEmpty();if(!sphere->locked){sphere->remoteMoving=false;sphere->remoteStamp.clear();}if(sphere->locked){sphere->setRemoteView(view["stamp"].toString(),real(view["yaw"]),real(view["pitch"]),real(view["fov"],75));}
+  auto view=s["view"].toObject();sphere->locked=role=="student"&&!view.isEmpty();if(!sphere->locked)sphere->clearRemoteView();if(sphere->locked){sphere->setRemoteView(view["stamp"].toString(),real(view["yaw"]),real(view["pitch"]),real(view["fov"],75));}
   output.setMuted(!s["audio"].toBool(true));
  }
- void tick(){if(!group||polling||commanding)return;polling=true;int gid=group;request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid](QJsonObject o){polling=false;if(group==gid&&!commanding){if(!o.isEmpty())applyLesson(o["state"].toObject());else if(role=="student"){sphere->locked=false;output.setMuted(true);}}});}
+ void tick(){if(!group||polling||commanding)return;polling=true;int gid=group;auto epoch=commandEpoch;request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid,epoch](QJsonObject o){polling=false;if(group==gid&&!commanding&&epoch==commandEpoch){if(!o.isEmpty())applyLesson(o["state"].toObject());else if(role=="student"){sphere->clearRemoteView();output.setMuted(true);}}});}
  void cmd(QString action,QJsonObject extra={}){
-  if(role!="teacher"||!group||commanding)return;commanding=true;extra["action"]=action;extra["lesson"]=lesson["lesson"];int gid=group;
+  if(role!="teacher"||!group||commanding)return;commanding=true;++commandEpoch;extra["action"]=action;extra["lesson"]=lesson["lesson"];int gid=group;
   request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid,action](QJsonObject o){commanding=false;if(group==gid&&!o.isEmpty())applyLesson(o["state"].toObject());else if(action=="view")lastSentView={};},extra,true);
  }
  void selectMode(QString m){
   if(authenticating)return;
   if(!role.isEmpty()){status->setText("Сначала выйдите из учётной записи");return;}
-  mode=m;followTick.stop();lastSentView={};loadedLessonTour.clear();lessonDetails={};remoteHidden=false;library->setTabEnabled(library->indexOf(catalog),true);teacher->setVisible(false);groups->clear();group=0;poll.stop();advance.stop();sphere->setAutoRotation(false);audio.stop();currentKey.clear();++generation;sphere->image({});sphere->resetEffects();sphere->locked=false;output.setMuted(false);
+  mode=m;++commandEpoch;followTick.stop();{QSignalBlocker b(followView);followView->setChecked(false);}lastSentView={};loadedLessonTour.clear();lessonDetails={};remoteHidden=false;library->setTabEnabled(library->indexOf(catalog),true);teacher->setVisible(false);groups->clear();group=0;poll.stop();advance.stop();sphere->setAutoRotation(false);audio.stop();currentKey.clear();++generation;sphere->image({});sphere->resetEffects();sphere->locked=false;output.setMuted(false);
   stage->closeDrawers();scenes={};tourTitle.clear();sceneNavigation();groups->setVisible(m!="viewer");activeScene={};sceneTitle->clear();guideButton->setEnabled(false);if(m=="viewer"){stage->showCatalog(true);loadCatalog();return;}
   bool ok=false;QString login=QInputDialog::getText(this,"MiniVR","Логин",QLineEdit::Normal,{},&ok);if(!ok){selectMode("viewer");return;}
   QString password=QInputDialog::getText(this,"MiniVR","Пароль",QLineEdit::Password,{},&ok);if(!ok){selectMode("viewer");return;}
@@ -515,7 +518,7 @@ public:
   auto *depth=menu->addMenu("Режим глубины");auto *depthGroup=new QActionGroup(this);depthGroup->setExclusive(true);int dm=0;for(auto title:{"3D выключено","Сферические слои","Ray Marching"}){auto *a=depth->addAction(title);a->setCheckable(true);a->setChecked(dm==1);depthGroup->addAction(a);connect(a,&QAction::triggered,this,[this,dm]{sphere->setDepthMode(dm);});++dm;}
   setting("Кеш",[this]{cacheSettings();});setting("Журнал",[this]{journal->show();journal->raise();journal->activateWindow();});menu->addSeparator();setting("Просмотр",[this]{selectMode("viewer");});setting("Преподаватель",[this]{selectMode("teacher");});setting("Ученик",[this]{selectMode("student");});setting("Выйти",[this]{if(role.isEmpty()){selectMode("viewer");return;}request("/api/desktop-session.php?action=logout",[this](QJsonObject o){if(o["ok"].toBool()){role.clear();csrf.clear();selectMode("viewer");}}, {},true);});
   auto *fullKey=new QShortcut(QKeySequence(Qt::Key_F11),this);connect(fullKey,&QShortcut::activated,this,[this]{toggleImmersive();});auto *escapeKey=new QShortcut(QKeySequence(Qt::Key_Escape),this);connect(escapeKey,&QShortcut::activated,this,[this]{if(immersive)toggleImmersive();else stage->closeDrawers();});
-  groups=new QComboBox;bar->addWidget(groups);groups->hide();connect(groups,&QComboBox::currentIndexChanged,this,[this]{group=groups->currentData().toInt();lesson={};loadedLessonTour.clear();lessonDetails={};lastSentView={};scenes={};sceneNavigation();currentKey.clear();++generation;audio.stop();sphere->image({});sphere->resetEffects();tick();});
+  groups=new QComboBox;bar->addWidget(groups);groups->hide();connect(groups,&QComboBox::currentIndexChanged,this,[this]{++commandEpoch;group=groups->currentData().toInt();lesson={};loadedLessonTour.clear();lessonDetails={};lastSentView={};scenes={};sceneNavigation();currentKey.clear();++generation;audio.stop();sphere->image({});sphere->resetEffects();tick();});
   auto *root=new QWidget;auto *right=new QVBoxLayout(root);right->setContentsMargins(0,0,0,0);right->setSpacing(0);
   auto *catalogDrawer=new QFrame;catalogDrawer->setObjectName("drawer");auto *left=new QVBoxLayout(catalogDrawer);left->setContentsMargins(12,12,12,12);left->setSpacing(8);auto *heading=new QHBoxLayout;auto *headingText=new QLabel("Коллекция MiniVR");headingText->setObjectName("drawerTitle");heading->addWidget(headingText,1);auto *closeCatalog=new QPushButton("×");heading->addWidget(closeCatalog);left->addLayout(heading);
   search=new QLineEdit;search->setPlaceholderText("Поиск панорам и экскурсий");left->addWidget(search);library=new QTabWidget;catalog=new QListWidget;tourList=new QListWidget;for(auto *list:{catalog,tourList})configureCards(list);library->addTab(tourList,"Экскурсии");library->addTab(catalog,"Панорамы");left->addWidget(library,1);
