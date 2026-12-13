@@ -13,3 +13,6 @@ Limitations: initial version, no adaptive multilayer occlusion fill, tiles, 3D o
 
 ## GPU depth and motion
 Choose 3D off, 12-level parallax or Ray Marching in the toolbar. The default approximates a quantized radial depth field with four iterations; it is not the website's independent occlusion-filled mesh stack. Ray Marching uses up to 48 steps and six binary refinements. Both use the server depth map (white near, black far) and respond to mouse movement. Water and foliage animate only inside existing alpha masks and respect explicit effect flags and strengths. Missing maps fall back to ordinary viewing. Mono 360 only; stereo and 180 remain unchanged. Full visual parity, shader runtime verification on actual GPUs, and performance measurements are pending.
+
+## Atmospheric effects
+Legacy particles (rain, snow, leaves, insects, dust, birds, bubbles) use bounded procedural GL point sprites in world coordinates. The fog, stars, day/night tint and directional glow are approximate shader implementations respecting the existing scene settings. Fireflies use the insect sprite fallback. These are not identical to the website's textured sprites, multiple emitters, shadowing, sky masks or volumetric light beams. No particle occlusion by scene depth yet. Actual GPU runtime verification is pending.
