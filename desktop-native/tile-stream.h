@@ -5,6 +5,7 @@
 #include <cmath>
 #include <functional>
 #include <algorithm>
+#include <array>
 
 // Sparse high-resolution tile atlas: fixed memory, no 16K full-size allocation.
 class TileStream : public QObject {
@@ -20,7 +21,7 @@ public:
  std::function<void()> failed;
  explicit TileStream(QNetworkAccessManager &manager,QObject *parent=nullptr):QObject(parent),net(manager){}
  void reset(){
-  ++generation;for(auto *r:replies)r->abort();replies.clear();pending.clear();bad.clear();levels.clear();slots.fill({});level={};atlas={};lookup={};fallback={};baseRemaining=0;clock=0;active=false;
+  ++generation;auto old=replies;replies.clear();for(auto *r:old)r->abort();pending.clear();bad.clear();levels.clear();cacheSlots.fill(Slot{});level={};atlas={};lookup={};fallback={};baseRemaining=0;clock=0;active=false;
  }
  void open(QUrl manifest){
   reset();source=manifest;const int g=generation;
@@ -44,11 +45,11 @@ public:
  }
  void view(float yaw,float pitch,float fov,int width,int height){
   if(!active||width<1||height<1)return;
-  double hf=2*std::atan(std::tan(fov*M_PI/360.)*width/height)*180./M_PI;
+  double hf=2*std::atan(std::tan(fov*3.141592653589793/360.)*width/height)*180./3.141592653589793;
   int needed=int(width*360./qMax(10.,hf));
   Level next=levels.back();for(auto l:levels)if(l.w>=needed){next=l;break;}
   if(next.id!=level.id||lookup.isNull()){
-   level=next;slots.fill({});pending.clear();bad.clear();
+   level=next;cacheSlots.fill({});pending.clear();bad.clear();
    atlas=QImage(Side*Tile,Side*Tile,QImage::Format_RGB32);atlas.fill(Qt::black);
    lookup=QImage(level.cols,level.rows,QImage::Format_RGBA8888);lookup.fill(Qt::transparent);
    if(changed)changed(atlas,lookup,level);
@@ -64,14 +65,14 @@ public:
   }
   std::sort(candidates.begin(),candidates.end(),[](auto a,auto b){return a.first<b.first;});
   QSet<int> wanted;for(auto c:candidates){int k=c.second.y()*level.cols+c.second.x();if(wanted.size()>=Slots)break;wanted.insert(k);}
-  ++clock;for(auto &s:slots)if(s.x>=0&&wanted.contains(s.y*level.cols+s.x))s.used=clock;
+  ++clock;for(auto &s:cacheSlots)if(s.x>=0&&wanted.contains(s.y*level.cols+s.x))s.used=clock;
   for(auto c:candidates){if(replies.size()>=6)break;int x=c.second.x(),y=c.second.y(),k=y*level.cols+x;if(!wanted.contains(k)||pending.contains(k)||bad.contains(k)||lookup.pixelColor(x,y).alpha())continue;
    pending.insert(k);int g=generation;auto l=level;
    get(tileUrl(l,x,y),[this,g,l,x,y,k](QByteArray bytes){
     if(g!=generation||l.id!=level.id)return;pending.remove(k);QImage im;im.loadFromData(bytes);
     if(im.size()!=QSize(qMin(Tile,l.w-x*Tile),qMin(Tile,l.h-y*Tile))){bad.insert(k);return;}
-    int n=0;for(int i=0;i<Slots;i++)if(slots[i].x<0||slots[i].used<slots[n].used){n=i;if(slots[i].x<0)break;}
-    auto &s=slots[n];if(s.x>=0)lookup.setPixelColor(s.x,s.y,Qt::transparent);
+    int n=0;for(int i=0;i<Slots;i++)if(cacheSlots[i].x<0||cacheSlots[i].used<cacheSlots[n].used){n=i;if(cacheSlots[i].x<0)break;}
+    auto &s=cacheSlots[n];if(s.x>=0)lookup.setPixelColor(s.x,s.y,Qt::transparent);
     QPainter p(&atlas);p.drawImage((n%Side)*Tile,(n/Side)*Tile,im);p.end();
     s={x,y,clock};lookup.setPixelColor(x,y,QColor(n%Side,n/Side,0,255));
     if(changed)changed(atlas,lookup,level);
@@ -80,7 +81,7 @@ public:
  }
 private:
  QNetworkAccessManager &net;QUrl source;int generation=0,baseRemaining=0;bool active=false;quint64 clock=0;
- QVector<Level> levels;std::array<Slot,Slots> slots;QSet<QNetworkReply*> replies;QSet<int> pending,bad;
+ QVector<Level> levels;std::array<Slot,Slots> cacheSlots;QSet<QNetworkReply*> replies;QSet<int> pending,bad;
  QUrl tileUrl(Level l,int x,int y){auto u=source;auto p=u.path();p=p.left(p.lastIndexOf('/')+1)+QString("%1/%2_%3.jpg").arg(l.id).arg(x).arg(y);u.setPath(p);return u;}
  void get(QUrl u,std::function<void(QByteArray)> done){
   QNetworkRequest req(u);req.setTransferTimeout(30000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);
