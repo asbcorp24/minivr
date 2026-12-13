@@ -125,7 +125,7 @@ function taValidateMedia(string $file,string $ext):void{
 function taImport(PDO $db,string $archive,string $root):int{
     taEnsureTables($db);
     $zip=new ZipArchive();if($zip->open($archive,ZipArchive::RDONLY)!==true)throw new RuntimeException('Не удалось открыть ZIP.');
-    $created=[];$mapping=[];$doneEntries=[];
+    $created=[];$mapping=[];
     try{
         if($zip->numFiles>20001)throw new RuntimeException('Слишком много файлов.');
         $entries=[];$total=0;
@@ -166,7 +166,7 @@ function taImport(PDO $db,string $archive,string $root):int{
         $music=[];$panos=[];$scenes=[];
         foreach($m['music'] as $r){
             $old=(int)($r['id']??0);if(!$old||isset($music[$old]))throw new RuntimeException('Повтор ID музыки.');
-            $music[$old]=taInsert($db,'music_tracks',taTransform($r,$rewrite),['is_active'=>0]);
+            $music[$old]=taInsert($db,'music_tracks',taTransform($r,$rewrite));
         }
         foreach($m['panoramas'] as $r){
             $old=(int)($r['id']??0);if(!$old||isset($panos[$old]))throw new RuntimeException('Повтор ID панорамы.');
