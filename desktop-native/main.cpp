@@ -445,7 +445,7 @@ class Window final:public QMainWindow{
  void freeScene(int i){if(i<0||i>=scenes.size())return;index=i;sceneNavigation();auto p=scenes.at(i).toObject();showScene(p,QString("free:%1:%2").arg(generation).arg(i));advance.stop();int sec=number(p["duration_seconds"]);if(autoTour&&sec>0&&i+1<scenes.size())advance.start(qBound(1,sec,86400)*1000);}
  void openItem(QListWidgetItem *it){
   if(mode!="viewer"||!it)return;int id=it->data(Qt::UserRole).toInt();bool t=it->data(Qt::UserRole+1).toBool();int g=++generation;advance.stop();
-  request(QString("/api/mobile.php?action=%1&id=%2").arg(t?"tour":"panorama").arg(id),[this,g,t](QJsonObject o){if(g!=generation||o.isEmpty())return;if(t){scenes=o["scenes"].toArray();tourTitle=o["tour"].toObject()["title"].toString();sceneNavigation(true);stage->showScenes(!scenes.isEmpty());int start=number(o["tour"].toObject()["start_scene_id"]);int i=0;for(int j=0;j<scenes.size();j++)if(number(scenes.at(j).toObject()["id"])==start)i=j;freeScene(i);}else{scenes={};tourTitle.clear();sceneNavigation();stage->showCatalog(false);showScene(o["panorama"].toObject(),QString("p:%1").arg(g));}});
+  request(QString("/api/mobile.php?action=%1&id=%2").arg(t?"tour":"panorama").arg(id),[this,g,t](QJsonObject o){if(g!=generation||o.isEmpty())return;if(t){scenes=o["scenes"].toArray();tourTitle=o["tour"].toObject()["title"].toString();int start=number(o["tour"].toObject()["start_scene_id"]);int i=0;for(int j=0;j<scenes.size();j++)if(number(scenes.at(j).toObject()["id"])==start)i=j;index=i;sceneNavigation(true);stage->showScenes(!scenes.isEmpty());freeScene(i);}else{scenes={};tourTitle.clear();sceneNavigation();stage->showCatalog(false);showScene(o["panorama"].toObject(),QString("p:%1").arg(g));}});
  }
  void applyLesson(QJsonObject s){
   lesson=s;auto list=s["scenes"].toArray();int i=number(s["index"]);auto state=s["status"].toString();
@@ -465,7 +465,7 @@ class Window final:public QMainWindow{
   if(authenticating)return;
   if(!role.isEmpty()){status->setText("Сначала выйдите из учётной записи");return;}
   mode=m;teacher->setVisible(false);groups->clear();group=0;poll.stop();advance.stop();sphere->setAutoRotation(false);audio.stop();currentKey.clear();++generation;sphere->image({});sphere->resetEffects();sphere->locked=false;output.setMuted(false);
-  stage->closeDrawers();scenes={};tourTitle.clear();sceneNavigation();groups->setVisible(m!="viewer");activeScene={};sceneTitle->clear();guideButton->setEnabled(false);if(m=="viewer"){loadCatalog();return;}
+  stage->closeDrawers();scenes={};tourTitle.clear();sceneNavigation();groups->setVisible(m!="viewer");activeScene={};sceneTitle->clear();guideButton->setEnabled(false);if(m=="viewer"){stage->showCatalog(true);loadCatalog();return;}
   bool ok=false;QString login=QInputDialog::getText(this,"MiniVR","Логин",QLineEdit::Normal,{},&ok);if(!ok){selectMode("viewer");return;}
   QString password=QInputDialog::getText(this,"MiniVR","Пароль",QLineEdit::Password,{},&ok);if(!ok){selectMode("viewer");return;}
   authenticating=true;request("/api/desktop-session.php?action=login",[this,m](QJsonObject o){authenticating=false;if(o.isEmpty()){selectMode("viewer");return;}role=o["role"].toString();csrf=o["csrf"].toString();groups->addItem("Выберите группу",0);for(auto v:o["groups"].toArray()){auto g=v.toObject();groups->addItem(g["name"].toString(),number(g["id"]));}teacher->setVisible(role=="teacher");status->setText(o["name"].toString());poll.start(750);},{{"username",login},{"password",password},{"role",m}},true);
