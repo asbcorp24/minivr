@@ -27,7 +27,7 @@ float hash3(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y
 float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(hash3(i),hash3(i+vec3(1,0,0)),f.x),mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x),mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y),f.z);}
 void main(){
  vec3 d=normalize(vec3(uv.x*aspect*scale,uv.y*scale,1.0));float c=cos(pitch),s=sin(pitch);d=vec3(d.x,c*d.y+s*d.z,-s*d.y+c*d.z);float cy=cos(yaw),sy=sin(yaw);d=vec3(cy*d.x+sy*d.z,d.y,-sy*d.x+cy*d.z);
- vec3 origin=vec3(cy*shift.x,shift.y,-sy*shift.x)+vec3(sy*cos(pitch),sin(pitch),cy*cos(pitch))*shift.z;
+ vec3 origin=shift;
  vec3 hit=d;if(layerBackdrop==1){float t=-dot(origin,d)+sqrt(max(0.,dot(origin,d)*dot(origin,d)+6400.-dot(origin,origin)));hit=normalize(origin+d*t);}
  if(layerBackdrop==0&&hasDepth==1&&depthMode!=0&&strength>0.0&&dot(origin,origin)>0.000001){
   if(depthMode==1){float t=radiusAt(d);for(int i=0;i<4;i++)t=radiusAt(origin+d*t);hit=normalize(origin+d*t);}
@@ -73,7 +73,7 @@ layout(location=0)in vec3 position;layout(location=1)in vec2 texCoord;
 out vec2 layerUv;out vec3 worldDir;
 uniform float yaw,pitch,scale,aspect;uniform vec3 shift;
 void main(){float cy=cos(yaw),sy=sin(yaw),c=cos(pitch),s=sin(pitch);
- vec3 origin=vec3(cy*shift.x,shift.y,-sy*shift.x)+vec3(sy*c,s,cy*c)*shift.z;
+ vec3 origin=shift;
  vec3 p=position-origin;worldDir=p;layerUv=texCoord;
  p=vec3(cy*p.x-sy*p.z,p.y,sy*p.x+cy*p.z);p=vec3(p.x,c*p.y-s*p.z,s*p.y+c*p.z);
  gl_Position=vec4(p.x/(scale*aspect),p.y/scale,p.z*1.002-.2,p.z);
