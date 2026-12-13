@@ -96,7 +96,7 @@ public:
  scheduleLayers();clock.restart();if(autoDepth||water>0||foliage>0||particleCount||fog>0||cycle)frameTimer.start(16);update();}
  void setDepthMode(int m){depthMode=m;update();}
  bool interacting()const{return dragging;}
- QString diagnostics(){const auto elapsed=fpsClock.restart();if(elapsed>0){fps=frames*1000.0/elapsed;frameMs=frames?double(elapsed)/frames:0;}frames=0;if(paintCount)cpuMs=double(paintNs)/paintCount/1e6;paintCount=0;paintNs=0;return gpuInfo+QString(" | FPS: %1 | Интервал: %2 мс | CPU submit: %3 мс").arg(fps,0,'f',1).arg(frameMs,0,'f',1).arg(cpuMs,0,'f',2);}
+ QString diagnostics(){const auto elapsed=fpsClock.restart();if(elapsed>0){fps=frames*1000.0/elapsed;frameMs=frames?double(elapsed)/frames:0;}frames=0;if(paintCount)cpuMs=double(paintNs)/paintCount/1e6;paintCount=0;paintNs=0;return gpuInfo+QString(" | FPS: %1 | Интервал: %2 мс | CPU submit: %3 мс | %4").arg(fps,0,'f',1).arg(frameMs,0,'f',1).arg(cpuMs,0,'f',2).arg(dragging?"Вращение: 1 сфера":"Обычный режим");}
 protected:
  void initializeGL() override{
   initializeOpenGLFunctions();
@@ -212,7 +212,7 @@ void main(){
   if(!ready){QPainter p(this);p.setPen(Qt::white);p.drawText(rect(),Qt::AlignCenter,"OpenGL shader initialization failed");return;}
   if(changed){texture=makeTexture(pending);pending={};changed=false;}
   for(int i=0;i<3;i++)if(mapChanged[i]){maps[i]=makeTexture(mapImages[i]);mapImages[i]={};mapChanged[i]=false;}
-  if(tilesChanged){
+  if(tilesChanged&&!dragging){
    if(pendingAtlas.isNull()||pendingLookup.isNull()){tileAtlas.reset();tileLookup.reset();}
    else if(!tileAtlas||!tileLookup||tileLookup->width()!=pendingLookup.width()||tileLookup->height()!=pendingLookup.height()){tileAtlas=makeTexture(pendingAtlas);tileLookup=makeTexture(pendingLookup);}
    else{
@@ -222,12 +222,12 @@ void main(){
    }
    lastTileLookup=pendingLookup;lastTileAtlas=pendingAtlas;fullTileUpload=false;pendingAtlas={};pendingLookup={};tilesChanged=false;
   }
-  if(layersChanged){if(layerReady)uploadLayers();pendingLayers={};layersChanged=false;}
+  if(layersChanged&&!dragging){if(layerReady)uploadLayers();pendingLayers={};layersChanged=false;}
   if(!texture)return;
-  bool layered=layerReady&&depthMode==1&&strength>0&&projection==360&&stereo==0&&!gpuLayers.empty()&&cleanBackdrop;
+  bool layered=!dragging&&layerReady&&depthMode==1&&strength>0&&projection==360&&stereo==0&&!gpuLayers.empty()&&cleanBackdrop;
   auto *baseTexture=layered?cleanBackdrop.get():texture.get();
   shader.bind();baseTexture->bind(0);shader.setUniformValue("layerBackdrop",int(layered));shader.setUniformValue("photo",0);shader.setUniformValue("yaw",yaw*.0174532925f);shader.setUniformValue("pitch",pitch*.0174532925f);shader.setUniformValue("scale",std::tan(fov*.00872664625f));shader.setUniformValue("aspect",float(width())/qMax(1,height()));shader.setUniformValue("projection",projection);shader.setUniformValue("stereo",stereo);
-  shader.setUniformValueArray("depthLevels",depthLevels.data(),12,1);shader.setUniformValue("depthMode",depthMode);shader.setUniformValue("strength",strength);shader.setUniformValue("nonlinear",nonlinear);
+  shader.setUniformValueArray("depthLevels",depthLevels.data(),12,1);shader.setUniformValue("depthMode",dragging?0:depthMode);shader.setUniformValue("strength",strength);shader.setUniformValue("nonlinear",nonlinear);
   float time=float(clock.elapsed())/1000.f;shader.setUniformValue("phase",time);
   QVector3D cameraShift=locked||dragging?QVector3D{}:shift;if(!locked&&!dragging&&autoDepth){float phase=time*autoSpeed;float sway=strength*autoAmplitude*rotationGain;cameraShift+=QVector3D(std::sin(phase)*sway*.85f,std::sin(phase*.65f+.4f)*sway*.18f,std::cos(phase)*sway*.2f);}shader.setUniformValue("shift",cameraShift);
   shader.setUniformValue("fogAmount",fog);shader.setUniformValue("fogHeight",fogHeight);shader.setUniformValue("starAmount",stars);shader.setUniformValue("dayEnabled",int(day));shader.setUniformValue("dayPhase",cycle?std::fmod(dayPhase+time/dayCycleSeconds,1.f):dayPhase);shader.setUniformValue("beamAmount",beam);shader.setUniformValue("sunDirection",sunDirection);shader.setUniformValue("waterAmount",water);shader.setUniformValue("foliageAmount",foliage);shader.setUniformValue("waterSpeed",waterSpeed);shader.setUniformValue("foliageSpeed",foliageSpeed);
@@ -247,7 +247,7 @@ void main(){
   }
   if(particleReady&&particleCount>0&&projection==360&&stereo==0){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glEnable(GL_PROGRAM_POINT_SIZE);particleShader.bind();particleShader.setUniformValue("yaw",yaw*.0174532925f);particleShader.setUniformValue("pitch",pitch*.0174532925f);particleShader.setUniformValue("scale",std::tan(fov*.00872664625f));particleShader.setUniformValue("aspect",float(width())/qMax(1,height()));particleShader.setUniformValue("phase",time);particleShader.setUniformValue("speed",particleSpeed);particleShader.setUniformValue("wind",particleWind);particleShader.setUniformValue("opacity",particleOpacity);particleShader.setUniformValue("pixels",float(height()*devicePixelRatioF())/600.f);particleShader.setUniformValue("kind",particleKind);glBindVertexArray(vao);glDrawArrays(GL_POINTS,0,particleCount);glBindVertexArray(0);particleShader.release();glDisable(GL_PROGRAM_POINT_SIZE);glDisable(GL_BLEND);}
  }
- void mousePressEvent(QMouseEvent*e)override{last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;}
+ void mousePressEvent(QMouseEvent*e)override{last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;if(dragging){shift=targetShift=shiftVelocity={};update();}}
  void mouseMoveEvent(QMouseEvent*e)override{
   if(locked)return;
   auto pos=e->position();
@@ -258,7 +258,7 @@ void main(){
   if(dragging&&(e->buttons()&Qt::LeftButton)){shift=targetShift=shiftVelocity={};auto d=pos-last;yaw=std::fmod(yaw-float(d.x())*.18f,360.f);pitch=qBound(-85.f,pitch+float(d.y())*.18f,85.f);update();}last=pos;
  }
  void leaveEvent(QEvent*e)override{targetShift={};if(strength>0)frameTimer.start(16);QOpenGLWidget::leaveEvent(e);}
- void mouseReleaseEvent(QMouseEvent*)override{dragging=false;if(strength>0)frameTimer.start(16);}
+ void mouseReleaseEvent(QMouseEvent*)override{dragging=false;update();if(strength>0)frameTimer.start(16);}
  void wheelEvent(QWheelEvent*e)override{if(!locked){fov=qBound(30.f,fov-e->angleDelta().y()/120.f*5,95.f);update();}}
 };
 
@@ -431,7 +431,7 @@ public:
   music.setAudioOutput(&musicOutput);musicOutput.setVolume(.35f);connect(volume,&QSlider::valueChanged,this,[this](int v){musicOutput.setVolume(v/100.f);});connect(prev,&QPushButton::clicked,this,[this]{playMusic(trackIndex<0?0:trackIndex-1);});connect(next,&QPushButton::clicked,this,[this]{playMusic(trackIndex+1);});connect(musicButton,&QPushButton::clicked,this,[this]{if(music.playbackState()==QMediaPlayer::PlayingState)music.pause();else if(trackIndex<0)playMusic(0);else music.play();});connect(&music,&QMediaPlayer::playbackStateChanged,this,[this](auto state){musicButton->setText(state==QMediaPlayer::PlayingState?"Музыка II":"Музыка ▶");});connect(&music,&QMediaPlayer::mediaStatusChanged,this,[this](auto state){if(state==QMediaPlayer::EndOfMedia)playMusic(trackIndex+1);});connect(&music,&QMediaPlayer::errorOccurred,this,[this](auto,QString message){log("Музыка: "+message);});connect(&audio,&QMediaPlayer::errorOccurred,this,[this](auto,QString message){log("Аудиогид: "+message);});
   setStyleSheet("QMainWindow,QWidget{background:#071824;color:#e0fbff;} QToolBar,QTabWidget::pane{border:1px solid #285569;} QPushButton,QToolButton,QComboBox,QLineEdit{background:#153849;border:1px solid #43849d;border-radius:6px;padding:6px;color:#e0fbff;} QPushButton:hover,QToolButton:hover{background:#23576c;} QPushButton:checked{background:#00a9ce;color:#00141d;} QListWidget{background:#0a202c;border:1px solid #285569;} QListWidget::item:selected{background:#23576c;} QTabBar::tab{background:#153849;padding:9px;} QTabBar::tab:selected{background:#23576c;}");setCentralWidget(root);status=new QLabel;statusBar()->addWidget(status,1);gpuLabel=new QLabel;statusBar()->addPermanentWidget(gpuLabel);connect(&gpuTick,&QTimer::timeout,this,[this]{gpuLabel->setText(sphere->diagnostics());});gpuTick.start(1000);
   audio.setAudioOutput(&output);connect(&cameraTick,&QTimer::timeout,this,[this]{updateCamera();});cameraTick.start(30);advance.setSingleShot(true);connect(&advance,&QTimer::timeout,this,[this]{freeScene(index+1);});connect(&poll,&QTimer::timeout,this,[this]{tick();});connect(&rotate,&QTimer::timeout,this,[this]{if(!sphere->interacting()&&!sphere->locked){sphere->yaw=std::fmod(sphere->yaw+float(rotationSpeed*.03),360.f);sphere->update();}});connect(catalog,&QListWidget::itemDoubleClicked,this,[this](auto *i){openItem(i);});
-  connect(&tileTick,&QTimer::timeout,this,[this]{tiles.view(sphere->yaw,sphere->pitch,sphere->fov,sphere->width(),sphere->height());});tileTick.start(100);
+  connect(&tileTick,&QTimer::timeout,this,[this]{if(!sphere->interacting())tiles.view(sphere->yaw,sphere->pitch,sphere->fov,sphere->width(),sphere->height());});tileTick.start(100);
   connect(&net,&QNetworkAccessManager::sslErrors,this,[this](QNetworkReply *r,const QList<QSslError>& errors){for(const auto &e:errors)log("TLS "+safeUrl(r->url())+": "+e.errorString());});
   log("MiniVR Desktop запущен");QStringList formats;for(const auto &f:QImageReader::supportedImageFormats())formats<<QString::fromLatin1(f);log("Доступные форматы: "+formats.join(", "));if(!formats.contains("webp"))log("ВНИМАНИЕ: отсутствует декодер WebP (Qt Image Formats / imageformats/qwebp.dll)");loadCatalog();loadMusic();
  }
