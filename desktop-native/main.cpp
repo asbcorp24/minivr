@@ -32,9 +32,9 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QImage pendingAtlas,pendingLookup; TileStream::Level tileLevel; bool tilesChanged=false; std::unique_ptr<QOpenGLTexture> tileAtlas,tileLookup;
  std::unique_ptr<QOpenGLTexture> maps[3]; QImage mapImages[3]; bool mapChanged[3]={false,false,false};
  std::array<float,12> depthLevels{};
- QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector2D shift,targetShift; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
+ QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector3D shift,targetShift,shiftVelocity; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
  std::unique_ptr<QOpenGLTexture> makeTexture(QImage im){if(im.isNull())return {};GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(im.width()>max||im.height()>max)im=im.scaled(max,max,Qt::KeepAspectRatio,Qt::SmoothTransformation);auto t=std::make_unique<QOpenGLTexture>(im.convertToFormat(QImage::Format_RGBA8888),QOpenGLTexture::DontGenerateMipMaps);t->setWrapMode(QOpenGLTexture::DirectionS,QOpenGLTexture::Repeat);t->setWrapMode(QOpenGLTexture::DirectionT,QOpenGLTexture::ClampToEdge);t->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);return t;}
- void animate(){if(!dragging)targetShift*=.85f;shift+=(targetShift-shift)*.18f;if(shift.lengthSquared()<.000001f)shift={};if(particleCount>0||fog>0||cycle||(water>0&&maps[1])||(foliage>0&&maps[2])||shift.lengthSquared()>0||targetShift.lengthSquared()>0)update();else{update();frameTimer.stop();}}
+ void animate(){const float dt=.016f,omega=10.f,decay=std::exp(-omega*dt);auto change=shift-targetShift;auto term=shiftVelocity+change*omega;shift=targetShift+(change+term*dt)*decay;shiftVelocity=(shiftVelocity-term*(omega*dt))*decay;if((shift-targetShift).lengthSquared()<.000001f&&shiftVelocity.lengthSquared()<.000001f){shift=targetShift;shiftVelocity={};}if(particleCount>0||fog>0||cycle||(water>0&&maps[1])||(foliage>0&&maps[2])||(shift-targetShift).lengthSquared()>0||shiftVelocity.lengthSquared()>0)update();else{update();frameTimer.stop();}}
  GLuint vao=0; QPointF last;
  QOpenGLShaderProgram particleShader; bool particleReady=false; int particleKind=0,particleCount=0;float particleSpeed=1,particleWind=0,particleOpacity=.8f,fog=0,fogHeight=0,stars=0,dayPhase=.65f,dayCycleSeconds=180,beam=0;bool day=false,cycle=false;QVector3D sunDirection{0,0,1};
 public:
@@ -49,7 +49,7 @@ public:
   int bin=0,sum=histogram[0];for(int i=0;i<12;i++){int target=int((i+.5)*total/12.0);while(bin<255&&sum<target)sum+=histogram[++bin];depthLevels[i]=total?bin/255.f:i/11.f;}
  }
  void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);if(i==0)computeDepthLevels(im);mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull()&&i>0)frameTimer.start(16);update();}
- void resetEffects(){for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;particleCount=particleKind=0;day=cycle=false;shift=targetShift={};dragging=false;frameTimer.stop();update();}
+ void resetEffects(){for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;particleCount=particleKind=0;day=cycle=false;shift=targetShift=shiftVelocity={};dragging=false;frameTimer.stop();update();}
  void effects(QJsonObject fx){auto n=[&](const char*k,double d){auto v=fx.value(k);return v.isString()?v.toString().toDouble():v.toDouble(d);};strength=fx["parallaxEnabled"].toBool()?qBound(0.,n("parallaxStrength",0),100.)/100.:0;nonlinear=fx["parallaxNonlinear"].toBool()?qBound(0.,n("parallaxNonlinearStrength",50),100.)/100.:0;water=fx["parallaxWaterMotion"].toBool()?qBound(0.,n("parallaxWaterStrength",45),100.)/100.:0;foliage=fx["parallaxMicroMotion"].toBool()?qBound(0.,n("parallaxMicroMotionStrength",60),100.)/100.:0;waterSpeed=qBound(.1,n("parallaxWaterSpeed",1),5.);foliageSpeed=qBound(.1,n("parallaxMicroMotionSpeed",1),5.);QStringList kinds={"none","rain","snow","leaves","insects","dust","birds","bubbles"};particleKind=int(qMax<qsizetype>(0,kinds.indexOf(fx["particles"].toString())));if(!particleKind&&fx["fireflies"].toBool())particleKind=4;double density=qBound(0.,n("density",0),100.);if(particleKind==4&&fx["fireflies"].toBool())density=qMax(density,qBound(0.,n("fireflyDensity",40),100.));particleCount=particleKind?int(density*(particleKind==1?8:particleKind==6?.4:4)):0;
  particleSpeed=qBound(.1,n("speed",1),4.);particleWind=qBound(-8.,n("wind",0),8.);particleOpacity=qBound(0.,n("opacity",80),100.)/100.;
  fog=fx["fog"].toBool()?qBound(0.,n("fogDensity",40),100.)/100.:0;fogHeight=qBound(-10.,n("fogHeight",0),10.);
@@ -75,7 +75,7 @@ uniform int hasTiles;uniform vec2 tileDimensions;
 uniform float depthLevels[12];
 uniform float yaw,pitch,scale,aspect,strength,nonlinear,phase,waterAmount,foliageAmount,waterSpeed,foliageSpeed;
 uniform float fogAmount,fogHeight,starAmount,dayPhase,beamAmount;uniform int dayEnabled;uniform vec3 sunDirection;
-uniform vec2 shift;uniform int projection,stereo,depthMode,hasDepth,hasWater,hasFoliage;
+uniform vec3 shift;uniform int projection,stereo,depthMode,hasDepth,hasWater,hasFoliage;
 const float PI=3.14159265359;
 vec2 spherical(vec3 d){d=normalize(d);return vec2(fract(atan(d.x,d.z)/(2.0*PI)+0.5),0.5-asin(clamp(d.y,-1.0,1.0))/PI);}
 vec4 samplePhoto(vec2 q){
@@ -92,7 +92,7 @@ float hash3(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y
 float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(hash3(i),hash3(i+vec3(1,0,0)),f.x),mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x),mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y),f.z);}
 void main(){
  vec3 d=normalize(vec3(uv.x*aspect*scale,uv.y*scale,1.0));float c=cos(pitch),s=sin(pitch);d=vec3(d.x,c*d.y+s*d.z,-s*d.y+c*d.z);float cy=cos(yaw),sy=sin(yaw);d=vec3(cy*d.x+sy*d.z,d.y,-sy*d.x+cy*d.z);
- vec3 origin=vec3(cy*shift.x,shift.y,-sy*shift.x)*strength;
+ vec3 origin=vec3(cy*shift.x,shift.y,-sy*shift.x)*strength+vec3(sy*cos(pitch),sin(pitch),cy*cos(pitch))*shift.z*strength;
  vec3 hit=d;
  if(hasDepth==1&&depthMode!=0&&strength>0.0&&dot(origin,origin)>0.000001){
   if(depthMode==1){float t=radiusAt(d);for(int i=0;i<4;i++)t=radiusAt(origin+d*t);hit=normalize(origin+d*t);}
@@ -152,8 +152,17 @@ void main(){vec2 p=gl_PointCoord*2.0-1.0;float r=length(p);float a=1.0-smoothste
   if(particleReady&&particleCount>0&&projection==360&&stereo==0){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glEnable(GL_PROGRAM_POINT_SIZE);particleShader.bind();particleShader.setUniformValue("yaw",yaw*.0174532925f);particleShader.setUniformValue("pitch",pitch*.0174532925f);particleShader.setUniformValue("scale",std::tan(fov*.00872664625f));particleShader.setUniformValue("aspect",float(width())/qMax(1,height()));particleShader.setUniformValue("phase",time);particleShader.setUniformValue("speed",particleSpeed);particleShader.setUniformValue("wind",particleWind);particleShader.setUniformValue("opacity",particleOpacity);particleShader.setUniformValue("pixels",float(height()*devicePixelRatioF())/600.f);particleShader.setUniformValue("kind",particleKind);glBindVertexArray(vao);glDrawArrays(GL_POINTS,0,particleCount);glBindVertexArray(0);particleShader.release();glDisable(GL_PROGRAM_POINT_SIZE);glDisable(GL_BLEND);}
  }
  void mousePressEvent(QMouseEvent*e)override{last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;}
- void mouseMoveEvent(QMouseEvent*e)override{if(locked||!(e->buttons()&Qt::LeftButton))return;auto d=e->position()-last;last=e->position();yaw=std::fmod(yaw-float(d.x())*.18f,360.f);pitch=qBound(-85.f,pitch+float(d.y())*.18f,85.f);if(depthMode&&strength>0){targetShift=QVector2D(qBound(-1.2f,float(d.x())*.09f,1.2f),qBound(-.8f,float(d.y())*.07f,.8f));frameTimer.start(16);}update();}
- void mouseReleaseEvent(QMouseEvent*)override{dragging=false;targetShift={};if(strength>0)frameTimer.start(16);}
+ void mouseMoveEvent(QMouseEvent*e)override{
+  if(locked)return;
+  auto pos=e->position();
+  if(depthMode&&strength>0&&projection==360&&stereo==0){
+   float x=qBound(-1.f,float(2*pos.x()/qMax(1,width())-1),1.f),y=qBound(-1.f,float(1-2*pos.y()/qMax(1,height())),1.f);
+   targetShift=QVector3D(x*(1-.24f*x*x)*1.35f,y*(1-.24f*y*y)*.81f,y*1.1f);frameTimer.start(16);
+  }
+  if(dragging&&(e->buttons()&Qt::LeftButton)){auto d=pos-last;yaw=std::fmod(yaw-float(d.x())*.18f,360.f);pitch=qBound(-85.f,pitch+float(d.y())*.18f,85.f);update();}last=pos;
+ }
+ void leaveEvent(QEvent*e)override{targetShift={};if(strength>0)frameTimer.start(16);QOpenGLWidget::leaveEvent(e);}
+ void mouseReleaseEvent(QMouseEvent*)override{dragging=false;if(strength>0)frameTimer.start(16);}
  void wheelEvent(QWheelEvent*e)override{if(!locked){fov=qBound(30.f,fov-e->angleDelta().y()/120.f*5,95.f);update();}}
 };
 
@@ -179,18 +188,18 @@ class Window final:public QMainWindow{
   auto key=QString::fromLatin1(QCryptographicHash::hash(u.toEncoded(),QCryptographicHash::Sha256).toHex());
   auto suffix=QFileInfo(u.path()).suffix().toLower();if(!QStringList{"mp3","wav","ogg","opus","m4a","aac","flac","webm"}.contains(suffix))suffix="audio";
   auto file=mediaCacheDir+"/"+key+"."+suffix;
-  if(QFileInfo(file).size()>0){done(QUrl::fromLocalFile(file));return;}
+  if(QFileInfo(file).size()>0){log(QString("[КЕШ] Аудио | %1 | %2 bytes").arg(safeUrl(u)).arg(QFileInfo(file).size()));done(QUrl::fromLocalFile(file));return;}
   QNetworkRequest req(u);req.setTransferTimeout(120000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);req.setAttribute(QNetworkRequest::CacheSaveControlAttribute,false);
   auto *r=net.get(req);auto out=std::make_shared<QSaveFile>(file);bool opened=out->open(QIODevice::WriteOnly);auto ok=std::make_shared<bool>(opened);auto size=std::make_shared<qint64>(0);
   auto consume=[r,out,ok,size]{auto b=r->readAll();*size+=b.size();if(*size>256LL*1024*1024||!*ok||out->write(b)!=b.size()){*ok=false;r->abort();}};
   connect(r,&QNetworkReply::readyRead,this,consume);
-  connect(r,&QNetworkReply::finished,this,[r,out,ok,size,consume,file,u,done]{if(r->bytesAvailable())consume();bool valid=*ok&&*size>0&&r->error()==QNetworkReply::NoError&&r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200;if(valid)valid=out->commit();else out->cancelWriting();r->deleteLater();done(valid?QUrl::fromLocalFile(file):u);});
+  connect(r,&QNetworkReply::finished,this,[this,r,out,ok,size,consume,file,u,done]{if(r->bytesAvailable())consume();bool valid=*ok&&*size>0&&r->error()==QNetworkReply::NoError&&r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200;if(valid)valid=out->commit();else out->cancelWriting();logReply(r,*size);if(!valid)log("[САЙТ] Аудио: прямое воспроизведение без локального файла");r->deleteLater();done(valid?QUrl::fromLocalFile(file):u);});
  }
 
  QDialog *journal=nullptr; QPlainTextEdit *journalText=nullptr;
  void log(QString message){if(journalText)journalText->appendPlainText(QDateTime::currentDateTime().toString("HH:mm:ss.zzz ")+message);}
  QString safeUrl(QUrl u){u.setUserInfo(QString());u.setFragment(QString());u.setQuery(QString());return u.toString();}
- void logReply(QNetworkReply *r,qsizetype bytes){log(QString("HTTP %1 | %2 | %3 bytes | %4 | %5").arg(r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()).arg(safeUrl(r->url())).arg(bytes).arg(r->header(QNetworkRequest::ContentTypeHeader).toString()).arg(r->error()==QNetworkReply::NoError?QString("OK"):r->errorString()));}
+ void logReply(QNetworkReply *r,qsizetype bytes){log(QString("[%6] HTTP %1 | %2 | %3 bytes | %4 | %5").arg(r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()).arg(safeUrl(r->url())).arg(bytes).arg(r->header(QNetworkRequest::ContentTypeHeader).toString()).arg(r->error()==QNetworkReply::NoError?QString("OK"):r->errorString()).arg(r->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool()?"КЕШ":"САЙТ"));}
  void createJournal(){journal=new QDialog(this);journal->setWindowTitle("MiniVR — журнал диагностики");journal->resize(1000,540);auto *l=new QVBoxLayout(journal);journalText=new QPlainTextEdit;journalText->setReadOnly(true);journalText->setMaximumBlockCount(3000);l->addWidget(journalText);auto *row=new QHBoxLayout;l->addLayout(row);auto *copy=new QPushButton("Копировать всё");auto *save=new QPushButton("Сохранить TXT");auto *clear=new QPushButton("Очистить");row->addWidget(copy);row->addWidget(save);row->addWidget(clear);connect(copy,&QPushButton::clicked,this,[this]{QApplication::clipboard()->setText(journalText->toPlainText());});connect(clear,&QPushButton::clicked,journalText,&QPlainTextEdit::clear);connect(save,&QPushButton::clicked,this,[this]{auto p=QFileDialog::getSaveFileName(journal,"Сохранить журнал","minivr-log.txt","Text (*.txt)");if(p.isEmpty())return;QFile f(p);if(!f.open(QIODevice::WriteOnly)||f.write(journalText->toPlainText().toUtf8())<0)QMessageBox::warning(journal,"Журнал","Не удалось сохранить файл");});}
  TileStream tiles{net}; QTimer tileTick;
  QUrl base{"https://vr.specdpo.ru"};
@@ -233,7 +242,7 @@ class Window final:public QMainWindow{
   connect(r,&QNetworkReply::finished,this,[this,r,done]{auto bytes=r->readAll();if(!r->url().path().endsWith("/group-lesson.php")||r->error()!=QNetworkReply::NoError)logReply(r,bytes.size());auto doc=QJsonDocument::fromJson(bytes);auto obj=doc.object();bool ok=r->error()==QNetworkReply::NoError&&doc.isObject();if(!ok){status->setText(obj.value("error").toString(r->errorString()));obj={};}r->deleteLater();done(obj);});
  }
  bool mediaAllowed(QUrl u){return u.scheme()=="https"&&u.host()==base.host()&&u.port(443)==base.port(443)&&u.userInfo().isEmpty();}
- void previews(){while(previewActive<4&&!previewQueue.isEmpty()){auto entry=previewQueue.dequeue();int g=catalogueGeneration;QNetworkRequest req(entry.second);req.setTransferTimeout(15000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);auto *r=net.get(req);++previewActive;connect(r,&QNetworkReply::finished,this,[this,r,g,entry]{--previewActive;if(g==catalogueGeneration&&r->error()==QNetworkReply::NoError&&r->bytesAvailable()<8388608){QImage im;im.loadFromData(r->readAll());if(!im.isNull())for(auto *list:{catalog,tourList})for(int i=0;i<list->count();i++){auto *item=list->item(i);if(item->data(Qt::UserRole+2).toString()==entry.first)item->setIcon(QPixmap::fromImage(im.scaled(180,102,Qt::KeepAspectRatio,Qt::SmoothTransformation)));}}r->deleteLater();previews();});}}
+ void previews(){while(previewActive<4&&!previewQueue.isEmpty()){auto entry=previewQueue.dequeue();int g=catalogueGeneration;QNetworkRequest req(entry.second);req.setTransferTimeout(15000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);auto *r=net.get(req);++previewActive;connect(r,&QNetworkReply::finished,this,[this,r,g,entry]{--previewActive;logReply(r,r->bytesAvailable());if(g==catalogueGeneration&&r->error()==QNetworkReply::NoError&&r->bytesAvailable()<8388608){QImage im;im.loadFromData(r->readAll());if(!im.isNull())for(auto *list:{catalog,tourList})for(int i=0;i<list->count();i++){auto *item=list->item(i);if(item->data(Qt::UserRole+2).toString()==entry.first)item->setIcon(QPixmap::fromImage(im.scaled(180,102,Qt::KeepAspectRatio,Qt::SmoothTransformation)));}}r->deleteLater();previews();});}}
  void filterCatalog(){auto q=search->text();for(auto *list:{catalog,tourList})for(int i=0;i<list->count();i++)list->item(i)->setHidden(!list->item(i)->text().contains(q,Qt::CaseInsensitive));}
  void loadMusic(){request("/api/mobile.php?action=music",[this](QJsonObject o){tracks=o["tracks"].toArray();musicTitle->setText(tracks.isEmpty()?"Нет музыки":"Выберите воспроизведение");});}
  void playMusic(int i){if(tracks.isEmpty())return;int count=int(tracks.size());i=(i%count+count)%count;auto t=tracks.at(i).toObject();auto u=url(t["file_path"].toString());if(!mediaAllowed(u)){log("Недопустимый адрес музыки");return;}trackIndex=i;musicTitle->setText(t["title"].toString()+" — "+t["artist"].toString());auto serial=++mediaSerial;music.stop();cachedAudio(u,[this,serial](QUrl local){if(serial!=mediaSerial)return;music.setSource(local);music.play();});}
