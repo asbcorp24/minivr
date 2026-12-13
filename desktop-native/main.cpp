@@ -16,6 +16,8 @@
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <cmath>
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <functional>
 
@@ -25,6 +27,7 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QImage pending; bool changed=false,ready=false;
  QImage pendingAtlas,pendingLookup; TileStream::Level tileLevel; bool tilesChanged=false; std::unique_ptr<QOpenGLTexture> tileAtlas,tileLookup;
  std::unique_ptr<QOpenGLTexture> maps[3]; QImage mapImages[3]; bool mapChanged[3]={false,false,false};
+ std::array<float,12> depthLevels{};
  QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector2D shift,targetShift; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
  std::unique_ptr<QOpenGLTexture> makeTexture(QImage im){if(im.isNull())return {};GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(im.width()>max||im.height()>max)im=im.scaled(max,max,Qt::KeepAspectRatio,Qt::SmoothTransformation);auto t=std::make_unique<QOpenGLTexture>(im.convertToFormat(QImage::Format_RGBA8888),QOpenGLTexture::DontGenerateMipMaps);t->setWrapMode(QOpenGLTexture::DirectionS,QOpenGLTexture::Repeat);t->setWrapMode(QOpenGLTexture::DirectionT,QOpenGLTexture::ClampToEdge);t->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);return t;}
  void animate(){if(!dragging)targetShift*=.85f;shift+=(targetShift-shift)*.18f;if(shift.lengthSquared()<.000001f)shift={};if(particleCount>0||fog>0||cycle||(water>0&&maps[1])||(foliage>0&&maps[2])||shift.lengthSquared()>0||targetShift.lengthSquared()>0)update();else{update();frameTimer.stop();}}
@@ -36,7 +39,12 @@ public:
  ~Sphere(){if(context()){makeCurrent();texture.reset();tileAtlas.reset();tileLookup.reset();for(auto &m:maps)m.reset();if(vao)glDeleteVertexArrays(1,&vao);doneCurrent();}}
  void tiles(QImage atlas,QImage lookup,TileStream::Level l={}){pendingAtlas=std::move(atlas);pendingLookup=std::move(lookup);tileLevel=l;tilesChanged=true;update();}
  void image(QImage im){pending=std::move(im);changed=true;update();}
- void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull()&&i>0)frameTimer.start(16);update();}
+ void computeDepthLevels(const QImage &im){
+  std::array<int,256> histogram{};auto gray=im.convertToFormat(QImage::Format_Grayscale8);int total=0;
+  for(int y=0;y<gray.height();y+=2){const auto *line=gray.constScanLine(y);for(int x=0;x<gray.width();x+=2){++histogram[line[x]];++total;}}
+  int bin=0,sum=histogram[0];for(int i=0;i<12;i++){int target=int((i+.5)*total/12.0);while(bin<255&&sum<target)sum+=histogram[++bin];depthLevels[i]=total?bin/255.f:i/11.f;}
+ }
+ void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);if(i==0)computeDepthLevels(im);mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull()&&i>0)frameTimer.start(16);update();}
  void resetEffects(){for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;particleCount=particleKind=0;day=cycle=false;shift=targetShift={};dragging=false;frameTimer.stop();update();}
  void effects(QJsonObject fx){auto n=[&](const char*k,double d){auto v=fx.value(k);return v.isString()?v.toString().toDouble():v.toDouble(d);};strength=fx["parallaxEnabled"].toBool()?qBound(0.,n("parallaxStrength",0),100.)/100.:0;nonlinear=fx["parallaxNonlinear"].toBool()?qBound(0.,n("parallaxNonlinearStrength",50),100.)/100.:0;water=fx["parallaxWaterMotion"].toBool()?qBound(0.,n("parallaxWaterStrength",45),100.)/100.:0;foliage=fx["parallaxMicroMotion"].toBool()?qBound(0.,n("parallaxMicroMotionStrength",60),100.)/100.:0;waterSpeed=qBound(.1,n("parallaxWaterSpeed",1),5.);foliageSpeed=qBound(.1,n("parallaxMicroMotionSpeed",1),5.);QStringList kinds={"none","rain","snow","leaves","insects","dust","birds","bubbles"};particleKind=int(qMax<qsizetype>(0,kinds.indexOf(fx["particles"].toString())));if(!particleKind&&fx["fireflies"].toBool())particleKind=4;double density=qBound(0.,n("density",0),100.);if(particleKind==4&&fx["fireflies"].toBool())density=qMax(density,qBound(0.,n("fireflyDensity",40),100.));particleCount=particleKind?int(density*(particleKind==1?8:particleKind==6?.4:4)):0;
  particleSpeed=qBound(.1,n("speed",1),4.);particleWind=qBound(-8.,n("wind",0),8.);particleOpacity=qBound(0.,n("opacity",80),100.)/100.;
@@ -60,6 +68,7 @@ void main(){vec2 p=vec2((gl_VertexID==1)?3.0:-1.0,(gl_VertexID==2)?3.0:-1.0);uv=
 in vec2 uv;out vec4 color;
 uniform sampler2D photo,depthMap,waterMap,foliageMap,tileAtlas,tileLookup;
 uniform int hasTiles;uniform vec2 tileDimensions;
+uniform float depthLevels[12];
 uniform float yaw,pitch,scale,aspect,strength,nonlinear,phase,waterAmount,foliageAmount,waterSpeed,foliageSpeed;
 uniform float fogAmount,fogHeight,starAmount,dayPhase,beamAmount;uniform int dayEnabled;uniform vec3 sunDirection;
 uniform vec2 shift;uniform int projection,stereo,depthMode,hasDepth,hasWater,hasFoliage;
@@ -74,7 +83,7 @@ vec4 samplePhoto(vec2 q){
  vec2 edge=min(local,extent-local);float weight=smoothstep(0.0,2.0,min(edge.x,edge.y));
  return mix(base,texture(tileAtlas,(slot*512.0+local)/4096.0),weight);
 }
-float radiusAt(vec3 d){vec2 q=spherical(d);float v=texture(depthMap,q).r;v=mix(.5,v,clamp(sin(PI*q.y)*8.0,0.0,1.0));v=mix(v,pow(v,2.2),nonlinear);if(depthMode==1)v=floor(v*11.0+0.5)/11.0;return mix(26.0,1.0/(1.0/58.0+(1.0/8.0-1.0/58.0)*v),min(1.0,strength*1.55));}
+float radiusAt(vec3 d){vec2 q=spherical(d);float v=texture(depthMap,q).r;v=mix(.5,v,clamp(sin(PI*q.y)*8.0,0.0,1.0));if(depthMode==1){float best=depthLevels[0];for(int i=1;i<12;i++)if(abs(v-depthLevels[i])<abs(v-best))best=depthLevels[i];v=best;}v=mix(v,pow(v,2.2),nonlinear);return mix(26.0,1.0/(1.0/58.0+(1.0/8.0-1.0/58.0)*v),min(1.0,strength*1.55));}
 float hash3(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
 float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(hash3(i),hash3(i+vec3(1,0,0)),f.x),mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x),mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y),f.z);}
 void main(){
@@ -129,7 +138,7 @@ void main(){vec2 p=gl_PointCoord*2.0-1.0;float r=length(p);float a=1.0-smoothste
   if(tilesChanged){tileAtlas=makeTexture(pendingAtlas);tileLookup=makeTexture(pendingLookup);pendingAtlas={};pendingLookup={};tilesChanged=false;}
   if(!texture)return;
   shader.bind();texture->bind(0);shader.setUniformValue("photo",0);shader.setUniformValue("yaw",yaw*.0174532925f);shader.setUniformValue("pitch",pitch*.0174532925f);shader.setUniformValue("scale",std::tan(fov*.00872664625f));shader.setUniformValue("aspect",float(width())/qMax(1,height()));shader.setUniformValue("projection",projection);shader.setUniformValue("stereo",stereo);
-  shader.setUniformValue("depthMode",depthMode);shader.setUniformValue("strength",strength);shader.setUniformValue("nonlinear",nonlinear);shader.setUniformValue("shift",shift);
+  shader.setUniformValueArray("depthLevels",depthLevels.data(),12,1);shader.setUniformValue("depthMode",depthMode);shader.setUniformValue("strength",strength);shader.setUniformValue("nonlinear",nonlinear);shader.setUniformValue("shift",shift);
   float time=float(clock.elapsed())/1000.f;shader.setUniformValue("phase",time);
   shader.setUniformValue("fogAmount",fog);shader.setUniformValue("fogHeight",fogHeight);shader.setUniformValue("starAmount",stars);shader.setUniformValue("dayEnabled",int(day));shader.setUniformValue("dayPhase",cycle?std::fmod(dayPhase+time/dayCycleSeconds,1.f):dayPhase);shader.setUniformValue("beamAmount",beam);shader.setUniformValue("sunDirection",sunDirection);shader.setUniformValue("waterAmount",water);shader.setUniformValue("foliageAmount",foliage);shader.setUniformValue("waterSpeed",waterSpeed);shader.setUniformValue("foliageSpeed",foliageSpeed);
   const char* names[]={"depthMap","waterMap","foliageMap"};const char* flags[]={"hasDepth","hasWater","hasFoliage"};
@@ -153,7 +162,23 @@ class Window final:public QMainWindow{
  void createJournal(){journal=new QDialog(this);journal->setWindowTitle("MiniVR — журнал диагностики");journal->resize(1000,540);auto *l=new QVBoxLayout(journal);journalText=new QPlainTextEdit;journalText->setReadOnly(true);journalText->setMaximumBlockCount(3000);l->addWidget(journalText);auto *row=new QHBoxLayout;l->addLayout(row);auto *copy=new QPushButton("Копировать всё");auto *save=new QPushButton("Сохранить TXT");auto *clear=new QPushButton("Очистить");row->addWidget(copy);row->addWidget(save);row->addWidget(clear);connect(copy,&QPushButton::clicked,this,[this]{QApplication::clipboard()->setText(journalText->toPlainText());});connect(clear,&QPushButton::clicked,journalText,&QPlainTextEdit::clear);connect(save,&QPushButton::clicked,this,[this]{auto p=QFileDialog::getSaveFileName(journal,"Сохранить журнал","minivr-log.txt","Text (*.txt)");if(p.isEmpty())return;QFile f(p);if(!f.open(QIODevice::WriteOnly)||f.write(journalText->toPlainText().toUtf8())<0)QMessageBox::warning(journal,"Журнал","Не удалось сохранить файл");});}
  TileStream tiles{net}; QTimer tileTick;
  QUrl base{"https://vr.specdpo.ru"};
- Sphere *sphere; QListWidget *catalog,*tourList,*sceneList; QTabWidget *library; QLineEdit *search; QLabel *sceneTitle,*musicTitle; QPushButton *guideButton,*musicButton,*autoButton; QSlider *guideSeek; QAudioOutput musicOutput; QMediaPlayer music; QJsonArray tracks; int trackIndex=-1; bool guideEnabled=true,autoTour=false; QJsonObject activeScene; QJsonArray cameraKeys; QTimer cameraTick; int catalogueGeneration=0; QQueue<QPair<QString,QUrl>> previewQueue; int previewActive=0; QComboBox *groups,*tours; QLabel *status;
+ Sphere *sphere; QListWidget *catalog,*tourList,*sceneList; QTabWidget *library; QLineEdit *search; QLabel *sceneTitle,*musicTitle; QPushButton *guideButton,*musicButton,*autoButton; QSlider *guideSeek; QAudioOutput musicOutput; QMediaPlayer music; QJsonArray tracks; int trackIndex=-1; bool guideEnabled=true,autoTour=false; QJsonObject activeScene; QJsonArray cameraKeys; QTimer cameraTick; struct CameraFrame{double time,yaw,pitch,fov;}; QList<CameraFrame> cameraTrack; CameraFrame lastCamera{}; bool cameraApplied=false;
+ void prepareCamera(QJsonObject p){
+  cameraTrack.clear();cameraApplied=false;
+  for(auto v:p["camera_keyframes"].toArray()){auto o=v.toObject();if(!o["time"].isDouble()||!o["yaw"].isDouble()||!o["pitch"].isDouble()||!o["fov"].isDouble())continue;CameraFrame f{o["time"].toDouble(),o["yaw"].toDouble(),o["pitch"].toDouble(),o["fov"].toDouble()};if(f.time>=0&&f.time<=86400&&std::abs(f.yaw)<=180&&std::abs(f.pitch)<=85&&f.fov>=30&&f.fov<=95)cameraTrack.append(f);}
+  std::stable_sort(cameraTrack.begin(),cameraTrack.end(),[](auto a,auto b){return a.time<b.time;});
+  if(!cameraTrack.isEmpty()&&cameraTrack.first().time>0)cameraTrack.prepend({0,real(p["start_yaw"]),real(p["start_pitch"]),qBound(30.,real(p["start_fov"],75),95.)});
+ }
+ static double angleDelta(double a,double b){return std::remainder(b-a,360.);}
+ void updateCamera(){
+  if(cameraTrack.isEmpty()||audio.playbackState()!=QMediaPlayer::PlayingState||!guideEnabled||output.isMuted()||sphere->locked){cameraApplied=false;return;}
+  double t=audio.position()/1000.;CameraFrame a=cameraTrack.first(),b=a;
+  for(auto f:cameraTrack){b=f;if(f.time>t)break;a=f;}
+  double u=b.time>a.time?qBound(0.,(t-a.time)/(b.time-a.time),1.):0.;u=u*u*(3-2*u);
+  CameraFrame next{t,a.yaw+angleDelta(a.yaw,b.yaw)*u,a.pitch+(b.pitch-a.pitch)*u,a.fov+(b.fov-a.fov)*u};
+  if(!cameraApplied){lastCamera=next;cameraApplied=true;return;}
+  sphere->yaw=std::remainder(sphere->yaw+angleDelta(lastCamera.yaw,next.yaw),360.);sphere->pitch=qBound(-85.f,float(sphere->pitch+next.pitch-lastCamera.pitch),85.f);sphere->fov=qBound(30.f,float(sphere->fov+next.fov-lastCamera.fov),95.f);lastCamera=next;sphere->update();
+ } int catalogueGeneration=0; QQueue<QPair<QString,QUrl>> previewQueue; int previewActive=0; QComboBox *groups,*tours; QLabel *status;
  QWidget *teacher; QTimer poll,advance,rotate,gpuTick; QLabel *gpuLabel=nullptr; QList<QWidget*> hiddenForFullscreen; bool immersive=false,wasMaximized=false;
  void toggleImmersive(){
   if(immersive){immersive=false;for(auto *w:hiddenForFullscreen)w->show();hiddenForFullscreen.clear();if(wasMaximized)showMaximized();else showNormal();return;}
@@ -190,7 +215,7 @@ class Window final:public QMainWindow{
  }
  void showScene(QJsonObject p,QString key){
   if(key==currentKey)return;currentKey=key;int g=++generation;
-  sphere->image(QImage());sphere->resetEffects();tiles.reset();sphere->tiles({},{});audio.stop();audio.setSource(QUrl());activeScene=p;sceneTitle->setText(p["title"].toString());cameraKeys=p["camera_keyframes"].toArray();guideButton->setEnabled(false);guideSeek->setValue(0);
+  sphere->image(QImage());sphere->resetEffects();tiles.reset();sphere->tiles({},{});audio.stop();audio.setSource(QUrl());activeScene=p;sceneTitle->setText(p["title"].toString());cameraKeys=p["camera_keyframes"].toArray();prepareCamera(p);guideButton->setEnabled(false);guideSeek->setValue(0);
   sphere->yaw=real(p["start_yaw"]);sphere->pitch=real(p["start_pitch"]);sphere->fov=qBound(30.,real(p["start_fov"],75),95.);
   sphere->projection=p["projection"].toString()=="180"?180:360;auto st=p["stereo"].toString();sphere->stereo=st=="sbs"?1:st=="tb"?2:0;
   log("Сцена: "+p["title"].toString());auto u=url(p["image"].toString());if(p["image"].toString().isEmpty()||u.scheme()!="https"||u.host()!=base.host()||u.port(443)!=base.port(443)){log("Недопустимый адрес изображения: "+safeUrl(u));status->setText("Недопустимый адрес изображения");return;}
@@ -267,7 +292,7 @@ public:
   auto *musicRow=new QHBoxLayout;right->addLayout(musicRow);auto *prev=new QPushButton("◀");musicButton=new QPushButton("Музыка ▶");auto *next=new QPushButton("▶▶");musicTitle=new QLabel("Музыка");auto *volume=new QSlider(Qt::Horizontal);volume->setRange(0,100);volume->setValue(35);volume->setMaximumWidth(110);musicRow->addWidget(prev);musicRow->addWidget(musicButton);musicRow->addWidget(next);musicRow->addWidget(musicTitle,1);musicRow->addWidget(new QLabel("Громкость"));musicRow->addWidget(volume);
   music.setAudioOutput(&musicOutput);musicOutput.setVolume(.35f);connect(volume,&QSlider::valueChanged,this,[this](int v){musicOutput.setVolume(v/100.f);});connect(prev,&QPushButton::clicked,this,[this]{playMusic(trackIndex<0?0:trackIndex-1);});connect(next,&QPushButton::clicked,this,[this]{playMusic(trackIndex+1);});connect(musicButton,&QPushButton::clicked,this,[this]{if(music.playbackState()==QMediaPlayer::PlayingState)music.pause();else if(trackIndex<0)playMusic(0);else music.play();});connect(&music,&QMediaPlayer::playbackStateChanged,this,[this](auto state){musicButton->setText(state==QMediaPlayer::PlayingState?"Музыка II":"Музыка ▶");});connect(&music,&QMediaPlayer::mediaStatusChanged,this,[this](auto state){if(state==QMediaPlayer::EndOfMedia)playMusic(trackIndex+1);});connect(&music,&QMediaPlayer::errorOccurred,this,[this](auto,QString message){log("Музыка: "+message);});connect(&audio,&QMediaPlayer::errorOccurred,this,[this](auto,QString message){log("Аудиогид: "+message);});
   setStyleSheet("QMainWindow,QWidget{background:#071824;color:#e0fbff;} QToolBar,QTabWidget::pane{border:1px solid #285569;} QPushButton,QToolButton,QComboBox,QLineEdit{background:#153849;border:1px solid #43849d;border-radius:6px;padding:6px;color:#e0fbff;} QPushButton:hover,QToolButton:hover{background:#23576c;} QPushButton:checked{background:#00a9ce;color:#00141d;} QListWidget{background:#0a202c;border:1px solid #285569;} QListWidget::item:selected{background:#23576c;} QTabBar::tab{background:#153849;padding:9px;} QTabBar::tab:selected{background:#23576c;}");setCentralWidget(root);status=new QLabel;statusBar()->addWidget(status,1);gpuLabel=new QLabel;statusBar()->addPermanentWidget(gpuLabel);connect(&gpuTick,&QTimer::timeout,this,[this]{gpuLabel->setText(sphere->diagnostics());});gpuTick.start(1000);
-  audio.setAudioOutput(&output);advance.setSingleShot(true);connect(&advance,&QTimer::timeout,this,[this]{freeScene(index+1);});connect(&poll,&QTimer::timeout,this,[this]{tick();});connect(&rotate,&QTimer::timeout,this,[this]{if(!sphere->interacting()&&!sphere->locked){sphere->yaw=std::fmod(sphere->yaw+float(rotationSpeed*.03),360.f);sphere->update();}});connect(catalog,&QListWidget::itemDoubleClicked,this,[this](auto *i){openItem(i);});
+  audio.setAudioOutput(&output);connect(&cameraTick,&QTimer::timeout,this,[this]{updateCamera();});cameraTick.start(30);advance.setSingleShot(true);connect(&advance,&QTimer::timeout,this,[this]{freeScene(index+1);});connect(&poll,&QTimer::timeout,this,[this]{tick();});connect(&rotate,&QTimer::timeout,this,[this]{if(!sphere->interacting()&&!sphere->locked){sphere->yaw=std::fmod(sphere->yaw+float(rotationSpeed*.03),360.f);sphere->update();}});connect(catalog,&QListWidget::itemDoubleClicked,this,[this](auto *i){openItem(i);});
   connect(&tileTick,&QTimer::timeout,this,[this]{tiles.view(sphere->yaw,sphere->pitch,sphere->fov,sphere->width(),sphere->height());});tileTick.start(100);
   connect(&net,&QNetworkAccessManager::sslErrors,this,[this](QNetworkReply *r,const QList<QSslError>& errors){for(const auto &e:errors)log("TLS "+safeUrl(r->url())+": "+e.errorString());});
   log("MiniVR Desktop запущен");QStringList formats;for(const auto &f:QImageReader::supportedImageFormats())formats<<QString::fromLatin1(f);log("Доступные форматы: "+formats.join(", "));if(!formats.contains("webp"))log("ВНИМАНИЕ: отсутствует декодер WebP (Qt Image Formats / imageformats/qwebp.dll)");loadCatalog();loadMusic();
