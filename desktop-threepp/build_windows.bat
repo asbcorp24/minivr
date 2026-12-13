@@ -12,7 +12,16 @@ if not exist "%VSWHERE%" (
  goto fail
 )
 set "VSROOT="
-for /f "usebackq delims=" %%V in (`"%VSWHERE%" -latest -products * -version "[17.0,18.0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%V"
+rem Run vswhere directly; avoid nested cmd.exe quote parsing in FOR /F.
+set "VSRESULT=%TEMP%\minivr-vswhere-%RANDOM%-%RANDOM%.txt"
+"%VSWHERE%" -latest -products * -version "[17.0,18.0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > "%VSRESULT%"
+if errorlevel 1 (
+ del "%VSRESULT%" 2>nul
+ echo vswhere failed.
+ goto fail
+)
+set /p "VSROOT="<"%VSRESULT%"
+del "%VSRESULT%" 2>nul
 if not defined VSROOT (
  echo Visual Studio 2022 C++ tools not found. Install Desktop development with C++.
  goto fail
