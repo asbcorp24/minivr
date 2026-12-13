@@ -10,6 +10,8 @@
 #include <array>
 #include <cstring>
 #include "layer-depth.h"
+#include "tile-stream.h"
+#include <deque>
 namespace MiniThree {
 using namespace threepp;
 struct Frame {
@@ -46,8 +48,16 @@ class Backend {
  std::vector<Layer> layers;
  std::shared_ptr<DataTexture> photo,backdrop,dummy,atlas,lookup;
  std::array<std::shared_ptr<DataTexture>,3> maps;
- QImage pendingAtlas,pendingLookup,lastAtlas,lastLookup;
- bool tileDirty=false,fullTile=false,hasPhoto=false;
+ QImage tileTable;
+ std::array<QPoint,64> tileSlots;
+ std::deque<TileStream::Patch> tileQueue;
+ bool atlasAllocated=false,hasPhoto=false;
+ LayerDepth::Prepared layerQueue;
+ int nextLayer=0;
+ bool layerBuilding=false;
+ double tileUploadMs=0,layerUploadMs=0;
+ int uploadedTiles=0;
+ bool preferLayerNext=false;
  GLuint readFbo=0;
  void common(RawShaderMaterial& m,const Frame& f,int w,int h){
   uniform(m,"yaw",f.yaw*.0174532925f);uniform(m,"pitch",f.pitch*.0174532925f);uniform(m,"scale",std::tan(f.fov*.00872664625f));uniform(m,"aspect",float(w)/h);uniform(m,"shift",vec(f.shift));uniform(m,"phase",f.phase);
@@ -55,29 +65,29 @@ class Backend {
   uniform(m,"fogAmount",f.fog);uniform(m,"fogHeight",f.fogHeight);uniform(m,"starAmount",f.stars);uniform(m,"dayEnabled",f.day);uniform(m,"dayPhase",f.dayPhase);uniform(m,"beamAmount",f.beam);uniform(m,"sunDirection",vec(f.sun));
   uniform(m,"waterMap",static_cast<Texture*>(maps[1]?maps[1].get():dummy.get()));uniform(m,"foliageMap",static_cast<Texture*>(maps[2]?maps[2].get():dummy.get()));
   uniform(m,"hasWater",int(maps[1]&&f.water>0&&f.projection==360&&f.stereo==0));uniform(m,"hasFoliage",int(maps[2]&&f.foliage>0&&f.projection==360&&f.stereo==0));
-  uniform(m,"tileAtlas",static_cast<Texture*>(atlas?atlas.get():dummy.get()));uniform(m,"tileLookup",static_cast<Texture*>(lookup?lookup.get():dummy.get()));uniform(m,"tileDimensions",Vector2(float(f.tileW),float(f.tileH)));uniform(m,"hasTiles",int(atlas&&lookup&&f.tileW>0&&f.tileH>0));
+  uniform(m,"tileAtlas",static_cast<Texture*>(atlas?atlas.get():dummy.get()));uniform(m,"tileLookup",static_cast<Texture*>(lookup?lookup.get():dummy.get()));uniform(m,"tileDimensions",Vector2(float(f.tileW),float(f.tileH)));uniform(m,"hasTiles",int(atlas&&lookup&&atlasAllocated&&f.tileW>0&&f.tileH>0));
   m.uniformsNeedUpdate=true;
  }
  void uploadTiles(QOpenGLFunctions_3_3_Core& gl){
-  if(!tileDirty)return;tileDirty=false;
-  if(pendingAtlas.isNull()||pendingLookup.isNull()){atlas.reset();lookup.reset();lastAtlas={};lastLookup={};return;}
-  auto aid=atlas?renderer->getGlTextureId(*atlas):std::nullopt;
-  auto lid=lookup?renderer->getGlTextureId(*lookup):std::nullopt;
-  if(!aid||!lid||lastLookup.size()!=pendingLookup.size()){
-   atlas=texture(pendingAtlas);lookup=texture(pendingLookup,true);
-  }else{
-   auto table=pendingLookup.convertToFormat(QImage::Format_RGBA8888);
-   gl.glActiveTexture(GL_TEXTURE0);gl.glPixelStorei(GL_UNPACK_ALIGNMENT,1);gl.glBindTexture(GL_TEXTURE_2D,*aid);
-   for(int y=0;y<table.height();++y)for(int x=0;x<table.width();++x){
-    auto loc=table.pixelColor(x,y);if(!loc.alpha())continue;int sx=loc.red()*512,sy=loc.green()*512;if(sx+512>pendingAtlas.width()||sy+512>pendingAtlas.height())continue;
-    bool same=!fullTile&&!lastAtlas.isNull()&&lastLookup.pixelColor(x,y)==loc;
-    if(same)for(int row=0;row<512;++row)if(std::memcmp(pendingAtlas.constScanLine(sy+row)+sx*4,lastAtlas.constScanLine(sy+row)+sx*4,512*4)!=0){same=false;break;}
-    if(!same){auto patch=pendingAtlas.copy(sx,sy,512,512).convertToFormat(QImage::Format_RGBA8888);gl.glTexSubImage2D(GL_TEXTURE_2D,0,sx,sy,512,512,GL_RGBA,GL_UNSIGNED_BYTE,patch.constBits());}
-   }
-   gl.glBindTexture(GL_TEXTURE_2D,*lid);gl.glTexSubImage2D(GL_TEXTURE_2D,0,0,0,table.width(),table.height(),GL_RGBA,GL_UNSIGNED_BYTE,table.constBits());gl.glBindTexture(GL_TEXTURE_2D,0);
+  QElapsedTimer t;t.start();uploadedTiles=0;
+  if(!atlas||!lookup||tileTable.isNull()||tileQueue.empty()){tileUploadMs=0;return;}
+  auto aid=renderer->getGlTextureId(*atlas),lid=renderer->getGlTextureId(*lookup);
+  if(!aid||!lid){tileUploadMs=0;return;} // renderer creates texture objects on first use
+  gl.glActiveTexture(GL_TEXTURE0);gl.glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+  gl.glBindTexture(GL_TEXTURE_2D,*aid);
+  if(!atlasAllocated){gl.glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,4096,4096,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);atlasAllocated=true;}
+  while(!tileQueue.empty()&&uploadedTiles<2&&(uploadedTiles==0||t.nsecsElapsed()<2000000)){
+   auto p=std::move(tileQueue.front());tileQueue.pop_front();
+   if(p.slot<0||p.slot>=64||!tileTable.rect().contains(p.x,p.y)||p.image.isNull())continue;
+   auto prev=tileSlots[p.slot];if(tileTable.rect().contains(prev))tileTable.setPixelColor(prev,Qt::transparent);
+   auto im=p.image.convertToFormat(QImage::Format_RGBA8888);
+   gl.glTexSubImage2D(GL_TEXTURE_2D,0,(p.slot%8)*512,(p.slot/8)*512,im.width(),im.height(),GL_RGBA,GL_UNSIGNED_BYTE,im.constBits());
+   tileSlots[p.slot]=QPoint(p.x,p.y);tileTable.setPixelColor(p.x,p.y,QColor(p.slot%8,p.slot/8,0,255));++uploadedTiles;
   }
-  lastAtlas=pendingAtlas;lastLookup=pendingLookup;pendingAtlas={};pendingLookup={};fullTile=false;
+  gl.glBindTexture(GL_TEXTURE_2D,*lid);gl.glTexSubImage2D(GL_TEXTURE_2D,0,0,0,tileTable.width(),tileTable.height(),GL_RGBA,GL_UNSIGNED_BYTE,tileTable.constBits());gl.glBindTexture(GL_TEXTURE_2D,0);
+  tileUploadMs=t.nsecsElapsed()/1e6;
  }
+
 public:
  Backend(){scene.add(group);}
  void initialize(int w,int h){
@@ -91,23 +101,40 @@ public:
  }
  void setImage(QImage im){hasPhoto=!im.isNull();photo=hasPhoto?texture(im):nullptr;}
  void setMap(int i,QImage im){if(i>=0&&i<3)maps[i]=im.isNull()?nullptr:texture(im);}
- void setTiles(QImage a,QImage l,bool full){pendingAtlas=std::move(a);pendingLookup=std::move(l);tileDirty=true;fullTile=fullTile||full;}
- void setLayers(const LayerDepth::Prepared& p){
+ void resetTiles(TileStream::Level l){
+  tileQueue.clear();tileSlots.fill(QPoint(-1,-1));lookup.reset();tileTable={};
+  if(l.cols>0&&l.rows>0){tileTable=QImage(l.cols,l.rows,QImage::Format_RGBA8888);tileTable.fill(Qt::transparent);if(!atlas){atlas=texture({});atlasAllocated=false;}lookup=texture(tileTable,true);}
+  else{atlas.reset();atlasAllocated=false;}
+ }
+ void pushTile(TileStream::Patch p){for(auto it=tileQueue.begin();it!=tileQueue.end();++it)if(it->slot==p.slot){tileQueue.erase(it);break;}tileQueue.push_back(std::move(p));}
+ bool hasImage()const{return hasPhoto;}
+ bool workPending()const{return !tileQueue.empty()||layerBuilding;}
+ double lastTileMs()const{return tileUploadMs;}
+ double lastLayerMs()const{return layerUploadMs;}
+ int lastTileCount()const{return uploadedTiles;}
+ int layerCount()const{return int(layers.size());}
+ void setLayers(LayerDepth::Prepared p){
   scene.remove(*group);group=Group::create();scene.add(group);layers.clear();backdrop.reset();
-  if(p.layers.isEmpty())return;backdrop=texture(p.backdrop);
-  int order=0;for(auto &l:p.layers){
-   auto g=BufferGeometry::create();std::vector<float> pos,uv;pos.reserve(l.vertices.size()/5*3);uv.reserve(l.vertices.size()/5*2);
-   for(qsizetype i=0;i<l.vertices.size();i+=5){pos.insert(pos.end(),{l.vertices[i],l.vertices[i+1],l.vertices[i+2]});uv.insert(uv.end(),{l.vertices[i+3],l.vertices[i+4]});}
-   g->setAttribute("position",FloatBufferAttribute::create(std::move(pos),3));g->setAttribute("texCoord",FloatBufferAttribute::create(std::move(uv),2));
-   // ThreePP uses position to determine vertex count; indexed draws use the index count.
-   g->setIndex(std::vector<unsigned int>(p.indices.begin(),p.indices.end()));
-   auto m=material(MiniShaders::layerVertex,MiniShaders::layerFragment,true);auto obj=Mesh::create(g,m);obj->frustumCulled=false;obj->renderOrder=order++;group->add(obj);layers.push_back({m,texture(l.image),texture(l.fillMask)});
-  }
+  layerQueue=std::move(p);nextLayer=0;layerBuilding=!layerQueue.layers.isEmpty();
+ }
+ void stageLayer(){
+  if(!layerBuilding)return;
+  if(nextLayer==0)backdrop=texture(layerQueue.backdrop);
+  auto &l=layerQueue.layers[nextLayer];
+  auto g=BufferGeometry::create();std::vector<float> pos,uv;pos.reserve(l.vertices.size()/5*3);uv.reserve(l.vertices.size()/5*2);
+  for(qsizetype i=0;i<l.vertices.size();i+=5){pos.insert(pos.end(),{l.vertices[i],l.vertices[i+1],l.vertices[i+2]});uv.insert(uv.end(),{l.vertices[i+3],l.vertices[i+4]});}
+  g->setAttribute("position",FloatBufferAttribute::create(std::move(pos),3));g->setAttribute("texCoord",FloatBufferAttribute::create(std::move(uv),2));
+  g->setIndex(std::vector<unsigned int>(layerQueue.indices.begin(),layerQueue.indices.end()));
+  auto m=material(MiniShaders::layerVertex,MiniShaders::layerFragment,true);auto obj=Mesh::create(g,m);obj->frustumCulled=false;obj->renderOrder=nextLayer;group->add(obj);layers.push_back({m,texture(l.image),texture(l.fillMask)});
+  ++nextLayer;if(nextLayer>=layerQueue.layers.size()){layerBuilding=false;layerQueue={};}
  }
  bool hasLayers()const{return !layers.empty()&&backdrop;}
  bool draw(QOpenGLFunctions_3_3_Core& gl,GLuint destination,int w,int h,const Frame& f){
   if(!renderer||!hasPhoto||w<=0||h<=0)return false;
-  uploadTiles(gl);renderer->resetState();
+  bool layerTurn=layerBuilding&&(tileQueue.empty()||preferLayerNext);
+  preferLayerNext=layerBuilding&&!layerTurn;
+  if(layerTurn){uploadedTiles=0;tileUploadMs=0;}else uploadTiles(gl);
+  QElapsedTimer layerClock;layerClock.start();if(layerTurn)stageLayer();layerUploadMs=layerClock.nsecsElapsed()/1e6;renderer->resetState();
   if(!target||target->width!=unsigned(w)||target->height!=unsigned(h)){
    renderer->setRenderTarget(nullptr);target.reset();RenderTarget::Options opts;opts.encoding=ColorSpace::NoColorSpace;opts.depthBuffer=false;target=RenderTarget::create(w,h,opts);renderer->setSize({w,h});}
   bool layered=f.layered&&hasLayers();group->visible=layered;
