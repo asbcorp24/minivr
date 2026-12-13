@@ -1,4 +1,5 @@
 #include "panorama-shaders.h"
+#include "frame-trace.h"
 #ifdef MINIVR_WITH_THREEPP
 #include "threepp-backend.h"
 #endif
@@ -36,6 +37,7 @@
 class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QOpenGLShaderProgram shader,layerShader;
  QString activeBackend="OpenGL";
+ FrameTrace trace;
 #ifdef MINIVR_WITH_THREEPP
  std::unique_ptr<MiniThree::Backend> threeBackend;
  bool threeFailed=false;
@@ -85,8 +87,8 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
 public:
  std::function<void(QString)> layerDiagnostic;
  float yaw=0,pitch=0,fov=75; int projection=360,stereo=0; bool locked=false;
- explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();fpsClock.start();frameTimer.setTimerType(Qt::PreciseTimer);connect(this,&QOpenGLWidget::frameSwapped,this,[this]{++frames;});connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
- ~Sphere(){if(context()){makeCurrent();
+ explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();fpsClock.start();trace.open();frameTimer.setTimerType(Qt::PreciseTimer);connect(this,&QOpenGLWidget::frameSwapped,this,[this]{++frames;trace.swap();});connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
+ ~Sphere(){if(context()){makeCurrent();trace.dispose(*this);
 #ifdef MINIVR_WITH_THREEPP
  if(threeBackend){threeBackend->dispose(*this);threeBackend.reset();}
 #endif
@@ -111,10 +113,12 @@ public:
  scheduleLayers();clock.restart();if(autoDepth||water>0||foliage>0||particleCount||fog>0||cycle)frameTimer.start(16);update();}
  void setDepthMode(int m){depthMode=m;update();}
  bool interacting()const{return dragging;}
+ QString tracePath()const{return trace.path;}
+ void traceEvent(const char* name,double ms){trace.event(name,ms);}
  QString diagnostics(){const auto elapsed=fpsClock.restart();if(elapsed>0){fps=frames*1000.0/elapsed;frameMs=frames?double(elapsed)/frames:0;}frames=0;if(paintCount)cpuMs=double(paintNs)/paintCount/1e6;paintCount=0;paintNs=0;return activeBackend+" | "+gpuInfo+QString(" | FPS: %1 | Интервал: %2 мс | CPU submit: %3 мс").arg(fps,0,'f',1).arg(frameMs,0,'f',1).arg(cpuMs,0,'f',2);}
 protected:
  void initializeGL() override{
-  initializeOpenGLFunctions();
+  initializeOpenGLFunctions();trace.init(*this);
   auto glText=[this](GLenum key){auto p=glGetString(key);return p?QString::fromLatin1(reinterpret_cast<const char*>(p)):QString("Unknown");};
   gpuInfo=QString("%1 | %2 | OpenGL %3").arg(glText(GL_VENDOR),glText(GL_RENDERER),glText(GL_VERSION));
   ready=shader.addShaderFromSourceCode(QOpenGLShader::Vertex,MiniShaders::baseVertex) &&
@@ -125,6 +129,9 @@ protected:
   glGenVertexArrays(1,&vao);
  }
  void paintGL() override{
+  trace.begin(*this,int(changed)|int(tilesChanged)*2|int(layersChanged)*4|int(mapChanged[0]||mapChanged[1]||mapChanged[2])*8);
+  struct TraceScope{std::function<void()> finish;~TraceScope(){finish();}} traceScope{[this]{trace.end(*this,activeBackend,yaw,pitch,qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),int(gpuLayers.size()),dragging);}};
+  QElapsedTimer stage;stage.start();
   paintClock.start();struct PaintScope{QElapsedTimer &clock;qint64 &ns;int &count;~PaintScope(){ns+=clock.nsecsElapsed();++count;}} measure{paintClock,paintNs,paintCount};
   glClearColor(.025f,.04f,.06f,1);glClear(GL_COLOR_BUFFER_BIT);
   if(!ready){QPainter p(this);p.setPen(Qt::white);p.drawText(rect(),Qt::AlignCenter,"OpenGL shader initialization failed");return;}
@@ -142,6 +149,7 @@ protected:
    if(threeBackend){try{threeBackend->setMap(i,mapImages[i]);}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
 #endif
    maps[i]=makeTexture(mapImages[i]);mapImages[i]={};mapChanged[i]=false;}
+  trace.uploadMs=stage.nsecsElapsed()/1e6;stage.restart();
   if(tilesChanged){
 #ifdef MINIVR_WITH_THREEPP
    if(threeBackend){try{threeBackend->setTiles(pendingAtlas,pendingLookup,fullTileUpload);}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
@@ -155,12 +163,14 @@ protected:
    }
    lastTileLookup=pendingLookup;lastTileAtlas=pendingAtlas;fullTileUpload=false;pendingAtlas={};pendingLookup={};tilesChanged=false;
   }
+  trace.tileMs=stage.nsecsElapsed()/1e6;stage.restart();
   if(layersChanged){
 #ifdef MINIVR_WITH_THREEPP
    if(threeBackend){try{threeBackend->setLayers(pendingLayers);}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
 #endif
    if(layerReady)uploadLayers();pendingLayers={};layersChanged=false;
   }
+  trace.layerMs=stage.nsecsElapsed()/1e6;stage.restart();
   if(!texture)return;
   bool layered=layerReady&&depthMode==1&&strength>0&&projection==360&&stereo==0&&!gpuLayers.empty()&&cleanBackdrop;
   activeBackend="OpenGL";
@@ -171,7 +181,7 @@ protected:
    if(!locked&&!dragging&&autoDepth){float phase=f.phase*autoSpeed,sway=strength*autoAmplitude*rotationGain;f.shift+=QVector3D(std::sin(phase)*sway*.85f,std::sin(phase*.65f+.4f)*sway*.18f,std::cos(phase)*sway*.2f);}
    f.water=water;f.foliage=foliage;f.waterSpeed=waterSpeed;f.foliageSpeed=foliageSpeed;f.fog=fog;f.fogHeight=fogHeight;f.stars=stars;f.day=int(day);f.dayPhase=cycle?std::fmod(dayPhase+f.phase/dayCycleSeconds,1.f):dayPhase;f.beam=beam;f.sun=sunDirection;
    f.particleKind=particleKind;f.particleCount=particleCount;f.particleSpeed=particleSpeed;f.particleWind=particleWind;f.particleOpacity=particleOpacity;f.tileW=tileLevel.w;f.tileH=tileLevel.h;
-   try{if(threeBackend->draw(*this,defaultFramebufferObject(),qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),f)){activeBackend="ThreePP";return;}disableThree("framebuffer presentation failed");}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}
+   try{if(threeBackend->draw(*this,defaultFramebufferObject(),qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),f)){activeBackend="ThreePP";trace.renderMs=stage.nsecsElapsed()/1e6;return;}disableThree("framebuffer presentation failed");}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}
   }
 #endif
   glBindFramebuffer(GL_FRAMEBUFFER,defaultFramebufferObject());glViewport(0,0,qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()));glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
@@ -196,9 +206,10 @@ protected:
    glBindVertexArray(0);if(maps[1])maps[1]->release(2);if(maps[2])maps[2]->release(3);if(tileAtlas)tileAtlas->release(4);if(tileLookup)tileLookup->release(5);texture->release(0);layerShader.release();glDisable(GL_BLEND);
   }
   if(particleReady&&particleCount>0&&projection==360&&stereo==0){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glEnable(GL_PROGRAM_POINT_SIZE);particleShader.bind();particleShader.setUniformValue("yaw",yaw*.0174532925f);particleShader.setUniformValue("pitch",pitch*.0174532925f);particleShader.setUniformValue("scale",std::tan(fov*.00872664625f));particleShader.setUniformValue("aspect",float(width())/qMax(1,height()));particleShader.setUniformValue("phase",time);particleShader.setUniformValue("speed",particleSpeed);particleShader.setUniformValue("wind",particleWind);particleShader.setUniformValue("opacity",particleOpacity);particleShader.setUniformValue("pixels",float(height()*devicePixelRatioF())/600.f);particleShader.setUniformValue("kind",particleKind);glBindVertexArray(vao);glDrawArrays(GL_POINTS,0,particleCount);glBindVertexArray(0);particleShader.release();glDisable(GL_PROGRAM_POINT_SIZE);glDisable(GL_BLEND);}
+  trace.renderMs=stage.nsecsElapsed()/1e6;
  }
  void mousePressEvent(QMouseEvent*e)override{last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;}
- void mouseMoveEvent(QMouseEvent*e)override{
+ void mouseMoveEvent(QMouseEvent*e)override{trace.mouse();
   if(locked)return;
   auto pos=e->position();
   if(!dragging&&depthMode&&strength>0&&projection==360&&stereo==0){
@@ -381,9 +392,9 @@ public:
   music.setAudioOutput(&musicOutput);musicOutput.setVolume(.35f);connect(volume,&QSlider::valueChanged,this,[this](int v){musicOutput.setVolume(v/100.f);});connect(prev,&QPushButton::clicked,this,[this]{playMusic(trackIndex<0?0:trackIndex-1);});connect(next,&QPushButton::clicked,this,[this]{playMusic(trackIndex+1);});connect(musicButton,&QPushButton::clicked,this,[this]{if(music.playbackState()==QMediaPlayer::PlayingState)music.pause();else if(trackIndex<0)playMusic(0);else music.play();});connect(&music,&QMediaPlayer::playbackStateChanged,this,[this](auto state){musicButton->setText(state==QMediaPlayer::PlayingState?"Музыка II":"Музыка ▶");});connect(&music,&QMediaPlayer::mediaStatusChanged,this,[this](auto state){if(state==QMediaPlayer::EndOfMedia)playMusic(trackIndex+1);});connect(&music,&QMediaPlayer::errorOccurred,this,[this](auto,QString message){log("Музыка: "+message);});connect(&audio,&QMediaPlayer::errorOccurred,this,[this](auto,QString message){log("Аудиогид: "+message);});
   setStyleSheet("QMainWindow,QWidget{background:#071824;color:#e0fbff;} QToolBar,QTabWidget::pane{border:1px solid #285569;} QPushButton,QToolButton,QComboBox,QLineEdit{background:#153849;border:1px solid #43849d;border-radius:6px;padding:6px;color:#e0fbff;} QPushButton:hover,QToolButton:hover{background:#23576c;} QPushButton:checked{background:#00a9ce;color:#00141d;} QListWidget{background:#0a202c;border:1px solid #285569;} QListWidget::item:selected{background:#23576c;} QTabBar::tab{background:#153849;padding:9px;} QTabBar::tab:selected{background:#23576c;}");setCentralWidget(root);status=new QLabel;statusBar()->addWidget(status,1);gpuLabel=new QLabel;statusBar()->addPermanentWidget(gpuLabel);connect(&gpuTick,&QTimer::timeout,this,[this]{gpuLabel->setText(sphere->diagnostics());});gpuTick.start(1000);
   audio.setAudioOutput(&output);connect(&cameraTick,&QTimer::timeout,this,[this]{updateCamera();});cameraTick.start(30);advance.setSingleShot(true);connect(&advance,&QTimer::timeout,this,[this]{freeScene(index+1);});connect(&poll,&QTimer::timeout,this,[this]{tick();});connect(&rotate,&QTimer::timeout,this,[this]{if(!sphere->interacting()&&!sphere->locked){sphere->yaw=std::fmod(sphere->yaw+float(rotationSpeed*.03),360.f);sphere->update();}});connect(catalog,&QListWidget::itemDoubleClicked,this,[this](auto *i){openItem(i);});
-  connect(&tileTick,&QTimer::timeout,this,[this]{tiles.view(sphere->yaw,sphere->pitch,sphere->fov,sphere->width(),sphere->height());});tileTick.start(100);
+  connect(&tileTick,&QTimer::timeout,this,[this]{QElapsedTimer t;t.start();tiles.view(sphere->yaw,sphere->pitch,sphere->fov,sphere->width(),sphere->height());sphere->traceEvent("tile_tick",t.nsecsElapsed()/1e6);});tileTick.start(100);
   connect(&net,&QNetworkAccessManager::sslErrors,this,[this](QNetworkReply *r,const QList<QSslError>& errors){for(const auto &e:errors)log("TLS "+safeUrl(r->url())+": "+e.errorString());});
-  log("MiniVR Desktop запущен");QStringList formats;for(const auto &f:QImageReader::supportedImageFormats())formats<<QString::fromLatin1(f);log("Доступные форматы: "+formats.join(", "));if(!formats.contains("webp"))log("ВНИМАНИЕ: отсутствует декодер WebP (Qt Image Formats / imageformats/qwebp.dll)");loadCatalog();loadMusic();
+  log("MiniVR Desktop запущен");log("Frame trace: "+sphere->tracePath());QStringList formats;for(const auto &f:QImageReader::supportedImageFormats())formats<<QString::fromLatin1(f);log("Доступные форматы: "+formats.join(", "));if(!formats.contains("webp"))log("ВНИМАНИЕ: отсутствует декодер WebP (Qt Image Formats / imageformats/qwebp.dll)");loadCatalog();loadMusic();
  }
 };
 int main(int argc,char**argv){QSurfaceFormat format;format.setVersion(3,3);format.setProfile(QSurfaceFormat::CoreProfile);QSurfaceFormat::setDefaultFormat(format);QApplication app(argc,argv);QImageReader::setAllocationLimit(512);app.setApplicationName("MiniVR");if(app.arguments().contains("--check-image-formats")){QImage source(8,8,QImage::Format_RGB32);source.fill(Qt::red);QByteArray bytes;QBuffer buffer(&bytes);buffer.open(QIODevice::WriteOnly);if(!source.save(&buffer,"WEBP"))return 2;buffer.close();QImage decoded=QImage::fromData(bytes,"WEBP");return decoded.size()==source.size()?0:3;}Window window;window.show();return app.exec();}
