@@ -1,64 +1,129 @@
 #pragma once
 #include "threepp/threepp.hpp"
 #include "threepp/textures/DataTexture.hpp"
+#include "threepp/materials/RawShaderMaterial.hpp"
 #include "threepp/renderers/RenderTarget.hpp"
+#include "panorama-shaders.h"
 #include <QOpenGLFunctions_3_3_Core>
 #include <QVector3D>
+#include <QImage>
+#include <array>
+#include <cstring>
 #include "layer-depth.h"
 namespace MiniThree {
 using namespace threepp;
-static std::shared_ptr<DataTexture> texture(QImage im){
+struct Frame {
+ float yaw=0,pitch=0,fov=75,strength=0,nonlinear=0,phase=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1;
+ float fog=0,fogHeight=0,stars=0,dayPhase=0,beam=0,particleSpeed=1,particleWind=0,particleOpacity=1;
+ int projection=360,stereo=0,depthMode=0,day=0,particleKind=0,particleCount=0,tileW=0,tileH=0;
+ QVector3D shift,sun;
+ std::array<float,12> depthLevels{};
+ bool layered=false;
+};
+static std::shared_ptr<DataTexture> texture(QImage im,bool nearest=false){
+ if(im.isNull()){im=QImage(1,1,QImage::Format_RGBA8888);im.fill(Qt::transparent);}
  im=im.convertToFormat(QImage::Format_RGBA8888);
  std::vector<unsigned char> bytes(size_t(im.width())*im.height()*4);
  for(int y=0;y<im.height();++y)std::copy_n(im.constScanLine(y),im.width()*4,bytes.data()+size_t(y)*im.width()*4);
  auto t=DataTexture::create(ImageData(std::move(bytes)),im.width(),im.height());
- t->flipY=false;t->wrapS=TextureWrapping::Repeat;t->minFilter=Filter::Linear;t->magFilter=Filter::Linear;t->colorSpace=SRGBColorSpace;return t;
+ t->flipY=false;t->wrapS=TextureWrapping::Repeat;t->wrapT=TextureWrapping::ClampToEdge;t->minFilter=t->magFilter=nearest?Filter::Nearest:Filter::Linear;t->colorSpace=ColorSpace::NoColorSpace;return t;
 }
-static std::shared_ptr<Mesh> mesh(const QVector<float>& vertices,const QVector<quint32>& indices,QImage image,int order,bool transparent){
- std::vector<float> p,uv; p.reserve(vertices.size()/5*3);uv.reserve(vertices.size()/5*2);
- // Convert MiniVR +Z-forward convention to right-handed camera coordinates.
- for(qsizetype i=0;i<vertices.size();i+=5){p.insert(p.end(),{-vertices[i],vertices[i+1],-vertices[i+2]});uv.insert(uv.end(),{vertices[i+3],vertices[i+4]});}
- auto g=BufferGeometry::create();g->setAttribute("position",FloatBufferAttribute::create(std::move(p),3));g->setAttribute("uv",FloatBufferAttribute::create(std::move(uv),2));g->setIndex(std::vector<unsigned int>(indices.begin(),indices.end()));g->computeBoundingSphere();
- auto m=MeshBasicMaterial::create();m->map=texture(image);m->side=Side::Double;m->transparent=transparent;m->depthWrite=false;m->depthTest=false;m->alphaTest=transparent?.055f:0.f;
- auto obj=Mesh::create(g,m);obj->renderOrder=order;return obj;
+static std::shared_ptr<RawShaderMaterial> material(const char* v,const char* f,bool transparent){
+ auto m=RawShaderMaterial::create();m->vertexShader=v;m->fragmentShader=f;m->side=Side::Double;m->transparent=transparent;m->depthWrite=false;m->depthTest=false;return m;
 }
-static std::shared_ptr<Mesh> sphere(QImage image){
- QVector<float> v;QVector<quint32> ix;constexpr int nx=128,ny=64;for(int y=0;y<=ny;++y)for(int x=0;x<=nx;++x){float u=float(x)/nx,t=float(y)/ny,lon=(u-.5f)*6.28318530718f,lat=(.5f-t)*3.14159265359f;v<<80*std::sin(lon)*std::cos(lat)<<80*std::sin(lat)<<80*std::cos(lon)*std::cos(lat)<<u<<t;}
- for(int y=0;y<ny;++y)for(int x=0;x<nx;++x){quint32 a=y*(nx+1)+x,b=a+nx+1;ix<<a<<b<<a+1<<a+1<<b<<b+1;}return mesh(v,ix,image,-20,false);
-}
-
+template<class T> static void uniform(RawShaderMaterial& m,const char* name,T value){m.uniforms[name].setValue(UniformValue(value));}
+static Vector3 vec(QVector3D v){return {v.x(),v.y(),v.z()};}
 class Backend {
  std::unique_ptr<GLRenderer> renderer;
  std::unique_ptr<RenderTarget> target;
  Scene scene;
  PerspectiveCamera camera{75,1,.1f,150};
  std::shared_ptr<Mesh> flat;
+ std::shared_ptr<RawShaderMaterial> baseMat,particleMat;
+ std::shared_ptr<Points> particles;
  std::shared_ptr<Group> group=Group::create();
+ struct Layer {std::shared_ptr<RawShaderMaterial> mat;std::shared_ptr<DataTexture> image,mask;};
+ std::vector<Layer> layers;
+ std::shared_ptr<DataTexture> photo,backdrop,dummy,atlas,lookup;
+ std::array<std::shared_ptr<DataTexture>,3> maps;
+ QImage pendingAtlas,pendingLookup,lastAtlas,lastLookup;
+ bool tileDirty=false,fullTile=false,hasPhoto=false;
  GLuint readFbo=0;
+ void common(RawShaderMaterial& m,const Frame& f,int w,int h){
+  uniform(m,"yaw",f.yaw*.0174532925f);uniform(m,"pitch",f.pitch*.0174532925f);uniform(m,"scale",std::tan(f.fov*.00872664625f));uniform(m,"aspect",float(w)/h);uniform(m,"shift",vec(f.shift));uniform(m,"phase",f.phase);
+  uniform(m,"waterAmount",f.water);uniform(m,"foliageAmount",f.foliage);uniform(m,"waterSpeed",f.waterSpeed);uniform(m,"foliageSpeed",f.foliageSpeed);
+  uniform(m,"fogAmount",f.fog);uniform(m,"fogHeight",f.fogHeight);uniform(m,"starAmount",f.stars);uniform(m,"dayEnabled",f.day);uniform(m,"dayPhase",f.dayPhase);uniform(m,"beamAmount",f.beam);uniform(m,"sunDirection",vec(f.sun));
+  uniform(m,"waterMap",static_cast<Texture*>(maps[1]?maps[1].get():dummy.get()));uniform(m,"foliageMap",static_cast<Texture*>(maps[2]?maps[2].get():dummy.get()));
+  uniform(m,"hasWater",int(maps[1]&&f.water>0&&f.projection==360&&f.stereo==0));uniform(m,"hasFoliage",int(maps[2]&&f.foliage>0&&f.projection==360&&f.stereo==0));
+  uniform(m,"tileAtlas",static_cast<Texture*>(atlas?atlas.get():dummy.get()));uniform(m,"tileLookup",static_cast<Texture*>(lookup?lookup.get():dummy.get()));uniform(m,"tileDimensions",Vector2(float(f.tileW),float(f.tileH)));uniform(m,"hasTiles",int(atlas&&lookup&&f.tileW>0&&f.tileH>0));
+  m.uniformsNeedUpdate=true;
+ }
+ void uploadTiles(QOpenGLFunctions_3_3_Core& gl){
+  if(!tileDirty)return;tileDirty=false;
+  if(pendingAtlas.isNull()||pendingLookup.isNull()){atlas.reset();lookup.reset();lastAtlas={};lastLookup={};return;}
+  auto aid=atlas?renderer->getGlTextureId(*atlas):std::nullopt;
+  auto lid=lookup?renderer->getGlTextureId(*lookup):std::nullopt;
+  if(!aid||!lid||lastLookup.size()!=pendingLookup.size()){
+   atlas=texture(pendingAtlas);lookup=texture(pendingLookup,true);
+  }else{
+   auto table=pendingLookup.convertToFormat(QImage::Format_RGBA8888);
+   gl.glActiveTexture(GL_TEXTURE0);gl.glPixelStorei(GL_UNPACK_ALIGNMENT,1);gl.glBindTexture(GL_TEXTURE_2D,*aid);
+   for(int y=0;y<table.height();++y)for(int x=0;x<table.width();++x){
+    auto loc=table.pixelColor(x,y);if(!loc.alpha())continue;int sx=loc.red()*512,sy=loc.green()*512;if(sx+512>pendingAtlas.width()||sy+512>pendingAtlas.height())continue;
+    bool same=!fullTile&&!lastAtlas.isNull()&&lastLookup.pixelColor(x,y)==loc;
+    if(same)for(int row=0;row<512;++row)if(std::memcmp(pendingAtlas.constScanLine(sy+row)+sx*4,lastAtlas.constScanLine(sy+row)+sx*4,512*4)!=0){same=false;break;}
+    if(!same){auto patch=pendingAtlas.copy(sx,sy,512,512).convertToFormat(QImage::Format_RGBA8888);gl.glTexSubImage2D(GL_TEXTURE_2D,0,sx,sy,512,512,GL_RGBA,GL_UNSIGNED_BYTE,patch.constBits());}
+   }
+   gl.glBindTexture(GL_TEXTURE_2D,*lid);gl.glTexSubImage2D(GL_TEXTURE_2D,0,0,0,table.width(),table.height(),GL_RGBA,GL_UNSIGNED_BYTE,table.constBits());gl.glBindTexture(GL_TEXTURE_2D,0);
+  }
+  lastAtlas=pendingAtlas;lastLookup=pendingLookup;pendingAtlas={};pendingLookup={};fullTile=false;
+ }
 public:
  Backend(){scene.add(group);}
- void initialize(int w,int h){renderer=std::make_unique<GLRenderer>(std::pair<int,int>{w,h});}
- void setImage(QImage im){if(flat){scene.remove(*flat);flat.reset();}if(!im.isNull()){flat=sphere(im);scene.add(flat);}}
- void setLayers(const LayerDepth::Prepared& p){scene.remove(*group);group=Group::create();scene.add(group);if(!p.layers.isEmpty()){group->add(sphere(p.backdrop));int order=0;for(auto &l:p.layers)group->add(mesh(l.vertices,p.indices,l.image,order++,true));}}
- bool hasLayers()const{return !group->children.empty();}
- bool draw(QOpenGLFunctions_3_3_Core& gl,GLuint destination,int w,int h,float yaw,float pitch,float fov,QVector3D shift,bool layered){
- if(!renderer||!flat||w<=0||h<=0)return false;
- renderer->resetState();
- if(!target||target->width!=unsigned(w)||target->height!=unsigned(h)){
- renderer->setRenderTarget(nullptr);target.reset();RenderTarget::Options opts;opts.encoding=SRGBColorSpace;opts.depthBuffer=false;target=RenderTarget::create(w,h,opts);target->displayTarget=true;renderer->setSize({w,h});}
- flat->visible=!layered;group->visible=layered;
- float a=yaw*.0174532925f,b=pitch*.0174532925f;
- camera.aspect=float(w)/h;camera.fov=fov;camera.updateProjectionMatrix();
- camera.position.set(-std::cos(a)*shift.x()-std::sin(a)*std::cos(b)*shift.z(),shift.y()+std::sin(b)*shift.z(),std::sin(a)*shift.x()-std::cos(a)*std::cos(b)*shift.z());
- camera.lookAt(Vector3(camera.position.x-std::sin(a)*std::cos(b),camera.position.y+std::sin(b),camera.position.z-std::cos(a)*std::cos(b)));
- renderer->setRenderTarget(target.get());renderer->render(scene,camera);
- auto id=renderer->getGlTextureId(*target->texture);if(!id){gl.glBindFramebuffer(GL_FRAMEBUFFER,destination);return false;}
- if(!readFbo)gl.glGenFramebuffers(1,&readFbo);
- gl.glBindFramebuffer(GL_READ_FRAMEBUFFER,readFbo);gl.glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,*id,0);
- bool ok=gl.glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
- gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER,destination);gl.glDisable(GL_SCISSOR_TEST);if(ok)gl.glBlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
- gl.glBindFramebuffer(GL_FRAMEBUFFER,destination);return ok;
+ void initialize(int w,int h){
+  renderer=std::make_unique<GLRenderer>(std::pair<int,int>{w,h});dummy=texture({});
+  baseMat=material(MiniShaders::baseVertex,MiniShaders::baseFragment,false);
+  auto g=BufferGeometry::create();g->setAttribute("position",FloatBufferAttribute::create(std::vector<float>(9,0),3));
+  flat=Mesh::create(g,baseMat);flat->frustumCulled=false;flat->renderOrder=-100;scene.add(flat);
+  particleMat=material(MiniShaders::particleVertex,MiniShaders::particleFragment,true);
+  auto pg=BufferGeometry::create();pg->setAttribute("position",FloatBufferAttribute::create(std::vector<float>(2400,0),3));pg->setDrawRange(0,0);
+  particles=Points::create(pg,particleMat);particles->frustumCulled=false;particles->renderOrder=100;scene.add(particles);
  }
- void dispose(QOpenGLFunctions_3_3_Core& gl){if(renderer){renderer->setRenderTarget(nullptr);target.reset();setImage({});setLayers({});renderer.reset();}if(readFbo){gl.glDeleteFramebuffers(1,&readFbo);readFbo=0;}}
+ void setImage(QImage im){hasPhoto=!im.isNull();photo=hasPhoto?texture(im):nullptr;}
+ void setMap(int i,QImage im){if(i>=0&&i<3)maps[i]=im.isNull()?nullptr:texture(im);}
+ void setTiles(QImage a,QImage l,bool full){pendingAtlas=std::move(a);pendingLookup=std::move(l);tileDirty=true;fullTile=fullTile||full;}
+ void setLayers(const LayerDepth::Prepared& p){
+  scene.remove(*group);group=Group::create();scene.add(group);layers.clear();backdrop.reset();
+  if(p.layers.isEmpty())return;backdrop=texture(p.backdrop);
+  int order=0;for(auto &l:p.layers){
+   auto g=BufferGeometry::create();std::vector<float> pos,uv;pos.reserve(l.vertices.size()/5*3);uv.reserve(l.vertices.size()/5*2);
+   for(qsizetype i=0;i<l.vertices.size();i+=5){pos.insert(pos.end(),{l.vertices[i],l.vertices[i+1],l.vertices[i+2]});uv.insert(uv.end(),{l.vertices[i+3],l.vertices[i+4]});}
+   g->setAttribute("pos",FloatBufferAttribute::create(std::move(pos),3));g->setAttribute("texCoord",FloatBufferAttribute::create(std::move(uv),2));
+   // ThreePP uses position to determine vertex count; indexed draws use the index count.
+   g->setIndex(std::vector<unsigned int>(p.indices.begin(),p.indices.end()));
+   auto m=material(MiniShaders::layerVertex,MiniShaders::layerFragment,true);auto obj=Mesh::create(g,m);obj->frustumCulled=false;obj->renderOrder=order++;group->add(obj);layers.push_back({m,texture(l.image),texture(l.fillMask)});
+  }
+ }
+ bool hasLayers()const{return !layers.empty()&&backdrop;}
+ bool draw(QOpenGLFunctions_3_3_Core& gl,GLuint destination,int w,int h,const Frame& f){
+  if(!renderer||!hasPhoto||w<=0||h<=0)return false;
+  uploadTiles(gl);renderer->resetState();
+  if(!target||target->width!=unsigned(w)||target->height!=unsigned(h)){
+   renderer->setRenderTarget(nullptr);target.reset();RenderTarget::Options opts;opts.encoding=ColorSpace::NoColorSpace;opts.depthBuffer=false;target=RenderTarget::create(w,h,opts);renderer->setSize({w,h});}
+  bool layered=f.layered&&hasLayers();group->visible=layered;
+  common(*baseMat,f,w,h);uniform(*baseMat,"photo",static_cast<Texture*>(layered?backdrop.get():photo.get()));uniform(*baseMat,"layerBackdrop",int(layered));uniform(*baseMat,"projection",f.projection);uniform(*baseMat,"stereo",f.stereo);
+  uniform(*baseMat,"depthMap",static_cast<Texture*>(maps[0]?maps[0].get():dummy.get()));uniform(*baseMat,"hasDepth",int(maps[0]&&f.strength>0&&f.projection==360&&f.stereo==0));uniform(*baseMat,"depthMode",f.depthMode);uniform(*baseMat,"strength",f.strength);uniform(*baseMat,"nonlinear",f.nonlinear);uniform(*baseMat,"depthLevels",std::vector<float>(f.depthLevels.begin(),f.depthLevels.end()));
+  if(layered){uniform(*baseMat,"hasTiles",0);for(auto &l:layers){common(*l.mat,f,w,h);uniform(*l.mat,"photo",static_cast<Texture*>(photo.get()));uniform(*l.mat,"layerImage",static_cast<Texture*>(l.image.get()));uniform(*l.mat,"fillMask",static_cast<Texture*>(l.mask.get()));}}
+  particles->visible=f.particleCount>0&&f.projection==360&&f.stereo==0;particles->geometry()->setDrawRange(0,std::min(800,f.particleCount));
+  if(particles->visible){common(*particleMat,f,w,h);uniform(*particleMat,"kind",f.particleKind);uniform(*particleMat,"speed",f.particleSpeed);uniform(*particleMat,"wind",f.particleWind);uniform(*particleMat,"opacity",f.particleOpacity);uniform(*particleMat,"pixels",float(h)/600.f);}
+  gl.glEnable(GL_PROGRAM_POINT_SIZE);renderer->setRenderTarget(target.get());renderer->render(scene,camera);
+  auto id=renderer->getGlTextureId(*target->texture);if(!id){gl.glBindFramebuffer(GL_FRAMEBUFFER,destination);return false;}
+  if(!readFbo)gl.glGenFramebuffers(1,&readFbo);
+  gl.glBindFramebuffer(GL_READ_FRAMEBUFFER,readFbo);gl.glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,*id,0);
+  bool ok=gl.glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+  gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER,destination);gl.glDisable(GL_SCISSOR_TEST);if(ok)gl.glBlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+  gl.glBindFramebuffer(GL_FRAMEBUFFER,destination);return ok;
+ }
+ void dispose(QOpenGLFunctions_3_3_Core& gl){if(renderer){renderer->setRenderTarget(nullptr);target.reset();setImage({});setLayers({});scene.remove(*flat);flat.reset();scene.remove(*particles);particles.reset();baseMat.reset();particleMat.reset();atlas.reset();lookup.reset();dummy.reset();for(auto &m:maps)m.reset();renderer.reset();}if(readFbo){gl.glDeleteFramebuffers(1,&readFbo);readFbo=0;}}
 };
 }
