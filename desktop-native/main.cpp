@@ -371,7 +371,7 @@ class Window final:public QMainWindow{
  }
 public:
  Window(){
-  setupCache();createJournal();tiles.diagnostic=[this](QString msg){log(msg);};setWindowTitle("MiniVR Desktop");resize(1400,850);auto *bar=addToolBar("MiniVR");bar->setMovable(false);
+  setupCache();createJournal();tiles.diagnostic=[this](QString msg){log(msg);};tiles.performance=[this](const char* event,double ms){sphere->traceEvent(event,ms);};setWindowTitle("MiniVR Desktop");resize(1400,850);auto *bar=addToolBar("MiniVR");bar->setMovable(false);
   auto action=[this,bar](QString title,auto fn){auto *a=bar->addAction(title);connect(a,&QAction::triggered,this,fn);};
   action("Кеш",[this]{cacheSettings();});action("Журнал",[this]{journal->show();journal->raise();journal->activateWindow();});action("Просмотр",[this]{selectMode("viewer");});action("Преподаватель",[this]{selectMode("teacher");});action("Ученик",[this]{selectMode("student");});
   action("Выйти",[this]{if(role.isEmpty()){selectMode("viewer");return;}request("/api/desktop-session.php?action=logout",[this](QJsonObject o){if(o["ok"].toBool()){role.clear();csrf.clear();selectMode("viewer");}}, {},true);});
