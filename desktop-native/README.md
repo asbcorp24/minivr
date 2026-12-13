@@ -16,3 +16,6 @@ Choose 3D off, 12-level parallax or Ray Marching in the toolbar. The default app
 
 ## Atmospheric effects
 Legacy particles (rain, snow, leaves, insects, dust, birds, bubbles) use bounded procedural GL point sprites in world coordinates. The fog, stars, day/night tint and directional glow are approximate shader implementations respecting the existing scene settings. Fireflies use the insect sprite fallback. These are not identical to the website's textured sprites, multiple emitters, shadowing, sky masks or volumetric light beams. No particle occlusion by scene depth yet. Actual GPU runtime verification is pending.
+
+## Local Windows build
+Install Visual Studio 2022 Desktop development with C++, Windows SDK, CMake 3.24+, and Qt 6.7+ MSVC 2022 64-bit with Qt Multimedia. Run `build.bat` or `build.bat "C:\Qt\6.8.3\msvc2022_64"`. The script searches C:\Qt automatically, configures and compiles Release x64, and deploys Qt DLLs/plugins into `dist/MiniVR/`. Keep the entire folder. No Python or browser engine required. Delete `build-windows` before changing Qt kits.
