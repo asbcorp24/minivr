@@ -36,7 +36,7 @@ jobs:
           gradle-version: '8.11.1'
       - name: Build Quest 3 OpenXR APK
         working-directory: quest-openxr
-        run: gradle --no-daemon :app:assembleViewerDebug
+        run: gradle --no-daemon :app:assembleViewerDebug :app:assembleEditorDebug
       - name: Verify Kotlin JNI bridge is packaged in APK
         run: |
           APK=quest-openxr/app/build/outputs/apk/viewer/debug/app-viewer-debug.apk
@@ -50,4 +50,18 @@ jobs:
         with:
           name: MiniVR-Quest3-OpenXR-debug
           path: quest-openxr/app/build/outputs/apk/viewer/debug/app-viewer-debug.apk
+          if-no-files-found: error
+
+      - name: Verify depth editor APK
+        run: |
+          APK=quest-openxr/app/build/outputs/apk/editor/debug/app-editor-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='ru.specdpo.minivr.quest.editor'"
+          TMP="$(mktemp -d)"
+          unzip -j "$APK" 'classes*.dex' -d "$TMP"
+          for dex in "$TMP"/classes*.dex; do "$ANDROID_HOME/build-tools/35.0.0/dexdump" "$dex"; done > "$TMP/classes.txt"
+          grep -F "Lru/specdpo/minivr/quest/QuestDepthEditor;" "$TMP/classes.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniVR-Quest3-Depth-Editor-debug
+          path: quest-openxr/app/build/outputs/apk/editor/debug/app-editor-debug.apk
           if-no-files-found: error
