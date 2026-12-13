@@ -1,3 +1,8 @@
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
 #include "threepp/threepp.hpp"
 #include "threepp/textures/DataTexture.hpp"
 #include "../desktop-native/layer-depth.h"
