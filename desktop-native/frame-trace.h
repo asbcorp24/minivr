@@ -12,6 +12,7 @@ public:
  QString path;
  quint64 frame=0;double uploadMs=0,tileMs=0,layerMs=0,renderMs=0;int flags=0,mouseCount=0;double mouseGap=0;QElapsedTimer cpu;
  void open(){
+  if(!qEnvironmentVariableIsSet("MINIVR_FRAME_TRACE"))return;
   auto root=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);if(root.isEmpty())root=QDir::tempPath()+"/MiniVR";
   QDir().mkpath(root);path=root+"/frame-trace.csv";file.setFileName(path);enabled=file.open(QIODevice::WriteOnly|QIODevice::Truncate);clock.start();flushClock.start();
   line("event,frame,t_ms,cpu_ms,upload_ms,tile_ms,layer_ms,render_ms,gpu_ms,swap_ms,flags,mouse_count,mouse_gap_ms,backend,yaw,pitch,width,height,layers,drag");
@@ -33,6 +34,6 @@ public:
  }
  void mouse(){if(!enabled)return;auto now=clock.nsecsElapsed();if(lastMouse&&now-lastMouse<1000000000)mouseGap=qMax(mouseGap,(now-lastMouse)/1e6);lastMouse=now;++mouseCount;}
  void swap(){if(!enabled)return;auto now=clock.nsecsElapsed();if(lastSwap)line("swap,"+QByteArray::number(frame)+","+QByteArray::number(clock.elapsed())+",,,,,,,"+QByteArray::number((now-lastSwap)/1e6,'f',3));lastSwap=now;}
- void event(const char* name,double ms){line(QByteArray(name)+","+QByteArray::number(frame)+","+QByteArray::number(clock.elapsed())+","+QByteArray::number(ms,'f',3));}
+ void event(const char* name,double ms){if(!enabled)return;line(QByteArray(name)+","+QByteArray::number(frame)+","+QByteArray::number(clock.elapsed())+","+QByteArray::number(ms,'f',3));}
  void dispose(QOpenGLFunctions_3_3_Core& gl){for(auto &q:queries)if(q.id)gl.glDeleteQueries(1,&q.id);flush();}
 };
