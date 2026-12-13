@@ -1,3 +1,6 @@
+#ifdef MINIVR_WITH_THREEPP
+#include "threepp-backend.h"
+#endif
 #include <QtWidgets>
 #include "tile-stream.h"
 #include "layer-depth.h"
@@ -31,6 +34,13 @@
 
 class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QOpenGLShaderProgram shader,layerShader;
+ QString activeBackend="OpenGL";
+#ifdef MINIVR_WITH_THREEPP
+ std::unique_ptr<MiniThree::Backend> threeBackend;
+ bool threeFailed=false;
+ bool preferThree=!qEnvironmentVariableIsSet("MINIVR_LEGACY_GL");
+ void disableThree(QString reason){threeFailed=true;activeBackend="OpenGL";if(threeBackend){threeBackend->dispose(*this);threeBackend.reset();}if(layerDiagnostic)layerDiagnostic("ThreePP fallback: "+reason);glBindFramebuffer(GL_FRAMEBUFFER,defaultFramebufferObject());}
+#endif
  struct GpuLayer{GLuint vao=0,vbo=0;std::unique_ptr<QOpenGLTexture> image,mask;};
  std::vector<GpuLayer> gpuLayers;GLuint layerEbo=0;GLsizei layerIndexCount=0;
  std::unique_ptr<QOpenGLTexture> cleanBackdrop;
@@ -75,7 +85,11 @@ public:
  std::function<void(QString)> layerDiagnostic;
  float yaw=0,pitch=0,fov=75; int projection=360,stereo=0; bool locked=false;
  explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();fpsClock.start();frameTimer.setTimerType(Qt::PreciseTimer);connect(this,&QOpenGLWidget::frameSwapped,this,[this]{++frames;});connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
- ~Sphere(){if(context()){makeCurrent();clearGpuLayers();texture.reset();tileAtlas.reset();tileLookup.reset();for(auto &m:maps)m.reset();if(vao)glDeleteVertexArrays(1,&vao);doneCurrent();}}
+ ~Sphere(){if(context()){makeCurrent();
+#ifdef MINIVR_WITH_THREEPP
+ if(threeBackend){threeBackend->dispose(*this);threeBackend.reset();}
+#endif
+ clearGpuLayers();texture.reset();tileAtlas.reset();tileLookup.reset();for(auto &m:maps)m.reset();if(vao)glDeleteVertexArrays(1,&vao);doneCurrent();}}
  void tiles(QImage atlas,QImage lookup,TileStream::Level l={}){if(l.id!=tileLevel.id||lookup.isNull()||lastTileLookup.size()!=lookup.size())fullTileUpload=true;pendingAtlas=std::move(atlas);pendingLookup=std::move(lookup);tileLevel=l;tilesChanged=true;update();}
  void baseImage(QImage im){pending=std::move(im);changed=true;update();}
  void image(QImage im){if(im.isNull())clearLayers();else{layerPhoto=im;scheduleLayers();}baseImage(std::move(im));}
@@ -96,7 +110,7 @@ public:
  scheduleLayers();clock.restart();if(autoDepth||water>0||foliage>0||particleCount||fog>0||cycle)frameTimer.start(16);update();}
  void setDepthMode(int m){depthMode=m;update();}
  bool interacting()const{return dragging;}
- QString diagnostics(){const auto elapsed=fpsClock.restart();if(elapsed>0){fps=frames*1000.0/elapsed;frameMs=frames?double(elapsed)/frames:0;}frames=0;if(paintCount)cpuMs=double(paintNs)/paintCount/1e6;paintCount=0;paintNs=0;return gpuInfo+QString(" | FPS: %1 | Интервал: %2 мс | CPU submit: %3 мс").arg(fps,0,'f',1).arg(frameMs,0,'f',1).arg(cpuMs,0,'f',2);}
+ QString diagnostics(){const auto elapsed=fpsClock.restart();if(elapsed>0){fps=frames*1000.0/elapsed;frameMs=frames?double(elapsed)/frames:0;}frames=0;if(paintCount)cpuMs=double(paintNs)/paintCount/1e6;paintCount=0;paintNs=0;return activeBackend+" | "+gpuInfo+QString(" | FPS: %1 | Интервал: %2 мс | CPU submit: %3 мс").arg(fps,0,'f',1).arg(frameMs,0,'f',1).arg(cpuMs,0,'f',2);}
 protected:
  void initializeGL() override{
   initializeOpenGLFunctions();
@@ -210,7 +224,15 @@ void main(){
   paintClock.start();struct PaintScope{QElapsedTimer &clock;qint64 &ns;int &count;~PaintScope(){ns+=clock.nsecsElapsed();++count;}} measure{paintClock,paintNs,paintCount};
   glClearColor(.025f,.04f,.06f,1);glClear(GL_COLOR_BUFFER_BIT);
   if(!ready){QPainter p(this);p.setPen(Qt::white);p.drawText(rect(),Qt::AlignCenter,"OpenGL shader initialization failed");return;}
-  if(changed){texture=makeTexture(pending);pending={};changed=false;}
+#ifdef MINIVR_WITH_THREEPP
+  if(preferThree&&!threeFailed&&!threeBackend){try{threeBackend=std::make_unique<MiniThree::Backend>();threeBackend->initialize(qMax(1,width()),qMax(1,height()));}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
+#endif
+  if(changed){
+#ifdef MINIVR_WITH_THREEPP
+   if(threeBackend){try{threeBackend->setImage(pending);}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
+#endif
+   texture=makeTexture(pending);pending={};changed=false;
+  }
   for(int i=0;i<3;i++)if(mapChanged[i]){maps[i]=makeTexture(mapImages[i]);mapImages[i]={};mapChanged[i]=false;}
   if(tilesChanged){
    if(pendingAtlas.isNull()||pendingLookup.isNull()){tileAtlas.reset();tileLookup.reset();}
@@ -222,9 +244,28 @@ void main(){
    }
    lastTileLookup=pendingLookup;lastTileAtlas=pendingAtlas;fullTileUpload=false;pendingAtlas={};pendingLookup={};tilesChanged=false;
   }
-  if(layersChanged){if(layerReady)uploadLayers();pendingLayers={};layersChanged=false;}
+  if(layersChanged){
+#ifdef MINIVR_WITH_THREEPP
+   if(threeBackend){try{threeBackend->setLayers(pendingLayers);}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
+#endif
+   if(layerReady)uploadLayers();pendingLayers={};layersChanged=false;
+  }
   if(!texture)return;
   bool layered=layerReady&&depthMode==1&&strength>0&&projection==360&&stereo==0&&!gpuLayers.empty()&&cleanBackdrop;
+  activeBackend="OpenGL";
+#ifdef MINIVR_WITH_THREEPP
+  // Keep the established shader backend for features not yet ported, including
+  // high-resolution tile compositing and stereo/180-degree projections.
+  bool special=projection!=360||stereo!=0||particleCount>0||fog>0||stars>0||day||beam>0||(water>0&&maps[1])||(foliage>0&&maps[2])||(strength>0&&depthMode!=0&&!layered);
+  bool highTiles=tileAtlas&&tileLookup&&(tileLevel.w>texture->width()||layered);
+  if(threeBackend&&!special&&!highTiles&&(!layered||threeBackend->hasLayers())){
+   float time=float(clock.elapsed())/1000.f;
+   QVector3D cameraShift=locked||dragging?QVector3D{}:shift;
+   if(!locked&&!dragging&&autoDepth){float phase=time*autoSpeed,sway=strength*autoAmplitude*rotationGain;cameraShift+=QVector3D(std::sin(phase)*sway*.85f,std::sin(phase*.65f+.4f)*sway*.18f,std::cos(phase)*sway*.2f);}
+   try{if(threeBackend->draw(*this,defaultFramebufferObject(),qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),yaw,pitch,fov,layered?cameraShift:QVector3D{},layered)){activeBackend="ThreePP";return;}disableThree("framebuffer presentation failed");}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}
+  }
+#endif
+  glBindFramebuffer(GL_FRAMEBUFFER,defaultFramebufferObject());glViewport(0,0,qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()));glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
   auto *baseTexture=layered?cleanBackdrop.get():texture.get();
   shader.bind();baseTexture->bind(0);shader.setUniformValue("layerBackdrop",int(layered));shader.setUniformValue("photo",0);shader.setUniformValue("yaw",yaw*.0174532925f);shader.setUniformValue("pitch",pitch*.0174532925f);shader.setUniformValue("scale",std::tan(fov*.00872664625f));shader.setUniformValue("aspect",float(width())/qMax(1,height()));shader.setUniformValue("projection",projection);shader.setUniformValue("stereo",stereo);
   shader.setUniformValueArray("depthLevels",depthLevels.data(),12,1);shader.setUniformValue("depthMode",depthMode);shader.setUniformValue("strength",strength);shader.setUniformValue("nonlinear",nonlinear);
