@@ -12,8 +12,8 @@ namespace LayerDepth {
 struct Band {float lo,hi,fade;bool hardLo,hardHi;};
 struct Vertex {float u,v,d,edge;};
 struct Topology {QVector<Vertex> vertices;QVector<quint32> indices;};
-struct Layer {QImage image;QVector<float> vertices;};
-struct Prepared {QVector<Layer> layers;QVector<quint32> indices;QImage backdrop;};
+struct Layer {QImage image;QImage fillMask;QVector<float> vertices;};
+struct Prepared {QVector<Layer> layers;QVector<quint32> indices;QImage backdrop;bool cacheHit=false;};
 inline float number(QJsonObject o,const char*k,float fallback){auto v=o.value(k);bool ok=false;float n=v.isString()?v.toString().toFloat(&ok):float(v.toDouble(fallback));return v.isString()&&!ok?fallback:n;}
 inline float remap(float d,float n){return d*(1-n)+std::pow(d,2.2f)*n;}
 inline float sample(const QImage &im,float u,float v){
@@ -61,13 +61,50 @@ inline Prepared prepare(QImage photo,QImage depth,QJsonObject fx){
  for(qsizetype k=0;k<queue.size();++k){int i=queue[k],src=donor[i];neighbors(i,w,h,[&](int j){if(donor[j]<0&&owners[j]>=owners[i]&&owners[j]>owners[src]){donor[j]=src;queue.append(j);}});}
  for(int i:queue){auto dst=out.backdrop.scanLine(i/w)+4*(i%w);auto src=pixel(donor[i]);std::copy_n(src,3,dst);}}
  float occ=fx["parallaxDynamicOcclusion"].toBool()?qBound(0.f,number(fx,"parallaxOcclusionStrength",50),100.f)/100:0;
- for(int band=0;band<count;++band){Layer layer;layer.image=photo.copy();donor.fill(-1);queue.clear();QVector<int> dist(n,-1);int radius=qMax(4,int(std::round(w/128.f)));
+ for(int band=0;band<count;++band){Layer layer;layer.image=photo.copy();layer.fillMask=QImage(w,h,QImage::Format_Grayscale8);layer.fillMask.fill(0);donor.fill(-1);queue.clear();QVector<int> dist(n,-1);int radius=qMax(4,int(std::round(w/128.f)));
  if(fill&&band<count-1){for(int i=0;i<n;++i)if(owners[i]==band){bool edge=false;neighbors(i,w,h,[&](int j){edge|=owners[j]>band;});if(edge){dist[i]=0;donor[i]=i;queue.append(i);}}
  for(qsizetype k=0;k<queue.size();++k){int i=queue[k],d=dist[i]+1;if(d>radius)continue;neighbors(i,w,h,[&](int j){if(owners[j]>band&&dist[j]<0){dist[j]=d;donor[j]=donor[i];queue.append(j);}});}}
  auto b=bounds[band];float fg=float(band)/(count-1);
- for(int y=0;y<h;++y){auto row=layer.image.scanLine(y);for(int x=0;x<w;++x){int i=y*w+x;auto p=row+4*x;float a=weight(values[i],b);if(fill&&owners[i]>band){a=0;if(dist[i]>0){a=qMin(1.f,(radius-dist[i]+1)/qMax(1.f,radius*.2f));auto src=pixel(donor[i]);std::copy_n(src,3,p);}}p[3]=uchar(qBound(0,int(std::round(255*std::pow(a,1+occ*fg*2.2f))),255));}}
+ for(int y=0;y<h;++y){auto row=layer.image.scanLine(y);for(int x=0;x<w;++x){int i=y*w+x;auto p=row+4*x;float a=weight(values[i],b);if(fill&&owners[i]>band){a=0;if(dist[i]>0){a=qMin(1.f,(radius-dist[i]+1)/qMax(1.f,radius*.2f));auto src=pixel(donor[i]);std::copy_n(src,3,p);layer.fillMask.scanLine(y)[x]=255;}}p[3]=uchar(qBound(0,int(std::round(255*std::pow(a,1+occ*fg*2.2f))),255));}}
  layer.vertices.reserve(mesh.vertices.size()*5);for(auto v:mesh.vertices){float d=qBound(b.lo,remap(v.d,nonlinear),b.hi),protect=qBound(0.f,(v.edge-.035f)/.18f,1.f)*.75f;d=d*(1-protect)+(b.lo+b.hi)*.5f*protect;float mapped=1/(1/58.f+(1/8.f-1/58.f)*d),r=26+(mapped-26)*qMin(1.f,strength*1.55f);r=qMax(r*.85f,r-occ*fg*1.8f);float lon=(v.u-.5f)*6.28318530718f,lat=(.5f-v.v)*3.14159265359f;layer.vertices<<r*std::sin(lon)*std::cos(lat)<<r*std::sin(lat)<<r*std::cos(lon)*std::cos(lat)<<v.u<<v.v;}
  out.layers.append(std::move(layer));}
  return out;
+}
+// Versioned, content-addressed prepared cache. Local inputs and settings determine
+// the key; corrupt/obsolete cache files are discarded and recomputed.
+inline Prepared cached(QImage photo,QImage depth,QJsonObject fx,QString root){
+ if(photo.isNull()||depth.isNull())return {};
+ int w=qMin(2048,photo.width());w-=w%2;if(w<2)return {};
+ photo=photo.scaled(w,w/2,Qt::IgnoreAspectRatio,Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBA8888);
+ depth=depth.convertToFormat(QImage::Format_Grayscale8);
+ QCryptographicHash hash(QCryptographicHash::Sha256);
+ hash.addData(QByteArray("native-layer-v2"));hash.addData(QJsonDocument(fx).toJson(QJsonDocument::Compact));
+ for(const QImage &im:{photo,depth}){hash.addData(QByteArray::number(im.width())+"x"+QByteArray::number(im.height())+":");for(int y=0;y<im.height();++y)hash.addData(QByteArrayView(reinterpret_cast<const char*>(im.constScanLine(y)),im.width()*(im.depth()/8)));}
+ if(root.isEmpty()||!QDir().mkpath(root))return prepare(photo,depth,fx);
+ auto file=root+"/"+QString::fromLatin1(hash.result().toHex())+".layers";
+ QFile f(file);
+ if(f.open(QIODevice::ReadOnly)&&f.size()>0&&f.size()<256LL*1024*1024){
+  QDataStream in(&f);in.setVersion(QDataStream::Qt_6_0);in.setFloatingPointPrecision(QDataStream::SinglePrecision);
+  quint32 magic=0,count=0,vertices=0,indices=0;in>>magic>>count>>vertices>>indices;
+  if(magic==0x4d564c32&&count>=2&&count<=12&&vertices>0&&vertices<=132000&&indices>0&&indices<=800000&&indices%3==0){
+   Prepared p;p.indices.resize(indices);bool ok=true;for(auto &i:p.indices){in>>i;if(i>=vertices)ok=false;}
+   auto readImage=[&](QImage::Format format){QImage im(w,w/2,format);int bytes=w*(im.depth()/8);for(int y=0;y<im.height();++y)if(in.readRawData(reinterpret_cast<char*>(im.scanLine(y)),bytes)!=bytes){ok=false;break;}return im;};
+   p.backdrop=readImage(QImage::Format_RGBA8888);
+   for(quint32 b=0;b<count&&ok;++b){Layer l;l.image=readImage(QImage::Format_RGBA8888);l.fillMask=readImage(QImage::Format_Grayscale8);l.vertices.resize(vertices*5);for(float &v:l.vertices){in>>v;if(!std::isfinite(v)||std::abs(v)>1000)ok=false;}p.layers.append(std::move(l));}
+   if(ok&&in.status()==QDataStream::Ok&&f.atEnd()){p.cacheHit=true;return p;}
+  }
+ }
+ f.close();QFile::remove(file);
+ Prepared p=prepare(photo,depth,fx);if(p.layers.isEmpty())return p;
+ QSaveFile out(file);if(out.open(QIODevice::WriteOnly)){
+  QDataStream s(&out);s.setVersion(QDataStream::Qt_6_0);s.setFloatingPointPrecision(QDataStream::SinglePrecision);
+  s<<quint32(0x4d564c32)<<quint32(p.layers.size())<<quint32(p.layers.first().vertices.size()/5)<<quint32(p.indices.size());for(auto i:p.indices)s<<i;
+  auto writeImage=[&](const QImage &im){int bytes=im.width()*(im.depth()/8);for(int y=0;y<im.height();++y)s.writeRawData(reinterpret_cast<const char*>(im.constScanLine(y)),bytes);};
+  writeImage(p.backdrop);for(const auto &l:p.layers){writeImage(l.image);writeImage(l.fillMask);for(float v:l.vertices)s<<v;}
+  if(s.status()==QDataStream::Ok)out.commit();else out.cancelWriting();
+ }
+ // Bound derived cache to 2 GiB, newest files retained.
+ auto entries=QDir(root).entryInfoList(QStringList{"*.layers"},QDir::Files,QDir::Time);qint64 total=0;for(auto e:entries){total+=e.size();if(total>2LL*1024*1024*1024)QFile::remove(e.absoluteFilePath());}
+ return p;
 }
 }
