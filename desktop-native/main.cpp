@@ -84,14 +84,14 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock,animationClock,paintClock; qint64 paintNs=0; int paintCount=0; double cpuMs=0; float manualGain=1,rotationGain=1,windowStrength=0,autoAmplitude=0,autoSpeed=1; bool autoDepth=false,autoRotation=false; float rotationRate=0,autoPhase=0; QVector2D pointer,pointerSmooth,windowOffset,windowVelocity; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector3D shift,targetShift,shiftVelocity; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
  std::unique_ptr<QOpenGLTexture> makeTexture(QImage im){if(im.isNull())return {};GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(im.width()>max||im.height()>max)im=im.scaled(max,max,Qt::KeepAspectRatio,Qt::SmoothTransformation);auto t=std::make_unique<QOpenGLTexture>(im.convertToFormat(QImage::Format_RGBA8888),QOpenGLTexture::DontGenerateMipMaps);t->setWrapMode(QOpenGLTexture::DirectionS,QOpenGLTexture::Repeat);t->setWrapMode(QOpenGLTexture::DirectionT,QOpenGLTexture::ClampToEdge);t->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);return t;}
  void requestMotion(){if(!frameTimer.isActive()){animationClock.invalidate();frameTimer.start(16);}update();}
- bool motionActive()const{return (autoRotation&&!locked&&!dragging)||particleCount>0||fog>0||cycle||(water>0&&mapAvailable[1])||(foliage>0&&mapAvailable[2])||(strength>0&&mapAvailable[0]&&(!locked&&!dragging)&&(pointer.lengthSquared()>0.000001f||pointerSmooth.lengthSquared()>0.000001f||windowOffset.lengthSquared()>0.000001f||windowVelocity.lengthSquared()>0.000001f||shift.lengthSquared()>0.000001f||windowStrength>0));}
+ bool motionActive()const{return (autoRotation&&!locked&&!dragging)||particleCount>0||fog>0||cycle||(water>0&&mapAvailable[1])||(foliage>0&&mapAvailable[2])||(strength>0&&mapAvailable[0]&&depthMode!=0&&projection==360&&stereo==0&&(!locked&&!dragging)&&(pointer.lengthSquared()>0.000001f||pointerSmooth.lengthSquared()>0.000001f||windowOffset.lengthSquared()>0.000001f||windowVelocity.lengthSquared()>0.000001f||shift.lengthSquared()>0.000001f||windowStrength>0));}
  void animate(){if(motionActive())update();else{frameTimer.stop();animationClock.invalidate();}}
  void advanceMotion(){
   float dt=animationClock.isValid()?qBound(0.f,float(animationClock.nsecsElapsed())/1e9f,.05f):1.f/60;
   animationClock.start();
   if(autoRotation&&!locked&&!dragging)yaw=std::fmod(yaw+rotationRate*dt,360.f);
   bool eligible=!locked&&!dragging&&depthMode!=0&&projection==360&&stereo==0&&mapAvailable[0]&&strength>0;
-  if(!eligible){shift={};pointerSmooth={};windowOffset={};windowVelocity={};return;}
+  if(!eligible){shift={};pointerSmooth={};windowOffset={};windowVelocity={};if(!motionActive()){frameTimer.stop();animationClock.invalidate();}return;}
   pointerSmooth+=(pointer-pointerSmooth)*(1-std::exp(-dt*7));
   QVector2D target(pointerSmooth.x()*(1-.24f*pointerSmooth.x()*pointerSmooth.x())*.9f,pointerSmooth.y()*(1-.24f*pointerSmooth.y()*pointerSmooth.y())*.54f);
   const float omega=10,decay=std::exp(-omega*dt);
@@ -111,7 +111,7 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
 public:
  std::function<void(QString)> layerDiagnostic;
  float yaw=0,pitch=0,fov=75; int projection=360,stereo=0; bool locked=false;
- explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();fpsClock.start();trace.open();frameTimer.setTimerType(Qt::PreciseTimer);connect(this,&QOpenGLWidget::frameSwapped,this,[this]{++frames;trace.swap();});connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
+ explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();fpsClock.start();trace.open();frameTimer.setTimerType(Qt::PreciseTimer);connect(this,&QOpenGLWidget::frameSwapped,this,[this]{++frames;trace.swap();if(frameTimer.isActive()&&motionActive())update();});connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
  ~Sphere(){if(context()){makeCurrent();trace.dispose(*this);
 #ifdef MINIVR_WITH_THREEPP
  if(threeBackend){threeBackend->dispose(*this);threeBackend.reset();}
@@ -127,7 +127,7 @@ public:
   for(int y=0;y<gray.height();y+=2){const auto *line=gray.constScanLine(y);for(int x=0;x<gray.width();x+=2){++histogram[line[x]];++total;}}
   int bin=0,sum=histogram[0];for(int i=0;i<12;i++){int target=int((i+.5)*total/12.0);while(bin<255&&sum<target)sum+=histogram[++bin];depthLevels[i]=total?bin/255.f:i/11.f;}
  }
- void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);if(i==0){computeDepthLevels(im);layerDepth=im;scheduleLayers();}mapAvailable[i]=!im.isNull();mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull()&&i>0)requestMotion();}
+ void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);if(i==0){computeDepthLevels(im);layerDepth=im;scheduleLayers();}mapAvailable[i]=!im.isNull();mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull())requestMotion();else update();}
  void setAutoRotation(bool on,float speed=0){autoRotation=on&&speed>0;rotationRate=speed;if(autoRotation)requestMotion();}
  void resetEffects(){clearLayers();for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;autoDepth=false;autoRotation=false;autoPhase=0;pointer={};pointerSmooth={};windowOffset={};windowVelocity={};animationClock.invalidate();particleCount=particleKind=0;day=cycle=false;shift=targetShift=shiftVelocity={};dragging=false;frameTimer.stop();update();}
  void effects(QJsonObject fx){layerEffects=fx;auto n=[&](const char*k,double d){auto v=fx.value(k);return v.isString()?v.toString().toDouble():v.toDouble(d);};strength=fx["parallaxEnabled"].toBool()?qBound(0.,n("parallaxStrength",0),100.)/100.:0;
@@ -137,8 +137,8 @@ public:
  stars=fx["stars"].toBool()?qBound(0.,n("starDensity",55),100.)/100.:0;
  day=fx["timeOfDay"].toBool();cycle=day&&fx["dayCycle"].toBool();dayPhase=qBound(0.,n("dayPhase",65),100.)/100.;dayCycleSeconds=qBound(30.,n("dayCycleSeconds",180),3600.);
  beam=fx["lightBeams"].toBool()?qBound(0.,n("beamIntensity",40),100.)/100.:0;float sy=n("sunYaw",0)*.0174532925f,sp=n("sunPitch",35)*.0174532925f;sunDirection=QVector3D(std::sin(sy)*std::cos(sp),std::sin(sp),std::cos(sy)*std::cos(sp));
- scheduleLayers();clock.restart();if(autoDepth||water>0||foliage>0||particleCount||fog>0||cycle)frameTimer.start(16);update();}
- void setDepthMode(int m){depthMode=m;update();}
+ scheduleLayers();clock.restart();requestMotion();}
+ void setDepthMode(int m){depthMode=m;requestMotion();}
  int layerCount()const{
 #ifdef MINIVR_WITH_THREEPP
  if(threeBackend)return threeBackend->layerCount();
