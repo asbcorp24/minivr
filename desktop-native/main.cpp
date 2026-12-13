@@ -120,7 +120,7 @@ void main(){vec2 p=gl_PointCoord*2.0-1.0;float r=length(p);float a=1.0-smoothste
  }
  void paintGL() override{
   glClearColor(.025f,.04f,.06f,1);glClear(GL_COLOR_BUFFER_BIT);
-  if(!ready)return;
+  if(!ready){QPainter p(this);p.setPen(Qt::white);p.drawText(rect(),Qt::AlignCenter,"OpenGL shader initialization failed");return;}
   if(changed){texture=makeTexture(pending);pending={};changed=false;}
   for(int i=0;i<3;i++)if(mapChanged[i]){maps[i]=makeTexture(mapImages[i]);mapImages[i]={};mapChanged[i]=false;}
   if(tilesChanged){tileAtlas=makeTexture(pendingAtlas);tileLookup=makeTexture(pendingLookup);pendingAtlas={};pendingLookup={};tilesChanged=false;}
@@ -143,6 +143,11 @@ void main(){vec2 p=gl_PointCoord*2.0-1.0;float r=length(p);float a=1.0-smoothste
 
 class Window final:public QMainWindow{
  QNetworkAccessManager net;
+ QDialog *journal=nullptr; QPlainTextEdit *journalText=nullptr;
+ void log(QString message){if(journalText)journalText->appendPlainText(QDateTime::currentDateTime().toString("HH:mm:ss.zzz ")+message);}
+ QString safeUrl(QUrl u){u.setUserInfo(QString());u.setFragment(QString());u.setQuery(QString());return u.toString();}
+ void logReply(QNetworkReply *r,qsizetype bytes){log(QString("HTTP %1 | %2 | %3 bytes | %4 | %5").arg(r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()).arg(safeUrl(r->url())).arg(bytes).arg(r->header(QNetworkRequest::ContentTypeHeader).toString()).arg(r->error()==QNetworkReply::NoError?QString("OK"):r->errorString()));}
+ void createJournal(){journal=new QDialog(this);journal->setWindowTitle("MiniVR — журнал диагностики");journal->resize(1000,540);auto *l=new QVBoxLayout(journal);journalText=new QPlainTextEdit;journalText->setReadOnly(true);journalText->setMaximumBlockCount(3000);l->addWidget(journalText);auto *row=new QHBoxLayout;l->addLayout(row);auto *copy=new QPushButton("Копировать всё");auto *save=new QPushButton("Сохранить TXT");auto *clear=new QPushButton("Очистить");row->addWidget(copy);row->addWidget(save);row->addWidget(clear);connect(copy,&QPushButton::clicked,this,[this]{QApplication::clipboard()->setText(journalText->toPlainText());});connect(clear,&QPushButton::clicked,journalText,&QPlainTextEdit::clear);connect(save,&QPushButton::clicked,this,[this]{auto p=QFileDialog::getSaveFileName(journal,"Сохранить журнал","minivr-log.txt","Text (*.txt)");if(p.isEmpty())return;QFile f(p);if(!f.open(QIODevice::WriteOnly)||f.write(journalText->toPlainText().toUtf8())<0)QMessageBox::warning(journal,"Журнал","Не удалось сохранить файл");});}
  TileStream tiles{net}; QTimer tileTick;
  QUrl base{"https://vr.specdpo.ru"};
  Sphere *sphere; QListWidget *catalog; QComboBox *groups,*tours; QLabel *status;
@@ -156,7 +161,7 @@ class Window final:public QMainWindow{
   QNetworkRequest req(url(path));req.setTransferTimeout(30000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);
   req.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");if(!csrf.isEmpty())req.setRawHeader("X-CSRF-Token",csrf.toUtf8());
   auto *r=post?net.post(req,QJsonDocument(body).toJson(QJsonDocument::Compact)):net.get(req);
-  connect(r,&QNetworkReply::finished,this,[this,r,done]{auto doc=QJsonDocument::fromJson(r->readAll());auto obj=doc.object();bool ok=r->error()==QNetworkReply::NoError&&doc.isObject();if(!ok){status->setText(obj.value("error").toString(r->errorString()));obj={};}r->deleteLater();done(obj);});
+  connect(r,&QNetworkReply::finished,this,[this,r,done]{auto bytes=r->readAll();if(!r->url().path().endsWith("/group-lesson.php")||r->error()!=QNetworkReply::NoError)logReply(r,bytes.size());auto doc=QJsonDocument::fromJson(bytes);auto obj=doc.object();bool ok=r->error()==QNetworkReply::NoError&&doc.isObject();if(!ok){status->setText(obj.value("error").toString(r->errorString()));obj={};}r->deleteLater();done(obj);});
  }
  void loadCatalog(){
   request("/api/mobile.php?action=catalog",[this](QJsonObject o){
@@ -170,17 +175,18 @@ class Window final:public QMainWindow{
   sphere->image(QImage());sphere->resetEffects();tiles.reset();sphere->tiles({},{});audio.stop();
   sphere->yaw=real(p["start_yaw"]);sphere->pitch=real(p["start_pitch"]);sphere->fov=qBound(30.,real(p["start_fov"],75),95.);
   sphere->projection=p["projection"].toString()=="180"?180:360;auto st=p["stereo"].toString();sphere->stereo=st=="sbs"?1:st=="tb"?2:0;
-  auto u=url(p["image"].toString());if(u.scheme()!="https"||u.host()!=base.host()){status->setText("Недопустимый адрес изображения");return;}
+  log("Сцена: "+p["title"].toString());auto u=url(p["image"].toString());if(p["image"].toString().isEmpty()||u.scheme()!="https"||u.host()!=base.host()||u.port(443)!=base.port(443)){log("Недопустимый адрес изображения: "+safeUrl(u));status->setText("Недопустимый адрес изображения");return;}
   auto original=[this,u,g,p]{
+  log("Загрузка оригинала: "+safeUrl(u));
   QNetworkRequest req(u);req.setTransferTimeout(120000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);
-  auto *r=net.get(req);connect(r,&QNetworkReply::finished,this,[this,r,g,p]{auto bytes=r->readAll();bool ok=r->error()==QNetworkReply::NoError;r->deleteLater();if(g!=generation)return;QImage im;if(ok)im.loadFromData(bytes);sphere->image(im);status->setText(im.isNull()?"Ошибка загрузки панорамы":p["title"].toString());});
+  auto *r=net.get(req);connect(r,&QNetworkReply::finished,this,[this,r,g,p]{auto bytes=r->readAll();bool ok=r->error()==QNetworkReply::NoError;logReply(r,bytes.size());r->deleteLater();if(g!=generation)return;QImage im;QString error; if(ok){QBuffer buffer(&bytes);buffer.open(QIODevice::ReadOnly);QImageReader reader(&buffer);reader.setDecideFormatFromContent(true);auto size=reader.size();log(QString("Декодер: %1; размер %2 x %3").arg(QString::fromLatin1(reader.format())).arg(size.width()).arg(size.height()));if(size.isValid()&&(size.width()>8192||size.height()>8192)){size.scale(8192,8192,Qt::KeepAspectRatio);reader.setScaledSize(size);log("Уменьшение оригинала до 8192 для резервного режима");}im=reader.read();error=reader.errorString();}if(im.isNull()){log("Ошибка изображения: "+(ok?error:QString("сетевой запрос не выполнен")));status->setText("Ошибка загрузки панорамы — откройте Журнал");}else{log(QString("Изображение готово: %1 x %2").arg(im.width()).arg(im.height()));status->setText(p["title"].toString());}sphere->image(im);});
   };
   auto manifest=url(p["tiles_manifest"].toString());
   if(sphere->projection==360&&sphere->stereo==0&&!p["tiles_manifest"].toString().isEmpty()&&manifest.scheme()=="https"&&manifest.host()==base.host()&&manifest.port(443)==base.port(443)){
-   tiles.baseReady=[this,g,p](QImage im){if(g!=generation)return;sphere->image(im);status->setText(p["title"].toString());};
+   tiles.baseReady=[this,g,p](QImage im){if(g!=generation)return;log("Базовый уровень тайлов загружен");sphere->image(im);status->setText(p["title"].toString());};
    tiles.changed=[this,g](const QImage&a,const QImage&l,TileStream::Level level){if(g==generation)sphere->tiles(a,l,level);};
-   tiles.failed=[this,g,original]{if(g==generation){sphere->tiles({},{});original();}};
-   tiles.open(manifest);
+   tiles.failed=[this,g,original]{if(g==generation){log("Ошибка тайлов, переход к оригиналу");sphere->tiles({},{});original();}};
+   log("Манифест тайлов: "+safeUrl(manifest));tiles.open(manifest);
   }else original();
   auto a=url(p["scene_audio"].toString());if(!p["scene_audio"].toString().isEmpty()&&a.scheme()=="https"&&a.host()==base.host()&&(mode=="viewer"||lesson["audio"].toBool(true))){audio.setSource(a);audio.play();}
   auto fx=p["effects"].toObject();sphere->effects(fx);
@@ -188,7 +194,7 @@ class Window final:public QMainWindow{
    const char* keys[]={"parallaxDepth","parallaxWaterMask","parallaxFoliageMask"};
    for(int i=0;i<3;i++){auto path=fx[keys[i]].toString();if(path.isEmpty())continue;auto asset=url(path);if(asset.scheme()!="https"||asset.host()!=base.host()||asset.port(443)!=base.port(443))continue;
     QNetworkRequest mr(asset);mr.setTransferTimeout(30000);mr.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);
-    auto *reply=net.get(mr);connect(reply,&QNetworkReply::finished,this,[this,reply,g,i]{auto bytes=reply->readAll();bool ok=reply->error()==QNetworkReply::NoError;reply->deleteLater();if(g!=generation)return;QImage im;if(ok&&bytes.size()<33554432)im.loadFromData(bytes);sphere->effectMap(i,im);});
+    auto *reply=net.get(mr);connect(reply,&QNetworkReply::finished,this,[this,reply,g,i]{auto bytes=reply->readAll();logReply(reply,bytes.size());bool ok=reply->error()==QNetworkReply::NoError;reply->deleteLater();if(g!=generation)return;QImage im;if(ok&&bytes.size()<33554432)im.loadFromData(bytes);sphere->effectMap(i,im);});
    }
   }
   rotate.stop();rotationSpeed=qBound(0.,real(fx["rotationSpeed"],1),10.);if(mode=="viewer"&&fx["rotation"].toBool()&&rotationSpeed>0)rotate.start(30);
@@ -223,9 +229,9 @@ class Window final:public QMainWindow{
  }
 public:
  Window(){
-  setWindowTitle("MiniVR Desktop");resize(1400,850);auto *bar=addToolBar("MiniVR");bar->setMovable(false);
+  createJournal();tiles.diagnostic=[this](QString msg){log(msg);};setWindowTitle("MiniVR Desktop");resize(1400,850);auto *bar=addToolBar("MiniVR");bar->setMovable(false);
   auto action=[this,bar](QString title,auto fn){auto *a=bar->addAction(title);connect(a,&QAction::triggered,this,fn);};
-  action("Просмотр",[this]{selectMode("viewer");});action("Преподаватель",[this]{selectMode("teacher");});action("Ученик",[this]{selectMode("student");});
+  action("Журнал",[this]{journal->show();journal->raise();journal->activateWindow();});action("Просмотр",[this]{selectMode("viewer");});action("Преподаватель",[this]{selectMode("teacher");});action("Ученик",[this]{selectMode("student");});
   action("Выйти",[this]{if(role.isEmpty()){selectMode("viewer");return;}request("/api/desktop-session.php?action=logout",[this](QJsonObject o){if(o["ok"].toBool()){role.clear();csrf.clear();selectMode("viewer");}}, {},true);});
   auto *depthMenu=new QComboBox;depthMenu->addItems({"3D выключено","Параллакс 12 уровней","Ray Marching"});depthMenu->setCurrentIndex(1);bar->addWidget(depthMenu);connect(depthMenu,&QComboBox::currentIndexChanged,this,[this](int i){sphere->setDepthMode(i);});
   action("Полный экран",[this]{isFullScreen()?showNormal():showFullScreen();});
@@ -240,7 +246,8 @@ public:
   sphere=new Sphere;right->addWidget(sphere,1);setCentralWidget(root);status=new QLabel;statusBar()->addWidget(status,1);
   audio.setAudioOutput(&output);advance.setSingleShot(true);connect(&advance,&QTimer::timeout,this,[this]{freeScene(index+1);});connect(&poll,&QTimer::timeout,this,[this]{tick();});connect(&rotate,&QTimer::timeout,this,[this]{if(!sphere->interacting()&&!sphere->locked){sphere->yaw=std::fmod(sphere->yaw+float(rotationSpeed*.03),360.f);sphere->update();}});connect(catalog,&QListWidget::itemDoubleClicked,this,[this](auto *i){openItem(i);});
   connect(&tileTick,&QTimer::timeout,this,[this]{tiles.view(sphere->yaw,sphere->pitch,sphere->fov,sphere->width(),sphere->height());});tileTick.start(100);
-  loadCatalog();
+  connect(&net,&QNetworkAccessManager::sslErrors,this,[this](QNetworkReply *r,const QList<QSslError>& errors){for(const auto &e:errors)log("TLS "+safeUrl(r->url())+": "+e.errorString());});
+  log("MiniVR Desktop запущен");loadCatalog();
  }
 };
 int main(int argc,char**argv){QSurfaceFormat format;format.setVersion(3,3);format.setProfile(QSurfaceFormat::CoreProfile);QSurfaceFormat::setDefaultFormat(format);QApplication app(argc,argv);QImageReader::setAllocationLimit(512);app.setApplicationName("MiniVR");Window window;window.show();return app.exec();}
