@@ -33,6 +33,7 @@
 #include <array>
 #include <memory>
 #include <functional>
+#include <deque>
 
 class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QOpenGLShaderProgram shader,layerShader;
@@ -41,8 +42,9 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
 #ifdef MINIVR_WITH_THREEPP
  std::unique_ptr<MiniThree::Backend> threeBackend;
  bool threeFailed=false;
+ bool threeOwnsResources=false;
  bool preferThree=!qEnvironmentVariableIsSet("MINIVR_LEGACY_GL");
- void disableThree(QString reason){threeFailed=true;activeBackend="OpenGL";if(threeBackend){threeBackend->dispose(*this);threeBackend.reset();}if(layerDiagnostic)layerDiagnostic("ThreePP fallback: "+reason);glBindFramebuffer(GL_FRAMEBUFFER,defaultFramebufferObject());}
+ void disableThree(QString reason){threeFailed=true;activeBackend="OpenGL";if(threeBackend){threeBackend->dispose(*this);threeBackend.reset();}if(layerDiagnostic)layerDiagnostic("ThreePP error: "+reason+". Restart with MINIVR_LEGACY_GL=1.");glBindFramebuffer(GL_FRAMEBUFFER,defaultFramebufferObject());}
 #endif
  struct GpuLayer{GLuint vao=0,vbo=0;std::unique_ptr<QOpenGLTexture> image,mask;};
  std::vector<GpuLayer> gpuLayers;GLuint layerEbo=0;GLsizei layerIndexCount=0;
@@ -76,12 +78,12 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  }
  std::unique_ptr<QOpenGLTexture> texture;
  QImage pending; bool changed=false,ready=false;
- QImage pendingAtlas,pendingLookup,lastTileLookup,lastTileAtlas; bool fullTileUpload=true; TileStream::Level tileLevel; bool tilesChanged=false; std::unique_ptr<QOpenGLTexture> tileAtlas,tileLookup;
- std::unique_ptr<QOpenGLTexture> maps[3]; QImage mapImages[3]; bool mapChanged[3]={false,false,false};
+ std::deque<TileStream::Patch> tilePatches; QImage legacyLookup; std::array<QPoint,64> legacySlots; TileStream::Level tileLevel; bool tilesChanged=false; std::unique_ptr<QOpenGLTexture> tileAtlas,tileLookup;
+ std::unique_ptr<QOpenGLTexture> maps[3]; QImage mapImages[3]; bool mapAvailable[3]={false,false,false}; bool mapChanged[3]={false,false,false};
  std::array<float,12> depthLevels{};
  QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock,animationClock,paintClock; qint64 paintNs=0; int paintCount=0; double cpuMs=0; float manualGain=1,rotationGain=1,windowStrength=0,autoAmplitude=0,autoSpeed=1; bool autoDepth=false; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector3D shift,targetShift,shiftVelocity; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
  std::unique_ptr<QOpenGLTexture> makeTexture(QImage im){if(im.isNull())return {};GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(im.width()>max||im.height()>max)im=im.scaled(max,max,Qt::KeepAspectRatio,Qt::SmoothTransformation);auto t=std::make_unique<QOpenGLTexture>(im.convertToFormat(QImage::Format_RGBA8888),QOpenGLTexture::DontGenerateMipMaps);t->setWrapMode(QOpenGLTexture::DirectionS,QOpenGLTexture::Repeat);t->setWrapMode(QOpenGLTexture::DirectionT,QOpenGLTexture::ClampToEdge);t->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);return t;}
- void animate(){const float dt=animationClock.isValid()?qBound(.001f,float(animationClock.restart())/1000.f,.05f):.016f,omega=10.f,decay=std::exp(-omega*dt);if(!animationClock.isValid())animationClock.start();auto change=shift-targetShift;auto term=shiftVelocity+change*omega;shift=targetShift+(change+term*dt)*decay;shiftVelocity=(shiftVelocity-term*(omega*dt))*decay;if((shift-targetShift).lengthSquared()<.000001f&&shiftVelocity.lengthSquared()<.000001f){shift=targetShift;shiftVelocity={};}if(autoDepth||particleCount>0||fog>0||cycle||(water>0&&maps[1])||(foliage>0&&maps[2])||(shift-targetShift).lengthSquared()>0||shiftVelocity.lengthSquared()>0)update();else{update();frameTimer.stop();}}
+ void animate(){const float dt=animationClock.isValid()?qBound(.001f,float(animationClock.restart())/1000.f,.05f):.016f,omega=10.f,decay=std::exp(-omega*dt);if(!animationClock.isValid())animationClock.start();auto change=shift-targetShift;auto term=shiftVelocity+change*omega;shift=targetShift+(change+term*dt)*decay;shiftVelocity=(shiftVelocity-term*(omega*dt))*decay;if((shift-targetShift).lengthSquared()<.000001f&&shiftVelocity.lengthSquared()<.000001f){shift=targetShift;shiftVelocity={};}if(autoDepth||particleCount>0||fog>0||cycle||(water>0&&mapAvailable[1])||(foliage>0&&mapAvailable[2])||(shift-targetShift).lengthSquared()>0||shiftVelocity.lengthSquared()>0)update();else{update();frameTimer.stop();}}
  GLuint vao=0; QPointF last;
  QOpenGLShaderProgram particleShader; bool particleReady=false; int particleKind=0,particleCount=0;float particleSpeed=1,particleWind=0,particleOpacity=.8f,fog=0,fogHeight=0,stars=0,dayPhase=.65f,dayCycleSeconds=180,beam=0;bool day=false,cycle=false;QVector3D sunDirection{0,0,1};
 public:
@@ -93,7 +95,8 @@ public:
  if(threeBackend){threeBackend->dispose(*this);threeBackend.reset();}
 #endif
  clearGpuLayers();texture.reset();tileAtlas.reset();tileLookup.reset();for(auto &m:maps)m.reset();if(vao)glDeleteVertexArrays(1,&vao);doneCurrent();}}
- void tiles(QImage atlas,QImage lookup,TileStream::Level l={}){if(l.id!=tileLevel.id||lookup.isNull()||lastTileLookup.size()!=lookup.size())fullTileUpload=true;pendingAtlas=std::move(atlas);pendingLookup=std::move(lookup);tileLevel=l;tilesChanged=true;update();}
+ void resetTiles(TileStream::Level l={}){tilePatches.clear();tileLevel=l;tilesChanged=true;update();}
+ void pushTile(TileStream::Patch p){for(auto it=tilePatches.begin();it!=tilePatches.end();++it)if(it->slot==p.slot){tilePatches.erase(it);break;}tilePatches.push_back(std::move(p));update();}
  void baseImage(QImage im){pending=std::move(im);changed=true;update();}
  void image(QImage im){if(im.isNull())clearLayers();else{layerPhoto=im;scheduleLayers();}baseImage(std::move(im));}
  void computeDepthLevels(const QImage &im){
@@ -101,7 +104,7 @@ public:
   for(int y=0;y<gray.height();y+=2){const auto *line=gray.constScanLine(y);for(int x=0;x<gray.width();x+=2){++histogram[line[x]];++total;}}
   int bin=0,sum=histogram[0];for(int i=0;i<12;i++){int target=int((i+.5)*total/12.0);while(bin<255&&sum<target)sum+=histogram[++bin];depthLevels[i]=total?bin/255.f:i/11.f;}
  }
- void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);if(i==0){computeDepthLevels(im);layerDepth=im;scheduleLayers();}mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull()&&i>0)frameTimer.start(16);update();}
+ void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);if(i==0){computeDepthLevels(im);layerDepth=im;scheduleLayers();}mapAvailable[i]=!im.isNull();mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull()&&i>0)frameTimer.start(16);update();}
  void resetEffects(){clearLayers();for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;autoDepth=false;animationClock.invalidate();particleCount=particleKind=0;day=cycle=false;shift=targetShift=shiftVelocity={};dragging=false;frameTimer.stop();update();}
  void effects(QJsonObject fx){layerEffects=fx;auto n=[&](const char*k,double d){auto v=fx.value(k);return v.isString()?v.toString().toDouble():v.toDouble(d);};strength=fx["parallaxEnabled"].toBool()?qBound(0.,n("parallaxStrength",0),100.)/100.:0;
  manualGain=qBound(0.,n("parallaxMotionStrength",100),200.)/100.;rotationGain=qBound(0.,n("parallaxRotationStrength",100),200.)/100.;windowStrength=fx["parallaxDepthWindow"].toBool()?qBound(0.,n("parallaxDepthWindowStrength",50),100.)/100.:0;autoDepth=strength>0&&fx["parallaxAuto"].toBool();autoAmplitude=qBound(0.,n("parallaxAutoAmplitude",30),100.)/100.;autoSpeed=qBound(.1,n("parallaxAutoSpeed",1),10.);nonlinear=fx["parallaxNonlinear"].toBool()?qBound(0.,n("parallaxNonlinearStrength",50),100.)/100.:0;water=fx["parallaxWaterMotion"].toBool()?qBound(0.,n("parallaxWaterStrength",45),100.)/100.:0;foliage=fx["parallaxMicroMotion"].toBool()?qBound(0.,n("parallaxMicroMotionStrength",60),100.)/100.:0;waterSpeed=qBound(.1,n("parallaxWaterSpeed",1),5.);foliageSpeed=qBound(.1,n("parallaxMicroMotionSpeed",1),5.);QStringList kinds={"none","rain","snow","leaves","insects","dust","birds","bubbles"};particleKind=int(qMax<qsizetype>(0,kinds.indexOf(fx["particles"].toString())));if(!particleKind&&fx["fireflies"].toBool())particleKind=4;double density=qBound(0.,n("density",0),100.);if(particleKind==4&&fx["fireflies"].toBool())density=qMax(density,qBound(0.,n("fireflyDensity",40),100.));particleCount=particleKind?int(density*(particleKind==1?8:particleKind==6?.4:4)):0;
@@ -112,6 +115,11 @@ public:
  beam=fx["lightBeams"].toBool()?qBound(0.,n("beamIntensity",40),100.)/100.:0;float sy=n("sunYaw",0)*.0174532925f,sp=n("sunPitch",35)*.0174532925f;sunDirection=QVector3D(std::sin(sy)*std::cos(sp),std::sin(sp),std::cos(sy)*std::cos(sp));
  scheduleLayers();clock.restart();if(autoDepth||water>0||foliage>0||particleCount||fog>0||cycle)frameTimer.start(16);update();}
  void setDepthMode(int m){depthMode=m;update();}
+ int layerCount()const{
+#ifdef MINIVR_WITH_THREEPP
+ if(threeBackend)return threeBackend->layerCount();
+#endif
+ return int(gpuLayers.size());}
  bool interacting()const{return dragging;}
  QString tracePath()const{return trace.path;}
  void traceEvent(const char* name,double ms){trace.event(name,ms);}
@@ -130,17 +138,20 @@ protected:
  }
  void paintGL() override{
   trace.begin(*this,int(changed)|int(tilesChanged)*2|int(layersChanged)*4|int(mapChanged[0]||mapChanged[1]||mapChanged[2])*8);
-  struct TraceScope{std::function<void()> finish;~TraceScope(){finish();}} traceScope{[this]{trace.end(*this,activeBackend,yaw,pitch,qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),int(gpuLayers.size()),dragging);}};
+  struct TraceScope{std::function<void()> finish;~TraceScope(){finish();}} traceScope{[this]{trace.end(*this,activeBackend,yaw,pitch,qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),layerCount(),dragging);}};
   QElapsedTimer stage;stage.start();
   paintClock.start();struct PaintScope{QElapsedTimer &clock;qint64 &ns;int &count;~PaintScope(){ns+=clock.nsecsElapsed();++count;}} measure{paintClock,paintNs,paintCount};
   glClearColor(.025f,.04f,.06f,1);glClear(GL_COLOR_BUFFER_BIT);
   if(!ready){QPainter p(this);p.setPen(Qt::white);p.drawText(rect(),Qt::AlignCenter,"OpenGL shader initialization failed");return;}
 #ifdef MINIVR_WITH_THREEPP
-  if(preferThree&&!threeFailed&&!threeBackend){try{threeBackend=std::make_unique<MiniThree::Backend>();threeBackend->initialize(qMax(1,width()),qMax(1,height()));}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
+  if(preferThree&&!threeFailed&&!threeBackend){try{threeBackend=std::make_unique<MiniThree::Backend>();threeBackend->initialize(qMax(1,width()),qMax(1,height()));threeOwnsResources=true;}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
 #endif
   if(changed){
 #ifdef MINIVR_WITH_THREEPP
    if(threeBackend){try{threeBackend->setImage(pending);}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
+#endif
+   #ifdef MINIVR_WITH_THREEPP
+   if(!threeOwnsResources)
 #endif
    texture=makeTexture(pending);pending={};changed=false;
   }
@@ -148,42 +159,67 @@ protected:
 #ifdef MINIVR_WITH_THREEPP
    if(threeBackend){try{threeBackend->setMap(i,mapImages[i]);}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
 #endif
+   #ifdef MINIVR_WITH_THREEPP
+   if(!threeOwnsResources)
+#endif
    maps[i]=makeTexture(mapImages[i]);mapImages[i]={};mapChanged[i]=false;}
   trace.uploadMs=stage.nsecsElapsed()/1e6;stage.restart();
   if(tilesChanged){
 #ifdef MINIVR_WITH_THREEPP
-   if(threeBackend){try{threeBackend->setTiles(pendingAtlas,pendingLookup,fullTileUpload);}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
+   if(threeBackend)threeBackend->resetTiles(tileLevel);
+   if(!threeOwnsResources)
 #endif
-   if(pendingAtlas.isNull()||pendingLookup.isNull()){tileAtlas.reset();tileLookup.reset();}
-   else if(!tileAtlas||!tileLookup||tileLookup->width()!=pendingLookup.width()||tileLookup->height()!=pendingLookup.height()){tileAtlas=makeTexture(pendingAtlas);tileLookup=makeTexture(pendingLookup);}
-   else{
-    auto lookup=pendingLookup.convertToFormat(QImage::Format_RGBA8888);
-    for(int y=0;y<lookup.height();++y)for(int x=0;x<lookup.width();++x){auto loc=lookup.pixelColor(x,y);if(!loc.alpha())continue;int sx=loc.red()*512,sy=loc.green()*512;if(!fullTileUpload&&lastTileLookup.pixelColor(x,y)==loc&&!lastTileAtlas.isNull()){bool same=true;for(int row=0;row<512;++row){if(std::memcmp(pendingAtlas.constScanLine(sy+row)+sx*4,lastTileAtlas.constScanLine(sy+row)+sx*4,512*4)!=0){same=false;break;}}if(same)continue;}auto patch=pendingAtlas.copy(sx,sy,512,512).convertToFormat(QImage::Format_RGBA8888);tileAtlas->bind(4);glTexSubImage2D(GL_TEXTURE_2D,0,sx,sy,512,512,GL_RGBA,GL_UNSIGNED_BYTE,patch.constBits());tileAtlas->release(4);}
-    tileLookup->bind(5);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,lookup.width(),lookup.height(),GL_RGBA,GL_UNSIGNED_BYTE,lookup.constBits());tileLookup->release(5);
+   {
+    tileAtlas.reset();tileLookup.reset();legacyLookup={};legacySlots.fill(QPoint(-1,-1));
+    if(tileLevel.cols>0&&tileLevel.rows>0){
+     legacyLookup=QImage(tileLevel.cols,tileLevel.rows,QImage::Format_RGBA8888);legacyLookup.fill(Qt::transparent);
+     tileLookup=makeTexture(legacyLookup);tileLookup->setMinMagFilters(QOpenGLTexture::Nearest,QOpenGLTexture::Nearest);
+     tileAtlas=std::make_unique<QOpenGLTexture>(QOpenGLTexture::Target2D);tileAtlas->setSize(4096,4096);tileAtlas->setFormat(QOpenGLTexture::RGBA8_UNorm);tileAtlas->allocateStorage(QOpenGLTexture::RGBA,QOpenGLTexture::UInt8);tileAtlas->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);tileAtlas->setWrapMode(QOpenGLTexture::ClampToEdge);
+    }
    }
-   lastTileLookup=pendingLookup;lastTileAtlas=pendingAtlas;fullTileUpload=false;pendingAtlas={};pendingLookup={};tilesChanged=false;
+   tilesChanged=false;
+  }
+#ifdef MINIVR_WITH_THREEPP
+  if(threeBackend){while(!tilePatches.empty()){threeBackend->pushTile(std::move(tilePatches.front()));tilePatches.pop_front();}}
+  else if(!threeOwnsResources)
+#endif
+  if(tileAtlas&&tileLookup&&!tilePatches.empty()){
+   QElapsedTimer budget;budget.start();int count=0;tileAtlas->bind(4);
+   while(!tilePatches.empty()&&count<2&&(count==0||budget.nsecsElapsed()<2000000)){
+    auto p=std::move(tilePatches.front());tilePatches.pop_front();if(p.slot<0||p.slot>=64||!legacyLookup.rect().contains(p.x,p.y)||p.image.isNull())continue;
+    auto prev=legacySlots[p.slot];if(legacyLookup.rect().contains(prev))legacyLookup.setPixelColor(prev,Qt::transparent);
+    auto im=p.image.convertToFormat(QImage::Format_RGBA8888);glTexSubImage2D(GL_TEXTURE_2D,0,p.slot%8*512,p.slot/8*512,im.width(),im.height(),GL_RGBA,GL_UNSIGNED_BYTE,im.constBits());
+    legacySlots[p.slot]=QPoint(p.x,p.y);legacyLookup.setPixelColor(p.x,p.y,QColor(p.slot%8,p.slot/8,0,255));++count;
+   }
+   tileAtlas->release(4);tileLookup->bind(5);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,legacyLookup.width(),legacyLookup.height(),GL_RGBA,GL_UNSIGNED_BYTE,legacyLookup.constBits());tileLookup->release(5);
+   if(!tilePatches.empty())update();
   }
   trace.tileMs=stage.nsecsElapsed()/1e6;stage.restart();
   if(layersChanged){
 #ifdef MINIVR_WITH_THREEPP
    if(threeBackend){try{threeBackend->setLayers(pendingLayers);}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}}
 #endif
+   #ifdef MINIVR_WITH_THREEPP
+   if(!threeOwnsResources)
+#endif
    if(layerReady)uploadLayers();pendingLayers={};layersChanged=false;
   }
   trace.layerMs=stage.nsecsElapsed()/1e6;stage.restart();
-  if(!texture)return;
   bool layered=layerReady&&depthMode==1&&strength>0&&projection==360&&stereo==0&&!gpuLayers.empty()&&cleanBackdrop;
   activeBackend="OpenGL";
 #ifdef MINIVR_WITH_THREEPP
   if(threeBackend){
+   if(!threeBackend->hasImage()){activeBackend="ThreePP";return;}
+   layered=depthMode==1&&strength>0&&projection==360&&stereo==0;
    MiniThree::Frame f;f.yaw=yaw;f.pitch=pitch;f.fov=fov;f.phase=float(clock.elapsed())/1000.f;f.projection=projection;f.stereo=stereo;f.depthMode=depthMode;f.strength=strength;f.nonlinear=nonlinear;f.depthLevels=depthLevels;f.layered=layered;
    f.shift=locked||dragging?QVector3D{}:shift;
    if(!locked&&!dragging&&autoDepth){float phase=f.phase*autoSpeed,sway=strength*autoAmplitude*rotationGain;f.shift+=QVector3D(std::sin(phase)*sway*.85f,std::sin(phase*.65f+.4f)*sway*.18f,std::cos(phase)*sway*.2f);}
    f.water=water;f.foliage=foliage;f.waterSpeed=waterSpeed;f.foliageSpeed=foliageSpeed;f.fog=fog;f.fogHeight=fogHeight;f.stars=stars;f.day=int(day);f.dayPhase=cycle?std::fmod(dayPhase+f.phase/dayCycleSeconds,1.f):dayPhase;f.beam=beam;f.sun=sunDirection;
    f.particleKind=particleKind;f.particleCount=particleCount;f.particleSpeed=particleSpeed;f.particleWind=particleWind;f.particleOpacity=particleOpacity;f.tileW=tileLevel.w;f.tileH=tileLevel.h;
-   try{if(threeBackend->draw(*this,defaultFramebufferObject(),qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),f)){activeBackend="ThreePP";trace.renderMs=stage.nsecsElapsed()/1e6;return;}disableThree("framebuffer presentation failed");}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}
+   try{if(threeBackend->draw(*this,defaultFramebufferObject(),qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),f)){activeBackend="ThreePP";trace.tileMs+=threeBackend->lastTileMs();trace.layerMs+=threeBackend->lastLayerMs();trace.renderMs=stage.nsecsElapsed()/1e6; if(threeBackend->lastTileCount())trace.event("gpu_tile_upload",threeBackend->lastTileMs());if(threeBackend->lastLayerMs()>0.1)trace.event("gpu_layer_stage",threeBackend->lastLayerMs());if(threeBackend->workPending())update();return;}disableThree("framebuffer presentation failed");}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}
   }
 #endif
+  if(!texture)return;
   glBindFramebuffer(GL_FRAMEBUFFER,defaultFramebufferObject());glViewport(0,0,qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()));glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
   auto *baseTexture=layered?cleanBackdrop.get():texture.get();
   shader.bind();baseTexture->bind(0);shader.setUniformValue("layerBackdrop",int(layered));shader.setUniformValue("photo",0);shader.setUniformValue("yaw",yaw*.0174532925f);shader.setUniformValue("pitch",pitch*.0174532925f);shader.setUniformValue("scale",std::tan(fov*.00872664625f));shader.setUniformValue("aspect",float(width())/qMax(1,height()));shader.setUniformValue("projection",projection);shader.setUniformValue("stereo",stereo);
@@ -314,7 +350,7 @@ class Window final:public QMainWindow{
  }
  void showScene(QJsonObject p,QString key){
   if(key==currentKey)return;currentKey=key;int g=++generation;
-  sphere->image(QImage());sphere->resetEffects();tiles.reset();sphere->tiles({},{});++guideSerial;audio.stop();audio.setSource(QUrl());activeScene=p;sceneTitle->setText(p["title"].toString());cameraKeys=p["camera_keyframes"].toArray();prepareCamera(p);guideButton->setEnabled(false);guideSeek->setValue(0);
+  sphere->image(QImage());sphere->resetEffects();tiles.reset();sphere->resetTiles();++guideSerial;audio.stop();audio.setSource(QUrl());activeScene=p;sceneTitle->setText(p["title"].toString());cameraKeys=p["camera_keyframes"].toArray();prepareCamera(p);guideButton->setEnabled(false);guideSeek->setValue(0);
   sphere->yaw=real(p["start_yaw"]);sphere->pitch=real(p["start_pitch"]);sphere->fov=qBound(30.,real(p["start_fov"],75),95.);
   sphere->projection=p["projection"].toString()=="180"?180:360;auto st=p["stereo"].toString();sphere->stereo=st=="sbs"?1:st=="tb"?2:0;
   log("Сцена: "+p["title"].toString());auto u=url(p["image"].toString());if(p["image"].toString().isEmpty()||u.scheme()!="https"||u.host()!=base.host()||u.port(443)!=base.port(443)){log("Недопустимый адрес изображения: "+safeUrl(u));status->setText("Недопустимый адрес изображения");return;}
@@ -326,8 +362,9 @@ class Window final:public QMainWindow{
   auto manifest=url(p["tiles_manifest"].toString());
   if(sphere->projection==360&&sphere->stereo==0&&!p["tiles_manifest"].toString().isEmpty()&&manifest.scheme()=="https"&&manifest.host()==base.host()&&manifest.port(443)==base.port(443)){
    tiles.baseReady=[this,g,p](QImage im){if(g!=generation)return;log("Базовый уровень тайлов загружен");sphere->baseImage(im);status->setText(p["title"].toString());};
-   tiles.changed=[this,g](const QImage&a,const QImage&l,TileStream::Level level){if(g==generation)sphere->tiles(a,l,level);};
-   tiles.failed=[this,g,original]{if(g==generation){log("Ошибка тайлов, переход к оригиналу");sphere->tiles({},{});original();}};
+   tiles.levelChanged=[this,g](TileStream::Level level){if(g==generation)sphere->resetTiles(level);};
+   tiles.patchReady=[this,g](TileStream::Patch p){if(g==generation)sphere->pushTile(std::move(p));};
+   tiles.failed=[this,g,original]{if(g==generation){log("Ошибка тайлов, переход к оригиналу");sphere->resetTiles();original();}};
    log("Манифест тайлов: "+safeUrl(manifest));tiles.open(manifest);if(p["effects"].toObject()["parallaxEnabled"].toBool())original();
   }else original();
   auto a=url(p["scene_audio"].toString());if(!p["scene_audio"].toString().isEmpty()&&a.scheme()=="https"&&a.host()==base.host()){auto serial=++guideSerial;cachedAudio(a,[this,serial,g](QUrl local){if(serial!=guideSerial||g!=generation)return;audio.setSource(local);guideButton->setEnabled(true);if(guideEnabled&&(mode=="viewer"||lesson["audio"].toBool(true)))audio.play();});}
