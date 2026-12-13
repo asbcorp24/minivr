@@ -41,10 +41,26 @@ static std::shared_ptr<Mesh> sphere(QImage image){
  for(int y=0;y<ny;++y)for(int x=0;x<nx;++x){quint32 a=y*(nx+1)+x,b=a+nx+1;ix<<a<<b<<a+1<<a+1<<b<<b+1;}return mesh(v,ix,image,-20,false);
 }
 int main(int argc,char**argv){
- QApplication app(argc,argv);app.setApplicationName("MiniVRThreePP");auto args=app.arguments();LaunchScene selected;if(args.size()<2){selected=selectScene();if(selected.photo.isEmpty())return 0;args<<selected.photo;if(!selected.depth.isEmpty())args<<selected.depth;}
+ QApplication app(argc,argv);app.setApplicationName("MiniVRThreePP");QImageReader::setAllocationLimit(512);auto args=app.arguments();LaunchScene selected;if(args.size()<2){selected=selectScene();if(selected.photo.isEmpty())return 0;args<<selected.photo;if(!selected.depth.isEmpty())args<<selected.depth;}
  if(args.size()<2){std::cerr<<"Usage: MiniVRThreePP panorama.jpg [depth.png] [effects.json] [--uncapped]\n";return 2;}
- QImageReader reader(args[1]);reader.setDecideFormatFromContent(true);auto size=reader.size();if(size.width()>8192){size.scale(8192,4096,Qt::KeepAspectRatio);reader.setScaledSize(size);}auto photo=reader.read();if(photo.isNull()||photo.width()!=2*photo.height()){std::cerr<<"Expected a 2:1 panorama\n";return 2;}
- QImage depth;if(args.size()>2&&!args[2].startsWith("--")){QImageReader dr(args[2]);dr.setDecideFormatFromContent(true);depth=dr.read();}QJsonObject fx{{"parallaxEnabled",true},{"parallaxStrength",75},{"parallaxGroups",12}};
+ auto readImage=[](const QString &path,int limit)->QImage{
+ QImageReader reader(path);reader.setDecideFormatFromContent(true);auto size=reader.size();
+ std::cout<<"Image: "<<path.toStdString()<<" | format="<<reader.format().toStdString()<<" | "<<size.width()<<" x "<<size.height()<<std::endl;
+ if(size.isValid()&&(size.width()>limit||size.height()>limit)){size.scale(limit,limit,Qt::KeepAspectRatio);reader.setScaledSize(size);}
+ auto im=reader.read();
+ if(im.isNull()){QStringList formats;for(auto f:QImageReader::supportedImageFormats())formats<<QString::fromLatin1(f);std::cerr<<"Decode failed: "<<reader.errorString().toStdString()<<" | supported: "<<formats.join(", ").toStdString()<<std::endl;return {};}
+ std::cout<<"Decoded: "<<im.width()<<" x "<<im.height()<<std::endl;
+ return im;
+ };
+ auto photo=readImage(args[1],8192);
+ if(photo.isNull()){QMessageBox::critical(nullptr,"MiniVR ThreePP","Не удалось декодировать панораму. Подробности в консоли.");return 2;}
+ if(photo.width()!=2*photo.height()){
+ double ratio=double(photo.width())/photo.height();
+ if(std::abs(ratio-2.)>.10&&QMessageBox::question(nullptr,"MiniVR ThreePP",QString("Размер %1 x %2 не соответствует 2:1. Растянуть изображение до 2:1? Это не преобразование цилиндрической проекции.").arg(photo.width()).arg(photo.height()))!=QMessageBox::Yes)return 0;
+ int w=std::min(8192,photo.width());w=std::max(2,w-w%2);photo=photo.scaled(w,w/2,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+ std::cout<<"Normalized panorama: "<<photo.width()<<" x "<<photo.height()<<std::endl;
+ }
+ QImage depth;if(args.size()>2&&!args[2].startsWith("--")){depth=readImage(args[2],4096);if(depth.isNull())std::cerr<<"Depth unavailable; using single sphere"<<std::endl;else if(depth.width()!=2*depth.height()){int w=std::max(2,depth.width()-depth.width()%2);depth=depth.scaled(w,w/2,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);std::cout<<"Normalized depth: "<<depth.width()<<" x "<<depth.height()<<std::endl;}}QJsonObject fx{{"parallaxEnabled",true},{"parallaxStrength",75},{"parallaxGroups",12}};
  if(!selected.effects.isEmpty())fx=selected.effects;
  if(args.size()>3&&!args[3].startsWith("--")){QFile f(args[3]);if(f.open(QIODevice::ReadOnly))fx=QJsonDocument::fromJson(f.readAll()).object();}
  LayerDepth::Prepared prepared;if(!depth.isNull()&&depth.width()==2*depth.height()){
