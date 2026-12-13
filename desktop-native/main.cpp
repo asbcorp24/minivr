@@ -25,16 +25,23 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  std::unique_ptr<QOpenGLTexture> maps[3]; QImage mapImages[3]; bool mapChanged[3]={false,false,false};
  QTimer frameTimer; QElapsedTimer clock; QVector2D shift,targetShift; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
  std::unique_ptr<QOpenGLTexture> makeTexture(QImage im){if(im.isNull())return {};GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(im.width()>max||im.height()>max)im=im.scaled(max,max,Qt::KeepAspectRatio,Qt::SmoothTransformation);auto t=std::make_unique<QOpenGLTexture>(im.convertToFormat(QImage::Format_RGBA8888),QOpenGLTexture::DontGenerateMipMaps);t->setWrapMode(QOpenGLTexture::DirectionS,QOpenGLTexture::Repeat);t->setWrapMode(QOpenGLTexture::DirectionT,QOpenGLTexture::ClampToEdge);t->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);return t;}
- void animate(){if(!dragging)targetShift*=.85f;shift+=(targetShift-shift)*.18f;if(shift.lengthSquared()<.000001f)shift={};if((water>0&&maps[1])||(foliage>0&&maps[2])||shift.lengthSquared()>0||targetShift.lengthSquared()>0)update();else{update();frameTimer.stop();}}
+ void animate(){if(!dragging)targetShift*=.85f;shift+=(targetShift-shift)*.18f;if(shift.lengthSquared()<.000001f)shift={};if(particleCount>0||fog>0||cycle||(water>0&&maps[1])||(foliage>0&&maps[2])||shift.lengthSquared()>0||targetShift.lengthSquared()>0)update();else{update();frameTimer.stop();}}
  GLuint vao=0; QPointF last;
+ QOpenGLShaderProgram particleShader; bool particleReady=false; int particleKind=0,particleCount=0;float particleSpeed=1,particleWind=0,particleOpacity=.8f,fog=0,fogHeight=0,stars=0,dayPhase=.65f,dayCycleSeconds=180,beam=0;bool day=false,cycle=false;QVector3D sunDirection{0,0,1};
 public:
  float yaw=0,pitch=0,fov=75; int projection=360,stereo=0; bool locked=false;
  explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
  ~Sphere(){if(context()){makeCurrent();texture.reset();for(auto &m:maps)m.reset();if(vao)glDeleteVertexArrays(1,&vao);doneCurrent();}}
  void image(QImage im){pending=std::move(im);changed=true;update();}
  void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull()&&i>0)frameTimer.start(16);update();}
- void resetEffects(){for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=0;shift=targetShift={};dragging=false;frameTimer.stop();update();}
- void effects(QJsonObject fx){auto n=[&](const char*k,double d){auto v=fx.value(k);return v.isString()?v.toString().toDouble():v.toDouble(d);};strength=fx["parallaxEnabled"].toBool()?qBound(0.,n("parallaxStrength",0),100.)/100.:0;nonlinear=fx["parallaxNonlinear"].toBool()?qBound(0.,n("parallaxNonlinearStrength",50),100.)/100.:0;water=fx["parallaxWaterMotion"].toBool()?qBound(0.,n("parallaxWaterStrength",45),100.)/100.:0;foliage=fx["parallaxMicroMotion"].toBool()?qBound(0.,n("parallaxMicroMotionStrength",60),100.)/100.:0;waterSpeed=qBound(.1,n("parallaxWaterSpeed",1),5.);foliageSpeed=qBound(.1,n("parallaxMicroMotionSpeed",1),5.);if(water>0||foliage>0)frameTimer.start(16);update();}
+ void resetEffects(){for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;particleCount=particleKind=0;day=cycle=false;shift=targetShift={};dragging=false;frameTimer.stop();update();}
+ void effects(QJsonObject fx){auto n=[&](const char*k,double d){auto v=fx.value(k);return v.isString()?v.toString().toDouble():v.toDouble(d);};strength=fx["parallaxEnabled"].toBool()?qBound(0.,n("parallaxStrength",0),100.)/100.:0;nonlinear=fx["parallaxNonlinear"].toBool()?qBound(0.,n("parallaxNonlinearStrength",50),100.)/100.:0;water=fx["parallaxWaterMotion"].toBool()?qBound(0.,n("parallaxWaterStrength",45),100.)/100.:0;foliage=fx["parallaxMicroMotion"].toBool()?qBound(0.,n("parallaxMicroMotionStrength",60),100.)/100.:0;waterSpeed=qBound(.1,n("parallaxWaterSpeed",1),5.);foliageSpeed=qBound(.1,n("parallaxMicroMotionSpeed",1),5.);QStringList kinds={"none","rain","snow","leaves","insects","dust","birds","bubbles"};particleKind=int(qMax<qsizetype>(0,kinds.indexOf(fx["particles"].toString())));if(!particleKind&&fx["fireflies"].toBool())particleKind=4;double density=qBound(0.,n("density",0),100.);if(particleKind==4&&fx["fireflies"].toBool())density=qMax(density,qBound(0.,n("fireflyDensity",40),100.));particleCount=particleKind?int(density*(particleKind==1?8:particleKind==6?.4:4)):0;
+ particleSpeed=qBound(.1,n("speed",1),4.);particleWind=qBound(-8.,n("wind",0),8.);particleOpacity=qBound(0.,n("opacity",80),100.)/100.;
+ fog=fx["fog"].toBool()?qBound(0.,n("fogDensity",40),100.)/100.:0;fogHeight=qBound(-10.,n("fogHeight",0),10.);
+ stars=fx["stars"].toBool()?qBound(0.,n("starDensity",55),100.)/100.:0;
+ day=fx["timeOfDay"].toBool();cycle=day&&fx["dayCycle"].toBool();dayPhase=qBound(0.,n("dayPhase",65),100.)/100.;dayCycleSeconds=qBound(30.,n("dayCycleSeconds",180),3600.);
+ beam=fx["lightBeams"].toBool()?qBound(0.,n("beamIntensity",40),100.)/100.:0;float sy=n("sunYaw",0)*.0174532925f,sp=n("sunPitch",35)*.0174532925f;sunDirection=QVector3D(std::sin(sy)*std::cos(sp),std::sin(sp),std::cos(sy)*std::cos(sp));
+ clock.restart();if(water>0||foliage>0||particleCount||fog>0||cycle)frameTimer.start(16);update();}
  void setDepthMode(int m){depthMode=m;update();}
  bool interacting()const{return dragging;}
 protected:
@@ -47,10 +54,13 @@ void main(){vec2 p=vec2((gl_VertexID==1)?3.0:-1.0,(gl_VertexID==2)?3.0:-1.0);uv=
 in vec2 uv;out vec4 color;
 uniform sampler2D photo,depthMap,waterMap,foliageMap;
 uniform float yaw,pitch,scale,aspect,strength,nonlinear,phase,waterAmount,foliageAmount,waterSpeed,foliageSpeed;
+uniform float fogAmount,fogHeight,starAmount,dayPhase,beamAmount;uniform int dayEnabled;uniform vec3 sunDirection;
 uniform vec2 shift;uniform int projection,stereo,depthMode,hasDepth,hasWater,hasFoliage;
 const float PI=3.14159265359;
 vec2 spherical(vec3 d){d=normalize(d);return vec2(fract(atan(d.x,d.z)/(2.0*PI)+0.5),0.5-asin(clamp(d.y,-1.0,1.0))/PI);}
 float radiusAt(vec3 d){vec2 q=spherical(d);float v=texture(depthMap,q).r;v=mix(.5,v,clamp(sin(PI*q.y)*8.0,0.0,1.0));v=mix(v,pow(v,2.2),nonlinear);if(depthMode==1)v=floor(v*11.0+0.5)/11.0;return mix(26.0,1.0/(1.0/58.0+(1.0/8.0-1.0/58.0)*v),min(1.0,strength*1.55));}
+float hash3(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
+float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(hash3(i),hash3(i+vec3(1,0,0)),f.x),mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x),mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y),f.z);}
 void main(){
  vec3 d=normalize(vec3(uv.x*aspect*scale,uv.y*scale,1.0));float c=cos(pitch),s=sin(pitch);d=vec3(d.x,c*d.y+s*d.z,-s*d.y+c*d.z);float cy=cos(yaw),sy=sin(yaw);d=vec3(cy*d.x+sy*d.z,d.y,-sy*d.x+cy*d.z);
  vec3 origin=vec3(cy*shift.x,shift.y,-sy*shift.x)*strength;
@@ -65,7 +75,34 @@ void main(){
  if(hasFoliage==1){float m=smoothstep(.025,.32,texture(foliageMap,maskUv).a);float t=phase*foliageSpeed;q+=vec2(sin(t*1.3+q.y*34.0+sin(q.x*12.0*PI))*.006+sin(t*.8+q.x*16.0*PI)*.002,cos(t*.8+q.x*16.0*PI)*.003)*m*foliageAmount;}
  q.x=projection==360?fract(q.x):clamp(q.x,0.0,1.0);q.y=clamp(q.y,0.0,1.0);
  if(stereo==1)q.x*=0.5;if(stereo==2)q.y*=0.5;color=texture(photo,q);
+ if(dayEnabled==1){float daylight=smoothstep(-.18,.25,sin((dayPhase-.25)*2.0*PI));color.rgb*=mix(vec3(.28,.38,.58),vec3(1.0),daylight);}
+ if(starAmount>0.0&&d.y>.18){vec3 grid=d*240.0;vec3 cell=floor(grid);float h=hash3(cell);float point=1.0-smoothstep(.03,.19,length(fract(grid)-.5));float dark=1.0-smoothstep(.12,.48,dot(color.rgb,vec3(.299,.587,.114)));color.rgb+=vec3(.85,.9,1.0)*point*step(1.0-starAmount*.12,h)*dark*smoothstep(.18,.45,d.y);}
+ if(fogAmount>0.0){float lat=asin(clamp(d.y,-1.0,1.0)),h=fogHeight*.018;float band=(1.0-smoothstep(-.19+h,.32+h,lat))*smoothstep(-1.3,-.30+h,lat);vec3 p=d*5.2+vec3(phase*.012,0,phase*.008);float n=noise3(p)*.65+noise3(p*2.15+8.3)*.35;color.rgb=mix(color.rgb,vec3(.78,.84,.87),fogAmount*band*(.075+.34*smoothstep(.2,.79,n)));}
+ if(beamAmount>0.0){float glow=pow(max(0.0,dot(d,sunDirection)),20.0);color.rgb=mix(color.rgb,vec3(1.0,.91,.73),glow*beamAmount*.27);}
 })") && shader.link();
+  particleReady=particleShader.addShaderFromSourceCode(QOpenGLShader::Vertex,R"(#version 330 core
+uniform float yaw,pitch,scale,aspect,phase,speed,wind,pixels;uniform int kind;
+out float alpha;out float seed;
+float hash(float n){return fract(sin(n*127.1+17.3)*43758.5453);}
+void main(){float id=float(gl_VertexID);seed=hash(id+23.0);float t=phase*speed;float a=hash(id+1.0)*6.2831853;float r=4.0+hash(id+2.0)*22.0;
+ float vel=kind==1?9.0:kind==6?0.25:kind==7?-1.8:.65;float y=mod(hash(id+3.0)*22.0-t*vel,22.0)-11.0;
+ a+=t*(kind==6?.11:.012)*(.5+seed);vec3 p=vec3(sin(a)*r+sin(t*.5+seed*20.0)*wind*.18,y,cos(a)*r);
+ float cy=cos(yaw),sy=sin(yaw);p=vec3(cy*p.x-sy*p.z,p.y,sy*p.x+cy*p.z);float c=cos(pitch),s=sin(pitch);p=vec3(p.x,c*p.y-s*p.z,s*p.y+c*p.z);
+ alpha=smoothstep(1.0,4.0,p.z);if(p.z<=1.0){gl_Position=vec4(2,2,0,1);gl_PointSize=1;return;}
+ gl_Position=vec4(p.x/(scale*aspect),p.y/scale,0,p.z);
+ float size=kind==1?32.0:kind==6?29.0:kind==3?18.0:kind==7?13.0:kind==2?9.0:5.0;
+ gl_PointSize=clamp(size*pixels*(.65+seed)/p.z,1.0,48.0);
+})")&&particleShader.addShaderFromSourceCode(QOpenGLShader::Fragment,R"(#version 330 core
+in float alpha;in float seed;out vec4 color;uniform int kind;uniform float opacity,phase;
+void main(){vec2 p=gl_PointCoord*2.0-1.0;float r=length(p);float a=1.0-smoothstep(.2,1.0,r);vec3 c=vec3(.9,.95,1);
+ if(kind==1){a=(1.0-smoothstep(.035,.16,abs(p.x+p.y*.16)))*(1.0-smoothstep(.5,1.0,abs(p.y)));c=vec3(.74,.85,.97);}
+ if(kind==3){a=1.0-smoothstep(.65,.95,length(vec2(p.x*1.65,p.y)));c=mix(vec3(.45,.21,.06),vec3(.95,.65,.18),seed);}
+ if(kind==4){c=vec3(1,.83,.32);a*=.5+.5*sin(phase*3.0+seed*40.0);}
+ if(kind==5)c=vec3(.85,.76,.58);
+ if(kind==6){a=(1.0-smoothstep(.04,.19,abs(p.y-abs(p.x)*(.3+.24*sin(phase*6.0+seed*12.0)))))*(1.0-smoothstep(.6,1.0,abs(p.x)));c=vec3(.12,.15,.18);}
+ if(kind==7){a=smoothstep(.55,.78,r)*(1.0-smoothstep(.86,1.0,r));c=vec3(.75,.91,.98);}
+ color=vec4(c,a*alpha*opacity);}
+)")&&particleShader.link();
   glGenVertexArrays(1,&vao);
  }
  void paintGL() override{
@@ -76,10 +113,12 @@ void main(){
   if(!texture)return;
   shader.bind();texture->bind(0);shader.setUniformValue("photo",0);shader.setUniformValue("yaw",yaw*.0174532925f);shader.setUniformValue("pitch",pitch*.0174532925f);shader.setUniformValue("scale",std::tan(fov*.00872664625f));shader.setUniformValue("aspect",float(width())/qMax(1,height()));shader.setUniformValue("projection",projection);shader.setUniformValue("stereo",stereo);
   shader.setUniformValue("depthMode",depthMode);shader.setUniformValue("strength",strength);shader.setUniformValue("nonlinear",nonlinear);shader.setUniformValue("shift",shift);
-  shader.setUniformValue("phase",float(clock.elapsed())/1000.f);shader.setUniformValue("waterAmount",water);shader.setUniformValue("foliageAmount",foliage);shader.setUniformValue("waterSpeed",waterSpeed);shader.setUniformValue("foliageSpeed",foliageSpeed);
+  float time=float(clock.elapsed())/1000.f;shader.setUniformValue("phase",time);
+  shader.setUniformValue("fogAmount",fog);shader.setUniformValue("fogHeight",fogHeight);shader.setUniformValue("starAmount",stars);shader.setUniformValue("dayEnabled",int(day));shader.setUniformValue("dayPhase",cycle?std::fmod(dayPhase+time/dayCycleSeconds,1.f):dayPhase);shader.setUniformValue("beamAmount",beam);shader.setUniformValue("sunDirection",sunDirection);shader.setUniformValue("waterAmount",water);shader.setUniformValue("foliageAmount",foliage);shader.setUniformValue("waterSpeed",waterSpeed);shader.setUniformValue("foliageSpeed",foliageSpeed);
   const char* names[]={"depthMap","waterMap","foliageMap"};const char* flags[]={"hasDepth","hasWater","hasFoliage"};
   for(int i=0;i<3;i++){shader.setUniformValue(names[i],i+1);bool enabled=maps[i]&&projection==360&&stereo==0&&(i==0?strength>0:i==1?water>0:foliage>0);shader.setUniformValue(flags[i],int(enabled));if(maps[i])maps[i]->bind(i+1);}
   glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(0);for(int i=0;i<3;i++)if(maps[i])maps[i]->release(i+1);texture->release(0);shader.release();
+  if(particleReady&&particleCount>0&&projection==360&&stereo==0){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glEnable(GL_PROGRAM_POINT_SIZE);particleShader.bind();particleShader.setUniformValue("yaw",yaw*.0174532925f);particleShader.setUniformValue("pitch",pitch*.0174532925f);particleShader.setUniformValue("scale",std::tan(fov*.00872664625f));particleShader.setUniformValue("aspect",float(width())/qMax(1,height()));particleShader.setUniformValue("phase",time);particleShader.setUniformValue("speed",particleSpeed);particleShader.setUniformValue("wind",particleWind);particleShader.setUniformValue("opacity",particleOpacity);particleShader.setUniformValue("pixels",float(height()*devicePixelRatioF())/600.f);particleShader.setUniformValue("kind",particleKind);glBindVertexArray(vao);glDrawArrays(GL_POINTS,0,particleCount);glBindVertexArray(0);particleShader.release();glDisable(GL_PROGRAM_POINT_SIZE);glDisable(GL_BLEND);}
  }
  void mousePressEvent(QMouseEvent*e)override{last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;}
  void mouseMoveEvent(QMouseEvent*e)override{if(locked||!(e->buttons()&Qt::LeftButton))return;auto d=e->position()-last;last=e->position();yaw=std::fmod(yaw-float(d.x())*.18f,360.f);pitch=qBound(-85.f,pitch+float(d.y())*.18f,85.f);if(depthMode&&strength>0){targetShift=QVector2D(qBound(-1.2f,float(d.x())*.09f,1.2f),qBound(-.8f,float(d.y())*.07f,.8f));frameTimer.start(16);}update();}
