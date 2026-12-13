@@ -69,12 +69,12 @@ void main(){vec2 p=gl_PointCoord*2.0-1.0;float r=length(p);float a=1.0-smoothste
  color=vec4(c,a*alpha*opacity);}
 )GLSL";
 inline constexpr const char* layerVertex=R"GLSL(#version 330 core
-layout(location=0)in vec3 pos;layout(location=1)in vec2 texCoord;
+layout(location=0)in vec3 position;layout(location=1)in vec2 texCoord;
 out vec2 layerUv;out vec3 worldDir;
 uniform float yaw,pitch,scale,aspect;uniform vec3 shift;
 void main(){float cy=cos(yaw),sy=sin(yaw),c=cos(pitch),s=sin(pitch);
  vec3 origin=vec3(cy*shift.x,shift.y,-sy*shift.x)+vec3(sy*c,s,cy*c)*shift.z;
- vec3 p=pos-origin;worldDir=p;layerUv=texCoord;
+ vec3 p=position-origin;worldDir=p;layerUv=texCoord;
  p=vec3(cy*p.x-sy*p.z,p.y,sy*p.x+cy*p.z);p=vec3(p.x,c*p.y-s*p.z,s*p.y+c*p.z);
  gl_Position=vec4(p.x/(scale*aspect),p.y/scale,p.z*1.002-.2,p.z);
 })GLSL";
