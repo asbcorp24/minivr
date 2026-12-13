@@ -1,0 +1,69 @@
+#include "threepp/threepp.hpp"
+#include "threepp/textures/DataTexture.hpp"
+#include "../desktop-native/layer-depth.h"
+#include <QCoreApplication>
+#include <QImageReader>
+#include <QFile>
+#include <QElapsedTimer>
+#include <iostream>
+#include <cmath>
+#include <algorithm>
+using namespace threepp;
+
+static std::shared_ptr<DataTexture> texture(QImage im){
+ im=im.convertToFormat(QImage::Format_RGBA8888);
+ std::vector<unsigned char> bytes(size_t(im.width())*im.height()*4);
+ for(int y=0;y<im.height();++y)std::copy_n(im.constScanLine(y),im.width()*4,bytes.data()+size_t(y)*im.width()*4);
+ auto t=DataTexture::create(ImageData(std::move(bytes)),im.width(),im.height());
+ t->flipY=false;t->wrapS=TextureWrapping::Repeat;t->minFilter=Filter::Linear;t->magFilter=Filter::Linear;t->colorSpace=SRGBColorSpace;return t;
+}
+static std::shared_ptr<Mesh> mesh(const QVector<float>& vertices,const QVector<quint32>& indices,QImage image,int order,bool transparent){
+ std::vector<float> p,uv; p.reserve(vertices.size()/5*3);uv.reserve(vertices.size()/5*2);
+ // Convert MiniVR +Z-forward convention to right-handed camera coordinates.
+ for(qsizetype i=0;i<vertices.size();i+=5){p.insert(p.end(),{-vertices[i],vertices[i+1],-vertices[i+2]});uv.insert(uv.end(),{vertices[i+3],vertices[i+4]});}
+ auto g=BufferGeometry::create();g->setAttribute("position",FloatBufferAttribute::create(std::move(p),3));g->setAttribute("uv",FloatBufferAttribute::create(std::move(uv),2));g->setIndex(std::vector<unsigned int>(indices.begin(),indices.end()));g->computeBoundingSphere();
+ auto m=MeshBasicMaterial::create();m->map=texture(image);m->side=Side::Double;m->transparent=transparent;m->depthWrite=false;m->depthTest=false;m->alphaTest=transparent?.055f:0.f;
+ auto obj=Mesh::create(g,m);obj->renderOrder=order;return obj;
+}
+static std::shared_ptr<Mesh> sphere(QImage image){
+ QVector<float> v;QVector<quint32> ix;constexpr int nx=128,ny=64;for(int y=0;y<=ny;++y)for(int x=0;x<=nx;++x){float u=float(x)/nx,t=float(y)/ny,lon=(u-.5f)*6.28318530718f,lat=(.5f-t)*3.14159265359f;v<<80*std::sin(lon)*std::cos(lat)<<80*std::sin(lat)<<80*std::cos(lon)*std::cos(lat)<<u<<t;}
+ for(int y=0;y<ny;++y)for(int x=0;x<nx;++x){quint32 a=y*(nx+1)+x,b=a+nx+1;ix<<a<<b<<a+1<<a+1<<b<<b+1;}return mesh(v,ix,image,-20,false);
+}
+int main(int argc,char**argv){
+ QCoreApplication app(argc,argv);auto args=app.arguments();
+ if(args.size()<2){std::cerr<<"Usage: MiniVRThreePP panorama.jpg [depth.png] [effects.json] [--uncapped]\n";return 2;}
+ QImageReader reader(args[1]);auto size=reader.size();if(size.width()>8192){size.scale(8192,4096,Qt::KeepAspectRatio);reader.setScaledSize(size);}auto photo=reader.read();if(photo.isNull()||photo.width()!=2*photo.height()){std::cerr<<"Expected a 2:1 panorama\n";return 2;}
+ QImage depth;if(args.size()>2&&!args[2].startsWith("--"))depth.load(args[2]);QJsonObject fx{{"parallaxEnabled",true},{"parallaxStrength",75},{"parallaxGroups",12}};
+ if(args.size()>3&&!args[3].startsWith("--")){QFile f(args[3]);if(f.open(QIODevice::ReadOnly))fx=QJsonDocument::fromJson(f.readAll()).object();}
+ LayerDepth::Prepared prepared;if(!depth.isNull()&&depth.width()==2*depth.height()){
+ auto root=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);prepared=LayerDepth::cached(photo,depth,fx,root.isEmpty()?QString():root+"/threepp-layers");
+ std::cout<<(prepared.cacheHit?"CACHE":"BUILD")<<" layers="<<prepared.layers.size()<<std::endl;}
+ Canvas canvas(Canvas::Parameters{}.title("MiniVR ThreePP benchmark").size({1280,720}).vsync(!args.contains("--uncapped")));
+ GLRenderer renderer(canvas);Scene scene;PerspectiveCamera camera(75,canvas.aspect(),.1f,150.f);
+ auto flat=sphere(photo);scene.add(flat);
+ auto group=Group::create();scene.add(group);
+ if(!prepared.layers.isEmpty()){group->add(sphere(prepared.backdrop));int order=0;for(auto &l:prepared.layers)group->add(mesh(l.vertices,prepared.indices,l.image,order++,true));}
+ bool layered=!prepared.layers.isEmpty(),drag=false,autoRotate=false;float yaw=0,pitch=0,fov=75;Vector2 last,ptr;float sx=0,sy=0;prepared={};
+ auto applyMode=[&]{flat->visible=!layered;group->visible=layered;};applyMode();
+ canvas.onMouseDown([&](int button,Vector2 p){if(button==0){drag=true;last=p;sx=sy=0;}});
+ canvas.onMouseUp([&](int button,Vector2){if(button==0)drag=false;});
+ canvas.onMouseMove([&](Vector2 p){if(drag){yaw-=(p.x-last.x)*.18f;pitch=std::clamp(pitch+(p.y-last.y)*.18f,-85.f,85.f);last=p;}auto s=canvas.size();ptr.set(std::clamp(2*p.x/std::max(1,s.width())-1,-1.f,1.f),std::clamp(1-2*p.y/std::max(1,s.height()),-1.f,1.f));});
+ canvas.onMouseWheel([&](Vector2 p){fov=std::clamp(fov-p.y*5,30.f,95.f);camera.fov=fov;camera.updateProjectionMatrix();});
+ canvas.onKeyPressed([&](KeyEvent e){if(e.key==Key::SPACE&&!group->children.empty()){layered=!layered;applyMode();}if(e.key==Key::R)autoRotate=!autoRotate;});
+ canvas.onWindowResize([&](WindowSize s){camera.aspect=s.aspect();camera.updateProjectionMatrix();renderer.setSize(s);});
+ QElapsedTimer timer,frame;timer.start();frame.start();int frames=0;
+ float strength=std::clamp(LayerDepth::number(fx,"parallaxStrength",75),0.f,100.f)/100;
+ float gain=std::clamp(LayerDepth::number(fx,"parallaxMotionStrength",100),0.f,200.f)/100;
+ std::cout<<"SPACE: toggle layers, R: automatic rotation, drag: look, wheel: zoom, ESC: exit\n";
+ canvas.animate([&]{
+ float dt=std::clamp(float(frame.restart())/1000.f,.001f,.05f);if(autoRotate&&!drag)yaw+=15*dt;
+ float a=yaw*.0174532925f,b=pitch*.0174532925f;
+ float tx=drag||!layered?0:(ptr.x*(1-.24f*ptr.x*ptr.x)*.9f+ptr.x*strength*.35f)*gain;
+ float ty=drag||!layered?0:(ptr.y*(1-.24f*ptr.y*ptr.y)*.54f+ptr.y*strength*.2f)*gain;
+ float k=1-std::exp(-8*dt);sx+=(tx-sx)*k;sy+=(ty-sy)*k;if(drag)sx=sy=0;
+ camera.position.set(-std::cos(a)*sx,sy,std::sin(a)*sx);
+ camera.lookAt(Vector3(camera.position.x-std::sin(a)*std::cos(b),camera.position.y+std::sin(b),camera.position.z-std::cos(a)*std::cos(b)));
+ renderer.render(scene,camera);++frames;
+ if(timer.elapsed()>=1000){double elapsed=timer.restart();std::cout<<(layered?"LAYERS":"SPHERE")<<" | "<<(drag?"DRAG":autoRotate?"AUTO":"IDLE")<<" | FPS "<<frames*1000./elapsed<<" | "<<elapsed/frames<<" ms/frame"<<std::endl;frames=0;}
+ });return 0;
+}
