@@ -31,9 +31,21 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector2D shift,targetShift; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
  std::unique_ptr<QOpenGLTexture> makeTexture(QImage im){if(im.isNull())return {};GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(im.width()>max||im.height()>max)im=im.scaled(max,max,Qt::KeepAspectRatio,Qt::SmoothTransformation);auto t=std::make_unique<QOpenGLTexture>(im.convertToFormat(QImage::Format_RGBA8888),QOpenGLTexture::DontGenerateMipMaps);t->setWrapMode(QOpenGLTexture::DirectionS,QOpenGLTexture::Repeat);t->setWrapMode(QOpenGLTexture::DirectionT,QOpenGLTexture::ClampToEdge);t->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);return t;}
  void animate(){if(!dragging)targetShift*=.85f;shift+=(targetShift-shift)*.18f;if(shift.lengthSquared()<.000001f)shift={};if(particleCount>0||fog>0||cycle||(water>0&&maps[1])||(foliage>0&&maps[2])||shift.lengthSquared()>0||targetShift.lengthSquared()>0)update();else{update();frameTimer.stop();}}
- GLuint vao=0; QPointF last;
+ GLuint vao=0; QPointF last,pressPoint; QJsonArray markers;
+ QPointF markerPosition(QJsonObject m)const{
+  auto num=[](QJsonValue v){return v.isString()?v.toString().toDouble():v.toDouble();};
+  double a=num(m["yaw"])*.0174532925199433,b=num(m["pitch"])*.0174532925199433;
+  double y=yaw*.0174532925199433,p=pitch*.0174532925199433;
+  double x=std::cos(b)*std::sin(a-y),v=std::sin(b),z=std::cos(b)*std::cos(a-y);
+  double up=std::cos(p)*v-std::sin(p)*z,forward=std::sin(p)*v+std::cos(p)*z;
+  if(forward<=.01)return QPointF(-10000,-10000);
+  double scale=std::tan(fov*.00872664625997165);
+  return QPointF(width()*.5+height()*.5*x/(forward*scale),height()*.5-height()*.5*up/(forward*scale));
+ }
  QOpenGLShaderProgram particleShader; bool particleReady=false; int particleKind=0,particleCount=0;float particleSpeed=1,particleWind=0,particleOpacity=.8f,fog=0,fogHeight=0,stars=0,dayPhase=.65f,dayCycleSeconds=180,beam=0;bool day=false,cycle=false;QVector3D sunDirection{0,0,1};
 public:
+ std::function<void(QJsonObject)> markerClicked;
+ void setMarkers(QJsonArray m){markers=std::move(m);update();}
  float yaw=0,pitch=0,fov=75; int projection=360,stereo=0; bool locked=false;
  explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();fpsClock.start();connect(this,&QOpenGLWidget::frameSwapped,this,[this]{++frames;});connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
  ~Sphere(){if(context()){makeCurrent();texture.reset();tileAtlas.reset();tileLookup.reset();for(auto &m:maps)m.reset();if(vao)glDeleteVertexArrays(1,&vao);doneCurrent();}}
@@ -147,9 +159,22 @@ void main(){vec2 p=gl_PointCoord*2.0-1.0;float r=length(p);float a=1.0-smoothste
   glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(0);for(int i=0;i<3;i++)if(maps[i])maps[i]->release(i+1);if(tileAtlas)tileAtlas->release(4);if(tileLookup)tileLookup->release(5);texture->release(0);shader.release();
   if(particleReady&&particleCount>0&&projection==360&&stereo==0){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glEnable(GL_PROGRAM_POINT_SIZE);particleShader.bind();particleShader.setUniformValue("yaw",yaw*.0174532925f);particleShader.setUniformValue("pitch",pitch*.0174532925f);particleShader.setUniformValue("scale",std::tan(fov*.00872664625f));particleShader.setUniformValue("aspect",float(width())/qMax(1,height()));particleShader.setUniformValue("phase",time);particleShader.setUniformValue("speed",particleSpeed);particleShader.setUniformValue("wind",particleWind);particleShader.setUniformValue("opacity",particleOpacity);particleShader.setUniformValue("pixels",float(height()*devicePixelRatioF())/600.f);particleShader.setUniformValue("kind",particleKind);glBindVertexArray(vao);glDrawArrays(GL_POINTS,0,particleCount);glBindVertexArray(0);particleShader.release();glDisable(GL_PROGRAM_POINT_SIZE);glDisable(GL_BLEND);}
  }
- void mousePressEvent(QMouseEvent*e)override{last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;}
+ void paintEvent(QPaintEvent *e)override{
+  QOpenGLWidget::paintEvent(e);if(!texture||markers.isEmpty())return;
+  QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
+  for(auto value:markers){auto m=value.toObject();auto pos=markerPosition(m);if(!rect().adjusted(-20,-20,20,20).contains(pos.toPoint()))continue;
+   painter.setPen(QPen(Qt::white,2));painter.setBrush(QColor(0,125,165,220));painter.drawEllipse(pos,14,14);
+   painter.drawText(QRectF(pos.x()-14,pos.y()-14,28,28),Qt::AlignCenter,m["type"].toString()=="scene"?QString("→"):QString("i"));
+   QString label=m["label"].toString().left(80);if(!label.isEmpty()){QRectF box(pos.x()-100,pos.y()+18,200,25);painter.setPen(Qt::white);painter.drawText(box,Qt::AlignCenter,painter.fontMetrics().elidedText(label,Qt::ElideRight,198));}
+  }
+ }
+ void mousePressEvent(QMouseEvent*e)override{pressPoint=last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;}
  void mouseMoveEvent(QMouseEvent*e)override{if(locked||!(e->buttons()&Qt::LeftButton))return;auto d=e->position()-last;last=e->position();yaw=std::fmod(yaw-float(d.x())*.18f,360.f);pitch=qBound(-85.f,pitch+float(d.y())*.18f,85.f);if(depthMode&&strength>0){targetShift=QVector2D(qBound(-1.2f,float(d.x())*.09f,1.2f),qBound(-.8f,float(d.y())*.07f,.8f));frameTimer.start(16);}update();}
- void mouseReleaseEvent(QMouseEvent*)override{dragging=false;targetShift={};if(strength>0)frameTimer.start(16);}
+ void mouseReleaseEvent(QMouseEvent*e)override{dragging=false;targetShift={};if(strength>0)frameTimer.start(16);
+  if(!locked&&e->button()==Qt::LeftButton&&QLineF(pressPoint,e->position()).length()<5&&markerClicked){
+   for(auto value:markers){auto m=value.toObject();if(QLineF(markerPosition(m),e->position()).length()<=18){markerClicked(m);break;}}
+  }
+ }
  void wheelEvent(QWheelEvent*e)override{if(!locked){fov=qBound(30.f,fov-e->angleDelta().y()/120.f*5,95.f);update();}}
 };
 
@@ -188,7 +213,10 @@ class Window final:public QMainWindow{
   if(statusBar()->isVisible()){hiddenForFullscreen.append(statusBar());statusBar()->hide();}
   showFullScreen();sphere->setFocus();
  } QMediaPlayer audio; QAudioOutput output;
- QJsonArray scenes; QJsonObject lesson; QString csrf,role,mode="viewer",currentKey; int generation=0,index=0,group=0; bool polling=false,commanding=false;
+ QJsonArray scenes,tourMarkers; QJsonObject lesson;
+ void sceneMarkers(QJsonObject p){QJsonArray filtered;if(mode=="viewer"&&!scenes.isEmpty())for(auto v:tourMarkers){auto m=v.toObject();if(number(m["scene_id"])==number(p["id"]))filtered.append(m);}sphere->setMarkers(filtered);}
+ void activateMarker(QJsonObject m){if(mode!="viewer")return;if(m["type"].toString()=="scene"){int target=number(m["target_scene_id"]);for(int i=0;i<scenes.size();++i)if(number(scenes.at(i).toObject()["id"])==target){freeScene(i);return;}}else if(m["type"].toString()=="text"||m["type"].toString()=="info"){QMessageBox box(this);box.setWindowTitle(m["label"].toString());box.setTextFormat(Qt::PlainText);box.setText(m["content"].toString());box.exec();}}
+ QString csrf,role,mode="viewer",currentKey; int generation=0,index=0,group=0; bool polling=false,commanding=false;
  QJsonArray tourCatalog; bool authenticating=false; double rotationSpeed=1;
  static int number(QJsonValue v){return v.isString()?v.toString().toInt():v.toInt();}
  static double real(QJsonValue v,double def=0){return v.isString()?v.toString().toDouble():v.toDouble(def);}
@@ -215,7 +243,7 @@ class Window final:public QMainWindow{
  }
  void showScene(QJsonObject p,QString key){
   if(key==currentKey)return;currentKey=key;int g=++generation;
-  sphere->image(QImage());sphere->resetEffects();tiles.reset();sphere->tiles({},{});audio.stop();audio.setSource(QUrl());activeScene=p;sceneTitle->setText(p["title"].toString());cameraKeys=p["camera_keyframes"].toArray();prepareCamera(p);guideButton->setEnabled(false);guideSeek->setValue(0);
+  sphere->image(QImage());sceneMarkers(p);sphere->resetEffects();tiles.reset();sphere->tiles({},{});audio.stop();audio.setSource(QUrl());activeScene=p;sceneTitle->setText(p["title"].toString());cameraKeys=p["camera_keyframes"].toArray();prepareCamera(p);guideButton->setEnabled(false);guideSeek->setValue(0);
   sphere->yaw=real(p["start_yaw"]);sphere->pitch=real(p["start_pitch"]);sphere->fov=qBound(30.,real(p["start_fov"],75),95.);
   sphere->projection=p["projection"].toString()=="180"?180:360;auto st=p["stereo"].toString();sphere->stereo=st=="sbs"?1:st=="tb"?2:0;
   log("Сцена: "+p["title"].toString());auto u=url(p["image"].toString());if(p["image"].toString().isEmpty()||u.scheme()!="https"||u.host()!=base.host()||u.port(443)!=base.port(443)){log("Недопустимый адрес изображения: "+safeUrl(u));status->setText("Недопустимый адрес изображения");return;}
@@ -245,7 +273,7 @@ class Window final:public QMainWindow{
  void freeScene(int i){if(i<0||i>=scenes.size())return;index=i;sceneNavigation();auto p=scenes.at(i).toObject();showScene(p,QString("free:%1:%2").arg(generation).arg(i));advance.stop();int sec=number(p["duration_seconds"]);if(autoTour&&sec>0&&i+1<scenes.size())advance.start(qBound(1,sec,86400)*1000);}
  void openItem(QListWidgetItem *it){
   if(mode!="viewer"||!it)return;int id=it->data(Qt::UserRole).toInt();bool t=it->data(Qt::UserRole+1).toBool();int g=++generation;advance.stop();
-  request(QString("/api/mobile.php?action=%1&id=%2").arg(t?"tour":"panorama").arg(id),[this,g,t](QJsonObject o){if(g!=generation||o.isEmpty())return;if(t){scenes=o["scenes"].toArray();int start=number(o["tour"].toObject()["start_scene_id"]);int i=0;for(int j=0;j<scenes.size();j++)if(number(scenes.at(j).toObject()["id"])==start)i=j;freeScene(i);}else{scenes={};sceneNavigation();showScene(o["panorama"].toObject(),QString("p:%1").arg(g));}});
+  request(QString("/api/mobile.php?action=%1&id=%2").arg(t?"tour":"panorama").arg(id),[this,g,t](QJsonObject o){if(g!=generation||o.isEmpty())return;if(t){tourMarkers=o["hotspots"].toArray();scenes=o["scenes"].toArray();int start=number(o["tour"].toObject()["start_scene_id"]);int i=0;for(int j=0;j<scenes.size();j++)if(number(scenes.at(j).toObject()["id"])==start)i=j;freeScene(i);}else{scenes={};tourMarkers={};sceneNavigation();showScene(o["panorama"].toObject(),QString("p:%1").arg(g));}});
  }
  void applyLesson(QJsonObject s){
   lesson=s;auto list=s["scenes"].toArray();int i=number(s["index"]);auto state=s["status"].toString();
@@ -264,7 +292,7 @@ class Window final:public QMainWindow{
  void selectMode(QString m){
   if(authenticating)return;
   if(!role.isEmpty()){status->setText("Сначала выйдите из учётной записи");return;}
-  mode=m;teacher->setVisible(false);groups->clear();group=0;poll.stop();advance.stop();rotate.stop();audio.stop();currentKey.clear();++generation;sphere->image({});sphere->resetEffects();sphere->locked=false;output.setMuted(false);
+  mode=m;teacher->setVisible(false);groups->clear();group=0;poll.stop();advance.stop();rotate.stop();audio.stop();currentKey.clear();++generation;sphere->image({});sphere->resetEffects();sphere->setMarkers({});sphere->locked=false;output.setMuted(false);
   library->setVisible(m=="viewer");search->setVisible(m=="viewer");sceneList->hide();activeScene={};sceneTitle->clear();guideButton->setEnabled(false);if(m=="viewer"){loadCatalog();return;}
   bool ok=false;QString login=QInputDialog::getText(this,"MiniVR","Логин",QLineEdit::Normal,{},&ok);if(!ok){selectMode("viewer");return;}
   QString password=QInputDialog::getText(this,"MiniVR","Пароль",QLineEdit::Password,{},&ok);if(!ok){selectMode("viewer");return;}
@@ -286,7 +314,7 @@ public:
   button("Назначить",[this]{cmd("assign",{{"tour",tours->currentData().toInt()}});});button("Старт",[this]{cmd("start");});button("Пауза",[this]{cmd("pause");});button("Стоп",[this]{cmd("stop");});
   button("Передать взгляд",[this]{auto list=lesson["scenes"].toArray();int i=number(lesson["index"]);if(i>=0&&i<list.size())cmd("view",{{"scene",number(list.at(i).toObject()["id"])},{"yaw",sphere->yaw},{"pitch",sphere->pitch},{"fov",sphere->fov}});});
   button("Свободный взгляд",[this]{cmd("release");});teacher->hide();right->addWidget(teacher);
-  sceneTitle=new QLabel("Выберите экскурсию или панораму");sceneTitle->setStyleSheet("font-size:18px;font-weight:600");right->addWidget(sceneTitle);sphere=new Sphere;right->addWidget(sphere,1);
+  sceneTitle=new QLabel("Выберите экскурсию или панораму");sceneTitle->setStyleSheet("font-size:18px;font-weight:600");right->addWidget(sceneTitle);sphere=new Sphere;sphere->markerClicked=[this](QJsonObject m){activateMarker(m);};right->addWidget(sphere,1);
   auto *media=new QHBoxLayout;right->addLayout(media);auto *desc=new QPushButton("Описание");media->addWidget(desc);connect(desc,&QPushButton::clicked,this,[this]{showDescription();});autoButton=new QPushButton("Авто: выкл");autoButton->setCheckable(true);media->addWidget(autoButton);connect(autoButton,&QPushButton::toggled,this,[this](bool on){autoTour=on;autoButton->setText(on?"Авто: вкл":"Авто: выкл");advance.stop();if(on&&mode=="viewer"&&index>=0&&index+1<scenes.size()){int sec=number(scenes.at(index).toObject()["duration_seconds"]);if(sec>0)advance.start(qBound(1,sec,86400)*1000);}});
   guideButton=new QPushButton("Аудиогид");guideButton->setEnabled(false);media->addWidget(guideButton);connect(guideButton,&QPushButton::clicked,this,[this]{if(audio.playbackState()==QMediaPlayer::PlayingState){guideEnabled=false;audio.pause();}else{guideEnabled=true;if(mode=="viewer"||lesson["audio"].toBool(true))audio.play();}});guideSeek=new QSlider(Qt::Horizontal);guideSeek->setRange(0,0);media->addWidget(guideSeek,1);connect(guideSeek,&QSlider::sliderMoved,this,[this](int p){audio.setPosition(qint64(p)*1000);});connect(&audio,&QMediaPlayer::durationChanged,this,[this](qint64 d){guideSeek->setRange(0,int(d/1000));});connect(&audio,&QMediaPlayer::positionChanged,this,[this](qint64 p){if(!guideSeek->isSliderDown())guideSeek->setValue(int(p/1000));});connect(&audio,&QMediaPlayer::playbackStateChanged,this,[this](auto state){guideButton->setText(state==QMediaPlayer::PlayingState?"Пауза аудиогида":"Аудиогид");});
   auto *musicRow=new QHBoxLayout;right->addLayout(musicRow);auto *prev=new QPushButton("◀");musicButton=new QPushButton("Музыка ▶");auto *next=new QPushButton("▶▶");musicTitle=new QLabel("Музыка");auto *volume=new QSlider(Qt::Horizontal);volume->setRange(0,100);volume->setValue(35);volume->setMaximumWidth(110);musicRow->addWidget(prev);musicRow->addWidget(musicButton);musicRow->addWidget(next);musicRow->addWidget(musicTitle,1);musicRow->addWidget(new QLabel("Громкость"));musicRow->addWidget(volume);
