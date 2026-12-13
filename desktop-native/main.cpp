@@ -20,6 +20,7 @@
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <cmath>
+#include <cstring>
 #include <algorithm>
 #include <array>
 #include <memory>
@@ -29,7 +30,7 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QOpenGLShaderProgram shader;
  std::unique_ptr<QOpenGLTexture> texture;
  QImage pending; bool changed=false,ready=false;
- QImage pendingAtlas,pendingLookup,lastTileLookup; bool fullTileUpload=true; TileStream::Level tileLevel; bool tilesChanged=false; std::unique_ptr<QOpenGLTexture> tileAtlas,tileLookup;
+ QImage pendingAtlas,pendingLookup,lastTileLookup,lastTileAtlas; bool fullTileUpload=true; TileStream::Level tileLevel; bool tilesChanged=false; std::unique_ptr<QOpenGLTexture> tileAtlas,tileLookup;
  std::unique_ptr<QOpenGLTexture> maps[3]; QImage mapImages[3]; bool mapChanged[3]={false,false,false};
  std::array<float,12> depthLevels{};
  QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock,animationClock,paintClock; qint64 paintNs=0; int paintCount=0; double cpuMs=0; float manualGain=1,rotationGain=1,windowStrength=0,autoAmplitude=0,autoSpeed=1; bool autoDepth=false; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector3D shift,targetShift,shiftVelocity; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
@@ -146,10 +147,10 @@ void main(){vec2 p=gl_PointCoord*2.0-1.0;float r=length(p);float a=1.0-smoothste
    else if(!tileAtlas||!tileLookup||tileLookup->width()!=pendingLookup.width()||tileLookup->height()!=pendingLookup.height()){tileAtlas=makeTexture(pendingAtlas);tileLookup=makeTexture(pendingLookup);}
    else{
     auto lookup=pendingLookup.convertToFormat(QImage::Format_RGBA8888);
-    for(int y=0;y<lookup.height();++y)for(int x=0;x<lookup.width();++x){auto loc=lookup.pixelColor(x,y);if(!loc.alpha()||(!fullTileUpload&&lastTileLookup.pixelColor(x,y)==loc))continue;int sx=loc.red()*512,sy=loc.green()*512;auto patch=pendingAtlas.copy(sx,sy,512,512).convertToFormat(QImage::Format_RGBA8888);tileAtlas->bind(4);glTexSubImage2D(GL_TEXTURE_2D,0,sx,sy,512,512,GL_RGBA,GL_UNSIGNED_BYTE,patch.constBits());tileAtlas->release(4);}
+    for(int y=0;y<lookup.height();++y)for(int x=0;x<lookup.width();++x){auto loc=lookup.pixelColor(x,y);if(!loc.alpha())continue;int sx=loc.red()*512,sy=loc.green()*512;if(!fullTileUpload&&lastTileLookup.pixelColor(x,y)==loc&&!lastTileAtlas.isNull()){bool same=true;for(int row=0;row<512;++row){if(std::memcmp(pendingAtlas.constScanLine(sy+row)+sx*4,lastTileAtlas.constScanLine(sy+row)+sx*4,512*4)!=0){same=false;break;}}if(same)continue;}auto patch=pendingAtlas.copy(sx,sy,512,512).convertToFormat(QImage::Format_RGBA8888);tileAtlas->bind(4);glTexSubImage2D(GL_TEXTURE_2D,0,sx,sy,512,512,GL_RGBA,GL_UNSIGNED_BYTE,patch.constBits());tileAtlas->release(4);}
     tileLookup->bind(5);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,lookup.width(),lookup.height(),GL_RGBA,GL_UNSIGNED_BYTE,lookup.constBits());tileLookup->release(5);
    }
-   lastTileLookup=pendingLookup;fullTileUpload=false;pendingAtlas={};pendingLookup={};tilesChanged=false;
+   lastTileLookup=pendingLookup;lastTileAtlas=pendingAtlas;fullTileUpload=false;pendingAtlas={};pendingLookup={};tilesChanged=false;
   }
   if(!texture)return;
   shader.bind();texture->bind(0);shader.setUniformValue("photo",0);shader.setUniformValue("yaw",yaw*.0174532925f);shader.setUniformValue("pitch",pitch*.0174532925f);shader.setUniformValue("scale",std::tan(fov*.00872664625f));shader.setUniformValue("aspect",float(width())/qMax(1,height()));shader.setUniformValue("projection",projection);shader.setUniformValue("stereo",stereo);
