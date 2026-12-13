@@ -6,7 +6,23 @@ where git >nul 2>&1 || (echo Git not found. & pause & exit /b 1)
 if not defined Qt6_DIR if not defined CMAKE_PREFIX_PATH (
  for /d %%Q in ("C:\Qt\6.*") do for %%M in (msvc2022_64 msvc2019_64) do if exist "%%Q\%%M\lib\cmake\Qt6\Qt6Config.cmake" set "CMAKE_PREFIX_PATH=%%Q\%%M"
 )
-cmake -S . -B build -A x64
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" (
+ echo Visual Studio Installer not found. Install Visual Studio 2022 Build Tools with Desktop development with C++ and Windows SDK.
+ goto fail
+)
+set "VSROOT="
+for /f "usebackq delims=" %%V in (`"%VSWHERE%" -latest -products * -version "[17.0,18.0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%V"
+if not defined VSROOT (
+ echo Visual Studio 2022 C++ tools not found. Install Desktop development with C++.
+ goto fail
+)
+call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+if errorlevel 1 goto fail
+where cl >nul 2>&1 || goto fail
+rem Use a multi-config generator so the executable stays in build\Release.
+rem --fresh removes CMakeCache.txt and CMakeFiles, not downloaded dependencies.
+cmake --fresh -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_GENERATOR_INSTANCE="%VSROOT%"
 if errorlevel 1 goto fail
 cmake --build build --config Release --parallel 4
 if errorlevel 1 goto fail
