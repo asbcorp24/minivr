@@ -137,7 +137,7 @@ protected:
   glGenVertexArrays(1,&vao);
  }
  void paintGL() override{
-  trace.begin(*this,int(changed)|int(tilesChanged)*2|int(layersChanged)*4|int(mapChanged[0]||mapChanged[1]||mapChanged[2])*8);
+  trace.begin(*this,int(changed)|int(tilesChanged||!tilePatches.empty())*2|int(layersChanged)*4|int(mapChanged[0]||mapChanged[1]||mapChanged[2])*8);
   struct TraceScope{std::function<void()> finish;~TraceScope(){finish();}} traceScope{[this]{trace.end(*this,activeBackend,yaw,pitch,qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),layerCount(),dragging);}};
   QElapsedTimer stage;stage.start();
   paintClock.start();struct PaintScope{QElapsedTimer &clock;qint64 &ns;int &count;~PaintScope(){ns+=clock.nsecsElapsed();++count;}} measure{paintClock,paintNs,paintCount};
@@ -219,7 +219,12 @@ protected:
    try{if(threeBackend->draw(*this,defaultFramebufferObject(),qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),f)){activeBackend="ThreePP";trace.tileMs+=threeBackend->lastTileMs();trace.layerMs+=threeBackend->lastLayerMs();trace.renderMs=stage.nsecsElapsed()/1e6; if(threeBackend->lastTileCount())trace.event("gpu_tile_upload",threeBackend->lastTileMs());if(threeBackend->lastLayerMs()>0.1)trace.event("gpu_layer_stage",threeBackend->lastLayerMs());if(threeBackend->workPending())update();return;}disableThree("framebuffer presentation failed");}catch(const std::exception&e){disableThree(QString::fromUtf8(e.what()));}
   }
 #endif
-  if(!texture)return;
+  if(!texture){
+#ifdef MINIVR_WITH_THREEPP
+   if(threeFailed&&threeOwnsResources){QPainter p(this);p.setPen(Qt::white);p.drawText(rect(),Qt::AlignCenter,"ThreePP error. Restart with MINIVR_LEGACY_GL=1.");}
+#endif
+   return;
+  }
   glBindFramebuffer(GL_FRAMEBUFFER,defaultFramebufferObject());glViewport(0,0,qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()));glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
   auto *baseTexture=layered?cleanBackdrop.get():texture.get();
   shader.bind();baseTexture->bind(0);shader.setUniformValue("layerBackdrop",int(layered));shader.setUniformValue("photo",0);shader.setUniformValue("yaw",yaw*.0174532925f);shader.setUniformValue("pitch",pitch*.0174532925f);shader.setUniformValue("scale",std::tan(fov*.00872664625f));shader.setUniformValue("aspect",float(width())/qMax(1,height()));shader.setUniformValue("projection",projection);shader.setUniformValue("stereo",stereo);
@@ -260,6 +265,13 @@ protected:
 };
 
 class Window final:public QMainWindow{
+ struct DecodedImage{QImage image;QString info,error;double ms=0;};
+ static DecodedImage decodeImage(QByteArray bytes,bool ok,int limit){
+  QElapsedTimer t;t.start();DecodedImage d;if(!ok){d.error="сетевой запрос не выполнен";return d;}
+  QBuffer buffer(&bytes);buffer.open(QIODevice::ReadOnly);QImageReader reader(&buffer);reader.setDecideFormatFromContent(true);auto size=reader.size();d.info=QString("Декодер: %1; размер %2 x %3").arg(QString::fromLatin1(reader.format())).arg(size.width()).arg(size.height());
+  if(size.isValid()&&(size.width()>limit||size.height()>limit)){size.scale(limit,limit,Qt::KeepAspectRatio);reader.setScaledSize(size);}
+  d.image=reader.read();d.error=reader.errorString();if(!d.image.isNull())d.image=d.image.convertToFormat(QImage::Format_RGBA8888);d.ms=t.nsecsElapsed()/1e6;return d;
+ }
  QNetworkAccessManager net;
  QNetworkDiskCache *diskCache=nullptr; QString mediaCacheDir; quint64 mediaSerial=0,guideSerial=0; 
  void setupCache(){
@@ -357,7 +369,10 @@ class Window final:public QMainWindow{
   auto original=[this,u,g,p]{
   log("Загрузка оригинала: "+safeUrl(u));
   QNetworkRequest req(u);req.setTransferTimeout(120000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);
-  auto *r=net.get(req);connect(r,&QNetworkReply::finished,this,[this,r,g,p]{auto bytes=r->readAll();bool ok=r->error()==QNetworkReply::NoError;logReply(r,bytes.size());r->deleteLater();if(g!=generation)return;QImage im;QString error; if(ok){QBuffer buffer(&bytes);buffer.open(QIODevice::ReadOnly);QImageReader reader(&buffer);reader.setDecideFormatFromContent(true);auto size=reader.size();log(QString("Декодер: %1; размер %2 x %3").arg(QString::fromLatin1(reader.format())).arg(size.width()).arg(size.height()));if(size.isValid()&&(size.width()>8192||size.height()>8192)){size.scale(8192,8192,Qt::KeepAspectRatio);reader.setScaledSize(size);log("Уменьшение оригинала до 8192 для резервного режима");}im=reader.read();error=reader.errorString();}if(im.isNull()){log("Ошибка изображения: "+(ok?error:QString("сетевой запрос не выполнен")));status->setText("Ошибка загрузки панорамы — откройте Журнал");}else{log(QString("Изображение готово: %1 x %2").arg(im.width()).arg(im.height()));status->setText(p["title"].toString());}sphere->image(im);});
+  auto *r=net.get(req);connect(r,&QNetworkReply::finished,this,[this,r,g,p]{auto bytes=r->readAll();bool ok=r->error()==QNetworkReply::NoError;logReply(r,bytes.size());r->deleteLater();if(g!=generation)return;auto *watch=new QFutureWatcher<DecodedImage>(this);
+   connect(watch,&QFutureWatcher<DecodedImage>::finished,this,[this,watch,g,p]{auto result=watch->result();watch->deleteLater();if(g!=generation)return;sphere->traceEvent("photo_decode_worker",result.ms);log(result.info);if(result.image.isNull()){log("Ошибка изображения: "+result.error);status->setText("Ошибка загрузки панорамы — откройте Журнал");}else{log(QString("Изображение готово: %1 x %2").arg(result.image.width()).arg(result.image.height()));status->setText(p["title"].toString());}sphere->image(result.image);});
+   watch->setFuture(QtConcurrent::run([bytes=std::move(bytes),ok]{return decodeImage(bytes,ok,8192);}));
+  });
   };
   auto manifest=url(p["tiles_manifest"].toString());
   if(sphere->projection==360&&sphere->stereo==0&&!p["tiles_manifest"].toString().isEmpty()&&manifest.scheme()=="https"&&manifest.host()==base.host()&&manifest.port(443)==base.port(443)){
@@ -373,7 +388,7 @@ class Window final:public QMainWindow{
    const char* keys[]={"parallaxDepth","parallaxWaterMask","parallaxFoliageMask"};
    for(int i=0;i<3;i++){auto path=fx[keys[i]].toString();if(path.isEmpty())continue;auto asset=url(path);if(asset.scheme()!="https"||asset.host()!=base.host()||asset.port(443)!=base.port(443))continue;
     QNetworkRequest mr(asset);mr.setTransferTimeout(30000);mr.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);
-    auto *reply=net.get(mr);connect(reply,&QNetworkReply::finished,this,[this,reply,g,i]{auto bytes=reply->readAll();logReply(reply,bytes.size());bool ok=reply->error()==QNetworkReply::NoError;reply->deleteLater();if(g!=generation)return;QImage im;if(ok&&bytes.size()<33554432)im.loadFromData(bytes);sphere->effectMap(i,im);});
+    auto *reply=net.get(mr);connect(reply,&QNetworkReply::finished,this,[this,reply,g,i]{auto bytes=reply->readAll();logReply(reply,bytes.size());bool ok=reply->error()==QNetworkReply::NoError;reply->deleteLater();if(g!=generation)return;auto *watch=new QFutureWatcher<DecodedImage>(this);connect(watch,&QFutureWatcher<DecodedImage>::finished,this,[this,watch,g,i]{auto d=watch->result();watch->deleteLater();if(g!=generation)return;sphere->traceEvent("map_decode_worker",d.ms);sphere->effectMap(i,d.image);});watch->setFuture(QtConcurrent::run([bytes=std::move(bytes),ok]{return decodeImage(bytes,ok&&bytes.size()<33554432,2048);}));});
    }
   }
   rotate.stop();rotationSpeed=qBound(0.,real(fx["rotationSpeed"],1),10.);if(mode=="viewer"&&fx["rotation"].toBool()&&rotationSpeed>0)rotate.start(30);
