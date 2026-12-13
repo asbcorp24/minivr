@@ -33,6 +33,6 @@ public:
  void closeDrawers(){leftOpen=bottomOpen=false;leftAnim->stop();bottomAnim->stop();catalog->hide();scenes->hide();catalog->setGeometry(leftRect(false));scenes->setGeometry(bottomRect(false));}
 };
 inline void configureCards(QListWidget *list,bool horizontal=false){
- list->setItemDelegate(new PanoramaCardDelegate(list));list->setViewMode(QListView::IconMode);list->setIconSize(QSize(180,102));list->setGridSize(QSize(195,150));list->setResizeMode(QListView::Adjust);list->setMovement(QListView::Static);list->setWordWrap(true);list->setUniformItemSizes(true);list->setMouseTracking(true);list->setSpacing(0);
+ list->setItemDelegate(new PanoramaCardDelegate(list));list->setSelectionMode(QAbstractItemView::SingleSelection);list->setViewMode(QListView::IconMode);list->setIconSize(QSize(180,102));list->setGridSize(QSize(195,150));list->setResizeMode(QListView::Adjust);list->setMovement(QListView::Static);list->setWordWrap(true);list->setUniformItemSizes(true);list->setMouseTracking(true);list->setSpacing(0);
  if(horizontal){list->setFlow(QListView::LeftToRight);list->setWrapping(false);list->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);}
 }
