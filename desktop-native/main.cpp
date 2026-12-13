@@ -10,6 +10,10 @@
 #include <QOpenGLShaderProgram>
 #include <QOpenGLTexture>
 #include <QtNetwork>
+#include <QNetworkDiskCache>
+#include <QStandardPaths>
+#include <QSaveFile>
+#include <QCryptographicHash>
 #include <QMediaPlayer>
 #include <QAudioOutput>
 #include <QJsonArray>
@@ -155,6 +159,34 @@ void main(){vec2 p=gl_PointCoord*2.0-1.0;float r=length(p);float a=1.0-smoothste
 
 class Window final:public QMainWindow{
  QNetworkAccessManager net;
+ QNetworkDiskCache *diskCache=nullptr; QString mediaCacheDir; quint64 mediaSerial=0,guideSerial=0; 
+ void setupCache(){
+  auto root=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);if(root.isEmpty())return;
+  QDir().mkpath(root);mediaCacheDir=root+"/media";QDir().mkpath(mediaCacheDir);
+  diskCache=new QNetworkDiskCache(&net);diskCache->setCacheDirectory(root+"/http");QSettings settings;diskCache->setMaximumCacheSize(settings.value("cache/httpBytes",qint64(8)*1024*1024*1024).toLongLong());net.setCache(diskCache);
+ }
+ void cacheSettings(){
+  if(!diskCache)return;QDialog dlg(this);dlg.setWindowTitle("Кеш MiniVR");auto *l=new QVBoxLayout(&dlg);
+  qint64 mediaBytes=0;for(auto f:QDir(mediaCacheDir).entryInfoList(QDir::Files))mediaBytes+=f.size();
+  l->addWidget(new QLabel(QString("HTTP: %1 МБ | Аудио: %2 МБ").arg(diskCache->cacheSize()/1048576).arg(mediaBytes/1048576)));
+  auto *path=new QLineEdit(diskCache->cacheDirectory());path->setReadOnly(true);l->addWidget(path);
+  auto *limit=new QSpinBox;limit->setRange(1,128);limit->setSuffix(" ГБ HTTP");limit->setValue(int(diskCache->maximumCacheSize()/1073741824));l->addWidget(limit);
+  connect(limit,&QSpinBox::valueChanged,&dlg,[this](int n){auto bytes=qint64(n)*1073741824;diskCache->setMaximumCacheSize(bytes);QSettings().setValue("cache/httpBytes",bytes);});
+  auto *clear=new QPushButton("Очистить HTTP-кеш и неиспользуемое аудио");l->addWidget(clear);connect(clear,&QPushButton::clicked,&dlg,[this,&dlg]{diskCache->clear();for(auto f:QDir(mediaCacheDir).entryInfoList(QDir::Files)){auto p=f.absoluteFilePath();if(audio.source().toLocalFile()!=p&&music.source().toLocalFile()!=p)QFile::remove(p);}dlg.accept();});dlg.exec();
+ }
+ void cachedAudio(QUrl u,std::function<void(QUrl)> done){
+  if(mediaCacheDir.isEmpty()||!mediaAllowed(u)){done(u);return;}
+  auto key=QString::fromLatin1(QCryptographicHash::hash(u.toEncoded(),QCryptographicHash::Sha256).toHex());
+  auto suffix=QFileInfo(u.path()).suffix().toLower();if(!QStringList{"mp3","wav","ogg","opus","m4a","aac","flac","webm"}.contains(suffix))suffix="audio";
+  auto file=mediaCacheDir+"/"+key+"."+suffix;
+  if(QFileInfo(file).size()>0){done(QUrl::fromLocalFile(file));return;}
+  QNetworkRequest req(u);req.setTransferTimeout(120000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);req.setAttribute(QNetworkRequest::CacheSaveControlAttribute,false);
+  auto *r=net.get(req);auto out=std::make_shared<QSaveFile>(file);bool opened=out->open(QIODevice::WriteOnly);auto ok=std::make_shared<bool>(opened);auto size=std::make_shared<qint64>(0);
+  auto consume=[r,out,ok,size]{auto b=r->readAll();*size+=b.size();if(*size>256LL*1024*1024||!*ok||out->write(b)!=b.size()){*ok=false;r->abort();}};
+  connect(r,&QNetworkReply::readyRead,this,consume);
+  connect(r,&QNetworkReply::finished,this,[r,out,ok,size,consume,file,u,done]{if(r->bytesAvailable())consume();bool valid=*ok&&*size>0&&r->error()==QNetworkReply::NoError&&r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200;if(valid)valid=out->commit();else out->cancelWriting();r->deleteLater();done(valid?QUrl::fromLocalFile(file):u);});
+ }
+
  QDialog *journal=nullptr; QPlainTextEdit *journalText=nullptr;
  void log(QString message){if(journalText)journalText->appendPlainText(QDateTime::currentDateTime().toString("HH:mm:ss.zzz ")+message);}
  QString safeUrl(QUrl u){u.setUserInfo(QString());u.setFragment(QString());u.setQuery(QString());return u.toString();}
@@ -196,6 +228,7 @@ class Window final:public QMainWindow{
  void request(QString path,std::function<void(QJsonObject)> done,QJsonObject body={},bool post=false){
   QNetworkRequest req(url(path));req.setTransferTimeout(30000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);
   req.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");if(!csrf.isEmpty())req.setRawHeader("X-CSRF-Token",csrf.toUtf8());
+  bool publicRead=!post&&path.startsWith("/api/mobile.php?");req.setAttribute(QNetworkRequest::CacheSaveControlAttribute,publicRead);req.setAttribute(QNetworkRequest::CacheLoadControlAttribute,publicRead?QNetworkRequest::PreferNetwork:QNetworkRequest::AlwaysNetwork);
   auto *r=post?net.post(req,QJsonDocument(body).toJson(QJsonDocument::Compact)):net.get(req);
   connect(r,&QNetworkReply::finished,this,[this,r,done]{auto bytes=r->readAll();if(!r->url().path().endsWith("/group-lesson.php")||r->error()!=QNetworkReply::NoError)logReply(r,bytes.size());auto doc=QJsonDocument::fromJson(bytes);auto obj=doc.object();bool ok=r->error()==QNetworkReply::NoError&&doc.isObject();if(!ok){status->setText(obj.value("error").toString(r->errorString()));obj={};}r->deleteLater();done(obj);});
  }
@@ -203,7 +236,7 @@ class Window final:public QMainWindow{
  void previews(){while(previewActive<4&&!previewQueue.isEmpty()){auto entry=previewQueue.dequeue();int g=catalogueGeneration;QNetworkRequest req(entry.second);req.setTransferTimeout(15000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);auto *r=net.get(req);++previewActive;connect(r,&QNetworkReply::finished,this,[this,r,g,entry]{--previewActive;if(g==catalogueGeneration&&r->error()==QNetworkReply::NoError&&r->bytesAvailable()<8388608){QImage im;im.loadFromData(r->readAll());if(!im.isNull())for(auto *list:{catalog,tourList})for(int i=0;i<list->count();i++){auto *item=list->item(i);if(item->data(Qt::UserRole+2).toString()==entry.first)item->setIcon(QPixmap::fromImage(im.scaled(180,102,Qt::KeepAspectRatio,Qt::SmoothTransformation)));}}r->deleteLater();previews();});}}
  void filterCatalog(){auto q=search->text();for(auto *list:{catalog,tourList})for(int i=0;i<list->count();i++)list->item(i)->setHidden(!list->item(i)->text().contains(q,Qt::CaseInsensitive));}
  void loadMusic(){request("/api/mobile.php?action=music",[this](QJsonObject o){tracks=o["tracks"].toArray();musicTitle->setText(tracks.isEmpty()?"Нет музыки":"Выберите воспроизведение");});}
- void playMusic(int i){if(tracks.isEmpty())return;int count=int(tracks.size());i=(i%count+count)%count;auto t=tracks.at(i).toObject();auto u=url(t["file_path"].toString());if(!mediaAllowed(u)){log("Недопустимый адрес музыки");return;}trackIndex=i;musicTitle->setText(t["title"].toString()+" — "+t["artist"].toString());music.setSource(u);music.play();}
+ void playMusic(int i){if(tracks.isEmpty())return;int count=int(tracks.size());i=(i%count+count)%count;auto t=tracks.at(i).toObject();auto u=url(t["file_path"].toString());if(!mediaAllowed(u)){log("Недопустимый адрес музыки");return;}trackIndex=i;musicTitle->setText(t["title"].toString()+" — "+t["artist"].toString());auto serial=++mediaSerial;music.stop();cachedAudio(u,[this,serial](QUrl local){if(serial!=mediaSerial)return;music.setSource(local);music.play();});}
  void showDescription(){QString description=activeScene["description"].toString();QDialog dialog(this);dialog.setWindowTitle(activeScene["title"].toString());dialog.resize(720,480);auto *layout=new QVBoxLayout(&dialog);auto *text=new QTextBrowser; text->setOpenLinks(false);text->setPlainText(description.isEmpty()?"Описание отсутствует":description);layout->addWidget(text);dialog.exec();}
  void sceneNavigation(){QSignalBlocker b(sceneList);sceneList->clear();for(auto v:scenes)sceneList->addItem(v.toObject()["title"].toString());sceneList->setCurrentRow(index);sceneList->setVisible(mode=="viewer"&&!scenes.isEmpty());}
  void loadCatalog(){
@@ -215,7 +248,7 @@ class Window final:public QMainWindow{
  }
  void showScene(QJsonObject p,QString key){
   if(key==currentKey)return;currentKey=key;int g=++generation;
-  sphere->image(QImage());sphere->resetEffects();tiles.reset();sphere->tiles({},{});audio.stop();audio.setSource(QUrl());activeScene=p;sceneTitle->setText(p["title"].toString());cameraKeys=p["camera_keyframes"].toArray();prepareCamera(p);guideButton->setEnabled(false);guideSeek->setValue(0);
+  sphere->image(QImage());sphere->resetEffects();tiles.reset();sphere->tiles({},{});++guideSerial;audio.stop();audio.setSource(QUrl());activeScene=p;sceneTitle->setText(p["title"].toString());cameraKeys=p["camera_keyframes"].toArray();prepareCamera(p);guideButton->setEnabled(false);guideSeek->setValue(0);
   sphere->yaw=real(p["start_yaw"]);sphere->pitch=real(p["start_pitch"]);sphere->fov=qBound(30.,real(p["start_fov"],75),95.);
   sphere->projection=p["projection"].toString()=="180"?180:360;auto st=p["stereo"].toString();sphere->stereo=st=="sbs"?1:st=="tb"?2:0;
   log("Сцена: "+p["title"].toString());auto u=url(p["image"].toString());if(p["image"].toString().isEmpty()||u.scheme()!="https"||u.host()!=base.host()||u.port(443)!=base.port(443)){log("Недопустимый адрес изображения: "+safeUrl(u));status->setText("Недопустимый адрес изображения");return;}
@@ -231,7 +264,7 @@ class Window final:public QMainWindow{
    tiles.failed=[this,g,original]{if(g==generation){log("Ошибка тайлов, переход к оригиналу");sphere->tiles({},{});original();}};
    log("Манифест тайлов: "+safeUrl(manifest));tiles.open(manifest);
   }else original();
-  auto a=url(p["scene_audio"].toString());if(!p["scene_audio"].toString().isEmpty()&&a.scheme()=="https"&&a.host()==base.host()){audio.setSource(a);guideButton->setEnabled(true);if(guideEnabled&&(mode=="viewer"||lesson["audio"].toBool(true)))audio.play();}
+  auto a=url(p["scene_audio"].toString());if(!p["scene_audio"].toString().isEmpty()&&a.scheme()=="https"&&a.host()==base.host()){auto serial=++guideSerial;cachedAudio(a,[this,serial,g](QUrl local){if(serial!=guideSerial||g!=generation)return;audio.setSource(local);guideButton->setEnabled(true);if(guideEnabled&&(mode=="viewer"||lesson["audio"].toBool(true)))audio.play();});}
   auto fx=p["effects"].toObject();sphere->effects(fx);
   if(sphere->projection==360&&sphere->stereo==0){
    const char* keys[]={"parallaxDepth","parallaxWaterMask","parallaxFoliageMask"};
@@ -272,9 +305,9 @@ class Window final:public QMainWindow{
  }
 public:
  Window(){
-  createJournal();tiles.diagnostic=[this](QString msg){log(msg);};setWindowTitle("MiniVR Desktop");resize(1400,850);auto *bar=addToolBar("MiniVR");bar->setMovable(false);
+  setupCache();createJournal();tiles.diagnostic=[this](QString msg){log(msg);};setWindowTitle("MiniVR Desktop");resize(1400,850);auto *bar=addToolBar("MiniVR");bar->setMovable(false);
   auto action=[this,bar](QString title,auto fn){auto *a=bar->addAction(title);connect(a,&QAction::triggered,this,fn);};
-  action("Журнал",[this]{journal->show();journal->raise();journal->activateWindow();});action("Просмотр",[this]{selectMode("viewer");});action("Преподаватель",[this]{selectMode("teacher");});action("Ученик",[this]{selectMode("student");});
+  action("Кеш",[this]{cacheSettings();});action("Журнал",[this]{journal->show();journal->raise();journal->activateWindow();});action("Просмотр",[this]{selectMode("viewer");});action("Преподаватель",[this]{selectMode("teacher");});action("Ученик",[this]{selectMode("student");});
   action("Выйти",[this]{if(role.isEmpty()){selectMode("viewer");return;}request("/api/desktop-session.php?action=logout",[this](QJsonObject o){if(o["ok"].toBool()){role.clear();csrf.clear();selectMode("viewer");}}, {},true);});
   auto *depthMenu=new QComboBox;depthMenu->addItems({"3D выключено","Параллакс 12 уровней","Ray Marching"});depthMenu->setCurrentIndex(1);bar->addWidget(depthMenu);connect(depthMenu,&QComboBox::currentIndexChanged,this,[this](int i){sphere->setDepthMode(i);});
   action("Полный экран (F11)",[this]{toggleImmersive();});auto *fullKey=new QShortcut(QKeySequence(Qt::Key_F11),this);connect(fullKey,&QShortcut::activated,this,[this]{toggleImmersive();});auto *escapeKey=new QShortcut(QKeySequence(Qt::Key_Escape),this);connect(escapeKey,&QShortcut::activated,this,[this]{if(immersive)toggleImmersive();});
