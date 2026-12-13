@@ -98,7 +98,7 @@ public:
   int order=0;for(auto &l:p.layers){
    auto g=BufferGeometry::create();std::vector<float> pos,uv;pos.reserve(l.vertices.size()/5*3);uv.reserve(l.vertices.size()/5*2);
    for(qsizetype i=0;i<l.vertices.size();i+=5){pos.insert(pos.end(),{l.vertices[i],l.vertices[i+1],l.vertices[i+2]});uv.insert(uv.end(),{l.vertices[i+3],l.vertices[i+4]});}
-   g->setAttribute("pos",FloatBufferAttribute::create(std::move(pos),3));g->setAttribute("texCoord",FloatBufferAttribute::create(std::move(uv),2));
+   g->setAttribute("position",FloatBufferAttribute::create(std::move(pos),3));g->setAttribute("texCoord",FloatBufferAttribute::create(std::move(uv),2));
    // ThreePP uses position to determine vertex count; indexed draws use the index count.
    g->setIndex(std::vector<unsigned int>(p.indices.begin(),p.indices.end()));
    auto m=material(MiniShaders::layerVertex,MiniShaders::layerFragment,true);auto obj=Mesh::create(g,m);obj->frustumCulled=false;obj->renderOrder=order++;group->add(obj);layers.push_back({m,texture(l.image),texture(l.fillMask)});
@@ -124,6 +124,6 @@ public:
   gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER,destination);gl.glDisable(GL_SCISSOR_TEST);if(ok)gl.glBlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
   gl.glBindFramebuffer(GL_FRAMEBUFFER,destination);return ok;
  }
- void dispose(QOpenGLFunctions_3_3_Core& gl){if(renderer){renderer->setRenderTarget(nullptr);target.reset();setImage({});setLayers({});scene.remove(*flat);flat.reset();scene.remove(*particles);particles.reset();baseMat.reset();particleMat.reset();atlas.reset();lookup.reset();dummy.reset();for(auto &m:maps)m.reset();renderer.reset();}if(readFbo){gl.glDeleteFramebuffers(1,&readFbo);readFbo=0;}}
+ void dispose(QOpenGLFunctions_3_3_Core& gl){if(renderer){renderer->setRenderTarget(nullptr);target.reset();setImage({});setLayers({});if(flat)scene.remove(*flat);flat.reset();if(particles)scene.remove(*particles);particles.reset();baseMat.reset();particleMat.reset();atlas.reset();lookup.reset();dummy.reset();for(auto &m:maps)m.reset();renderer.reset();}if(readFbo){gl.glDeleteFramebuffers(1,&readFbo);readFbo=0;}}
 };
 }
