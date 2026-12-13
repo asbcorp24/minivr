@@ -27,6 +27,10 @@
 #include <QMediaPlayer>
 #include <QAudioOutput>
 #include <QMediaDevices>
+#include <QMediaRecorder>
+#include <QMediaCaptureSession>
+#include <QAudioInput>
+#include <QMediaFormat>
 #include <QAudioDevice>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -39,9 +43,18 @@
 #include <functional>
 #include <deque>
 
+class InkOverlay final:public QWidget{
+public:
+ QJsonArray strokes;QJsonObject draft;float yaw=0,pitch=0,fov=75;
+ explicit InkOverlay(QWidget *p):QWidget(p){setAttribute(Qt::WA_TransparentForMouseEvents);setAttribute(Qt::WA_NoSystemBackground);setAttribute(Qt::WA_TranslucentBackground);}
+ static QVector3D direction(QJsonArray a){float y=a.at(0).toDouble()*.01745329252f,p=a.at(1).toDouble()*.01745329252f;return {std::sin(y)*std::cos(p),std::sin(p),std::cos(y)*std::cos(p)};}
+ QPointF project(QVector3D d,bool &ok)const{float y=yaw*.01745329252f,p=pitch*.01745329252f,cy=std::cos(y),sy=std::sin(y),cp=std::cos(p),sp=std::sin(p),x=cy*d.x()-sy*d.z(),z=sy*d.x()+cy*d.z(),v=cp*d.y()-sp*z;z=sp*d.y()+cp*z;ok=z>.02f;if(!ok)return {};float s=std::tan(fov*.00872664626f);return {width()*.5+x/z*height()*.5/s,height()*.5-v/z*height()*.5/s};}
+ void paintEvent(QPaintEvent*)override{QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);auto all=strokes;if(!draft.isEmpty())all.append(draft);for(auto item:all){auto s=item.toObject();auto points=s["points"].toArray();QColor color(s["color"].toString());if(!color.isValid())continue;float size=qMax(1.,s["width"].toDouble()*height()/qMax(1.f,fov));painter.setPen(QPen(color,size,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));QVector3D prev;bool have=false;for(auto a:points){auto coords=a.toArray();if(coords.size()!=2)continue;auto d=direction(coords);bool ok=false;auto pos=project(d,ok);if(ok)painter.drawPoint(pos);if(have){float angle=std::acos(qBound(-1.f,QVector3D::dotProduct(prev,d),1.f));int n=qBound(1,int(std::ceil(angle/.01745329252f)),180);QPointF last;bool lastOk=false;for(int j=0;j<=n;++j){float t=float(j)/n;auto q=(prev*(1-t)+d*t).normalized();bool visible=false;auto point=project(q,visible);if(visible&&lastOk)painter.drawLine(last,point);last=point;lastOk=visible;}}prev=d;have=true;}}}
+};
 class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QOpenGLShaderProgram shader,layerShader;
  QString activeBackend="OpenGL";
+ InkOverlay *ink=nullptr; bool brush=false,inking=false; QColor brushColor="#ff4040"; float brushWidth=.5f; QJsonArray inkPoints;
  FrameTrace trace;
 #ifdef MINIVR_WITH_THREEPP
  std::unique_ptr<MiniThree::Backend> threeBackend;
@@ -88,13 +101,18 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
  QTimer frameTimer; QElapsedTimer clock; QElapsedTimer fpsClock,animationClock,paintClock; qint64 paintNs=0; int paintCount=0; double cpuMs=0; float manualGain=1,rotationGain=1,windowStrength=0,autoAmplitude=0,autoSpeed=1; bool autoDepth=false,autoRotation=false; float rotationRate=0,autoPhase=0; bool hideSeam=false; int rotationDirection=1; QVector<QVector3D> seamPoints=SeamMotion::sphereSeam(); QVector2D pointer,pointerSmooth,windowOffset,windowVelocity; int frames=0; QString gpuInfo; double fps=0, frameMs=0; QVector3D shift,targetShift,shiftVelocity; float strength=0,nonlinear=0,water=0,foliage=0,waterSpeed=1,foliageSpeed=1; int depthMode=1; bool dragging=false;
  std::unique_ptr<QOpenGLTexture> makeTexture(QImage im){if(im.isNull())return {};GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(im.width()>max||im.height()>max)im=im.scaled(max,max,Qt::KeepAspectRatio,Qt::SmoothTransformation);auto t=std::make_unique<QOpenGLTexture>(im.convertToFormat(QImage::Format_RGBA8888),QOpenGLTexture::DontGenerateMipMaps);t->setWrapMode(QOpenGLTexture::DirectionS,QOpenGLTexture::Repeat);t->setWrapMode(QOpenGLTexture::DirectionT,QOpenGLTexture::ClampToEdge);t->setMinMagFilters(QOpenGLTexture::Linear,QOpenGLTexture::Linear);return t;}
  void requestMotion(){if(!frameTimer.isActive()){animationClock.invalidate();frameTimer.start(16);}update();}
- bool motionActive()const{return (autoRotation&&!locked&&!dragging)||particleCount>0||fog>0||cycle||(water>0&&mapAvailable[1])||(foliage>0&&mapAvailable[2])||(strength>0&&mapAvailable[0]&&depthMode!=0&&projection==360&&stereo==0&&(!locked&&!dragging)&&(pointer.lengthSquared()>0.000001f||pointerSmooth.lengthSquared()>0.000001f||windowOffset.lengthSquared()>0.000001f||windowVelocity.lengthSquared()>0.000001f||shift.lengthSquared()>0.000001f||windowStrength>0));}
+ bool motionActive()const{return remoteMoving||(autoRotation&&!locked&&!dragging)||particleCount>0||fog>0||cycle||(water>0&&mapAvailable[1])||(foliage>0&&mapAvailable[2])||(strength>0&&mapAvailable[0]&&depthMode!=0&&projection==360&&stereo==0&&(!locked&&!dragging)&&(pointer.lengthSquared()>0.000001f||pointerSmooth.lengthSquared()>0.000001f||windowOffset.lengthSquared()>0.000001f||windowVelocity.lengthSquared()>0.000001f||shift.lengthSquared()>0.000001f||windowStrength>0));}
  void animate(){if(motionActive())update();else{frameTimer.stop();animationClock.invalidate();}}
  SeamMotion::Result limitView(float y,float p){
   if(!hideSeam||projection!=360||stereo!=0)return {y,p,false};
   return SeamMotion::limit(yaw,pitch,y,p,[this](float a,float b){return SeamMotion::penetration(seamPoints,dragging?QVector3D{}:shift,a,b,fov,width(),height());});
  }
+public:
+ void clearRemoteView(){remoteMoving=false;remoteStamp.clear();locked=false;}
+ void setRemoteView(QString stamp,float y,float p,float f){locked=true;if(stamp==remoteStamp)return;remoteStamp=stamp;remoteFrom={yaw,pitch,fov};remoteTo={yaw+float(std::remainder(double(y-yaw),360.)),p,f};remoteClock.start();remoteMoving=true;requestMotion();}
+private:
  void advanceMotion(){
+  if(remoteMoving){float t=qBound(0.f,float(remoteClock.elapsed())/350.f,1.f);float e=t*t*(3-2*t);auto v=remoteFrom+(remoteTo-remoteFrom)*e;yaw=v.x();pitch=v.y();fov=v.z();if(t>=1)remoteMoving=false;}
   float dt=animationClock.isValid()?qBound(0.f,float(animationClock.nsecsElapsed())/1e9f,.05f):1.f/60;
   animationClock.start();
   if(autoRotation&&!locked&&!dragging){auto next=limitView(yaw+rotationDirection*rotationRate*dt,pitch);yaw=std::remainder(next.yaw,360.f);pitch=next.pitch;if(next.blocked){rotationDirection=-rotationDirection;trace.event("seam_bounce",yaw);}}
@@ -119,7 +137,13 @@ class Sphere final:public QOpenGLWidget,protected QOpenGLFunctions_3_3_Core {
 public:
  std::function<void(QString)> layerDiagnostic;
  float yaw=0,pitch=0,fov=75; int projection=360,stereo=0; bool locked=false;
- explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){setMinimumSize(400,300);setMouseTracking(true);clock.start();fpsClock.start();trace.open();frameTimer.setTimerType(Qt::PreciseTimer);connect(this,&QOpenGLWidget::frameSwapped,this,[this]{++frames;trace.swap();if(frameTimer.isActive()&&motionActive())update();});connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
+ QString remoteStamp; QVector3D remoteFrom,remoteTo; QElapsedTimer remoteClock; bool remoteMoving=false;
+ std::function<void(QJsonObject)> inkFinished;
+ void configureInk(bool enabled,QColor color,float width){brush=enabled;brushColor=color;brushWidth=width;if(!brush){inking=false;inkPoints={};ink->draft={};ink->update();}setCursor(brush?Qt::CrossCursor:Qt::ArrowCursor);}
+ void setInk(QJsonArray strokes){if(ink->strokes!=strokes){ink->strokes=strokes;ink->update();}}
+ QJsonArray inkPoint(QPointF pos){float s=std::tan(fov*.00872664626f),y=yaw*.01745329252f,p=pitch*.01745329252f;QVector3D d(float((pos.x()-width()*.5)*2/qMax(1,height()))*s,float((height()*.5-pos.y())*2/qMax(1,height()))*s,1);float cp=std::cos(p),sp=std::sin(p),cy=std::cos(y),sy=std::sin(y);d={d.x(),cp*d.y()+sp*d.z(),-sp*d.y()+cp*d.z()};d={cy*d.x()+sy*d.z(),d.y(),-sy*d.x()+cy*d.z()};d.normalize();return {std::atan2(d.x(),d.z())*57.295779513,std::asin(qBound(-1.f,d.y(),1.f))*57.295779513};}
+ void appendInk(QPointF pos){if(inkPoints.size()>=400)return;inkPoints.append(inkPoint(pos));ink->draft={{"color",brushColor.name()},{"width",brushWidth},{"points",inkPoints}};ink->update();}
+ explicit Sphere(QWidget *p=nullptr):QOpenGLWidget(p){ink=new InkOverlay(this);ink->show();setMinimumSize(400,300);setMouseTracking(true);clock.start();fpsClock.start();trace.open();frameTimer.setTimerType(Qt::PreciseTimer);connect(this,&QOpenGLWidget::frameSwapped,this,[this]{++frames;trace.swap();if(frameTimer.isActive()&&motionActive())update();});connect(&frameTimer,&QTimer::timeout,this,[this]{animate();});}
  ~Sphere(){if(context()){makeCurrent();trace.dispose(*this);
 #ifdef MINIVR_WITH_THREEPP
  if(threeBackend){threeBackend->dispose(*this);threeBackend.reset();}
@@ -137,7 +161,7 @@ public:
  }
  void effectMap(int i,QImage im){if(i<0||i>2)return;if(i==0&&!im.isNull()&&im.width()!=2*im.height())im={};if(im.width()>2048)im=im.scaledToWidth(2048,Qt::SmoothTransformation);if(i==0){computeDepthLevels(im);layerDepth=im;scheduleLayers();}mapAvailable[i]=!im.isNull();mapImages[i]=std::move(im);mapChanged[i]=true;if(!mapImages[i].isNull())requestMotion();else update();}
  void setAutoRotation(bool on,float speed=0){autoRotation=on&&speed>0;rotationRate=speed;if(autoRotation)requestMotion();}
- void resetEffects(){clearLayers();for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;autoDepth=false;autoRotation=false;autoPhase=0;hideSeam=false;rotationDirection=1;pointer={};pointerSmooth={};windowOffset={};windowVelocity={};animationClock.invalidate();particleCount=particleKind=0;day=cycle=false;shift=targetShift=shiftVelocity={};dragging=false;frameTimer.stop();update();}
+ void resetEffects(){setInk({});inking=false;inkPoints={};ink->draft={};ink->update();remoteMoving=false;remoteStamp.clear();clearLayers();for(int i=0;i<3;i++)effectMap(i,{});strength=water=foliage=fog=stars=beam=0;autoDepth=false;autoRotation=false;autoPhase=0;hideSeam=false;rotationDirection=1;pointer={};pointerSmooth={};windowOffset={};windowVelocity={};animationClock.invalidate();particleCount=particleKind=0;day=cycle=false;shift=targetShift=shiftVelocity={};dragging=false;frameTimer.stop();update();}
  void effects(QJsonObject fx){layerEffects=fx;hideSeam=fx["hideSeamDuringRotation"].toBool();auto n=[&](const char*k,double d){auto v=fx.value(k);return v.isString()?v.toString().toDouble():v.toDouble(d);};strength=fx["parallaxEnabled"].toBool()?qBound(0.,n("parallaxStrength",0),100.)/100.:0;
  manualGain=qBound(0.,n("parallaxMotionStrength",100),200.)/100.;rotationGain=qBound(0.,n("parallaxRotationStrength",100),200.)/100.;windowStrength=fx["parallaxDepthWindow"].toBool()?qBound(0.,n("parallaxDepthWindowStrength",50),100.)/100.:0;autoDepth=strength>0&&fx["rotation"].toBool()&&fx["parallaxAuto"].toBool(true);autoAmplitude=qBound(0.,n("parallaxAutoAmplitude",35),100.)/100.;autoSpeed=qBound(.1,n("parallaxAutoSpeed",.6),3.);nonlinear=fx["parallaxNonlinear"].toBool()?qBound(0.,n("parallaxNonlinearStrength",50),100.)/100.:0;water=fx["parallaxWaterMotion"].toBool()?qBound(0.,n("parallaxWaterStrength",45),100.)/100.:0;foliage=fx["parallaxMicroMotion"].toBool()?qBound(0.,n("parallaxMicroMotionStrength",60),100.)/100.:0;waterSpeed=qBound(.1,n("parallaxWaterSpeed",1),5.);foliageSpeed=qBound(.1,n("parallaxMicroMotionSpeed",1),5.);QStringList kinds={"none","rain","snow","leaves","insects","dust","birds","bubbles"};particleKind=int(qMax<qsizetype>(0,kinds.indexOf(fx["particles"].toString())));if(!particleKind&&fx["fireflies"].toBool())particleKind=4;double density=qBound(0.,n("density",0),100.);if(particleKind==4&&fx["fireflies"].toBool())density=qMax(density,qBound(0.,n("fireflyDensity",40),100.));particleCount=particleKind?int(density*(particleKind==1?8:particleKind==6?.4:4)):0;
  particleSpeed=qBound(.1,n("speed",1),4.);particleWind=qBound(-8.,n("wind",0),8.);particleOpacity=qBound(0.,n("opacity",80),100.)/100.;
@@ -169,7 +193,7 @@ protected:
   glGenVertexArrays(1,&vao);
  }
  void paintGL() override{
-  advanceMotion();
+  advanceMotion();ink->setGeometry(rect());if(ink->yaw!=yaw||ink->pitch!=pitch||ink->fov!=fov){ink->yaw=yaw;ink->pitch=pitch;ink->fov=fov;if(!ink->strokes.isEmpty()||inking)ink->update();}
   trace.begin(*this,int(changed)|int(tilesChanged||!tilePatches.empty())*2|int(layersChanged)*4|int(mapChanged[0]||mapChanged[1]||mapChanged[2])*8);
   struct TraceScope{std::function<void()> finish;~TraceScope(){finish();}} traceScope{[this]{trace.end(*this,activeBackend,yaw,pitch,qRound(width()*devicePixelRatioF()),qRound(height()*devicePixelRatioF()),layerCount(),dragging);}};
   QElapsedTimer stage;stage.start();
@@ -281,15 +305,15 @@ protected:
   if(particleReady&&particleCount>0&&projection==360&&stereo==0){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glEnable(GL_PROGRAM_POINT_SIZE);particleShader.bind();particleShader.setUniformValue("yaw",yaw*.0174532925f);particleShader.setUniformValue("pitch",pitch*.0174532925f);particleShader.setUniformValue("scale",std::tan(fov*.00872664625f));particleShader.setUniformValue("aspect",float(width())/qMax(1,height()));particleShader.setUniformValue("phase",time);particleShader.setUniformValue("speed",particleSpeed);particleShader.setUniformValue("wind",particleWind);particleShader.setUniformValue("opacity",particleOpacity);particleShader.setUniformValue("pixels",float(height()*devicePixelRatioF())/600.f);particleShader.setUniformValue("kind",particleKind);glBindVertexArray(vao);glDrawArrays(GL_POINTS,0,particleCount);glBindVertexArray(0);particleShader.release();glDisable(GL_PROGRAM_POINT_SIZE);glDisable(GL_BLEND);}
   trace.renderMs=stage.nsecsElapsed()/1e6;
  }
- void mousePressEvent(QMouseEvent*e)override{last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;if(dragging){shift={};pointerSmooth={};windowOffset={};windowVelocity={};update();}}
- void mouseMoveEvent(QMouseEvent*e)override{trace.mouse();if(locked)return;
+ void mousePressEvent(QMouseEvent*e)override{if(brush&&e->button()==Qt::LeftButton){inking=true;inkPoints={};appendInk(e->position());return;}last=e->position();dragging=!locked&&e->button()==Qt::LeftButton;if(dragging){shift={};pointerSmooth={};windowOffset={};windowVelocity={};update();}}
+ void mouseMoveEvent(QMouseEvent*e)override{if(inking){appendInk(e->position());return;}trace.mouse();if(locked)return;
   auto pos=e->position();pointer=QVector2D(qBound(-1.f,float(2*pos.x()/qMax(1,width())-1),1.f),qBound(-1.f,float(1-2*pos.y()/qMax(1,height())),1.f));
   if(dragging&&(e->buttons()&Qt::LeftButton)){auto d=pos-last;auto next=limitView(yaw-float(d.x())*.12f,qBound(-85.f,pitch+float(d.y())*.12f,85.f));yaw=std::remainder(next.yaw,360.f);pitch=next.pitch;if(next.blocked)trace.event("seam_drag_block",yaw);update();}
   else if(depthMode&&strength>0&&projection==360&&stereo==0)requestMotion();
   last=pos;
  }
  void leaveEvent(QEvent*e)override{pointer={};if(strength>0)requestMotion();QOpenGLWidget::leaveEvent(e);}
- void mouseReleaseEvent(QMouseEvent*)override{dragging=false;if(strength>0||autoRotation)requestMotion();}
+ void mouseReleaseEvent(QMouseEvent*)override{if(inking){inking=false;auto stroke=ink->draft;ink->draft={};ink->update();if(inkFinished)inkFinished(stroke);return;}dragging=false;if(strength>0||autoRotation)requestMotion();}
  void wheelEvent(QWheelEvent*e)override{if(!locked){fov=qBound(30.f,fov-e->angleDelta().y()/120.f*5,95.f);update();}}
 };
 
@@ -354,7 +378,7 @@ class Window final:public QMainWindow{
   if(!cameraApplied){lastCamera=next;cameraApplied=true;return;}
   sphere->yaw=std::remainder(sphere->yaw+angleDelta(lastCamera.yaw,next.yaw),360.);sphere->pitch=qBound(-85.f,float(sphere->pitch+next.pitch-lastCamera.pitch),85.f);sphere->fov=qBound(30.f,float(sphere->fov+next.fov-lastCamera.fov),95.f);lastCamera=next;sphere->update();
  } int catalogueGeneration=0; QQueue<QPair<QString,QUrl>> previewQueue; int previewActive=0; QComboBox *groups,*tours; QLabel *status;
- QWidget *teacher,*mediaPanel=nullptr,*musicPanel=nullptr; DrawerStage *stage=nullptr; QPushButton *sceneDrawerButton=nullptr; QLabel *tourHeading=nullptr; QString tourTitle; int sceneCardGeneration=0; QTimer poll,advance,gpuTick; QLabel *gpuLabel=nullptr; QList<QWidget*> hiddenForFullscreen; bool immersive=false,wasMaximized=false;
+ QWidget *teacher,*mediaPanel=nullptr,*musicPanel=nullptr; DrawerStage *stage=nullptr; QPushButton *sceneDrawerButton=nullptr; QLabel *tourHeading=nullptr; QString tourTitle; int sceneCardGeneration=0; QCheckBox *followView=nullptr,*classAudio=nullptr,*classHide=nullptr,*classCardboard=nullptr; QLabel *classClock=nullptr; QPushButton *voiceButton=nullptr; QMediaCaptureSession capture; QAudioInput microphone; QMediaRecorder recorder; QTimer recordLimit; QTemporaryDir voiceDir; QString recordLesson,recordFile; int recordGroup=0; bool recording=false,voiceUploading=false; QMediaPlayer voicePlayer; QAudioOutput voiceOutput; QQueue<int> voiceQueue; QSet<int> voiceSeen; QString voiceLesson; QTemporaryFile *voiceFile=nullptr; bool voiceBusy=false; quint64 voiceEpoch=0; QCheckBox *brushToggle=nullptr; QColor inkColor="#ff4040"; QDoubleSpinBox *inkWidth=nullptr; QTimer followTick; QJsonObject lastSentView; QString loadedLessonTour; QJsonArray lessonDetails; bool remoteHidden=false; QTimer poll,advance,gpuTick; QLabel *gpuLabel=nullptr; QList<QWidget*> hiddenForFullscreen; bool immersive=false,wasMaximized=false;
  void toggleImmersive(){
   if(immersive){immersive=false;for(auto *w:hiddenForFullscreen)w->show();hiddenForFullscreen.clear();if(wasMaximized)showMaximized();else showNormal();return;}
   immersive=true;wasMaximized=isMaximized();if(stage)stage->closeDrawers();hiddenForFullscreen.clear();
@@ -363,7 +387,7 @@ class Window final:public QMainWindow{
   if(statusBar()->isVisible()){hiddenForFullscreen.append(statusBar());statusBar()->hide();}
   showFullScreen();sphere->setFocus();
  } QMediaPlayer audio; QAudioOutput output;
- QJsonArray scenes; QJsonObject lesson; QString csrf,role,mode="viewer",currentKey; int generation=0,index=0,group=0; bool polling=false,commanding=false;
+ QJsonArray scenes; QJsonObject lesson; QString csrf,role,mode="viewer",currentKey; int generation=0,index=0,group=0; bool polling=false,commanding=false; quint64 commandEpoch=0; QQueue<QPair<QString,QJsonObject>> teacherCommands;
  QJsonArray tourCatalog; bool authenticating=false; double rotationSpeed=1;
  static int number(QJsonValue v){return v.isString()?v.toString().toInt():v.toInt();}
  static double real(QJsonValue v,double def=0){return v.isString()?v.toString().toDouble():v.toDouble(def);}
@@ -389,7 +413,7 @@ class Window final:public QMainWindow{
  void showDescription(){QString description=activeScene["description"].toString();QDialog dialog(this);dialog.setWindowTitle(activeScene["title"].toString());dialog.resize(720,480);auto *layout=new QVBoxLayout(&dialog);auto *text=new QTextBrowser; text->setOpenLinks(false);text->setPlainText(description.isEmpty()?"Описание отсутствует":description);layout->addWidget(text);dialog.exec();}
  void sceneNavigation(bool rebuild=false){
   QSignalBlocker b(sceneList);
-  bool available=mode=="viewer"&&!scenes.isEmpty();sceneDrawerButton->setEnabled(available);
+  bool available=(mode=="viewer"||role=="teacher")&&!scenes.isEmpty();sceneDrawerButton->setEnabled(available);
   sceneDrawerButton->setText(available?QString("Сцены  %1/%2").arg(index+1).arg(scenes.size()):"Сцены");
   if(!available){++sceneCardGeneration;sceneList->clear();stage->showScenes(false);return;}
   tourHeading->setText(tourTitle.isEmpty()?"Панорамы экскурсии":tourTitle);
@@ -400,7 +424,7 @@ class Window final:public QMainWindow{
     connect(reply,&QNetworkReply::finished,this,[this,reply,g,i]{auto bytes=reply->readAll();bool ok=reply->error()==QNetworkReply::NoError;reply->deleteLater();if(g!=sceneCardGeneration||!ok||bytes.size()>8388608)return;auto *watch=new QFutureWatcher<DecodedImage>(this);connect(watch,&QFutureWatcher<DecodedImage>::finished,this,[this,watch,g,i]{auto d=watch->result();watch->deleteLater();if(g==sceneCardGeneration&&i<sceneList->count()&&!d.image.isNull())sceneList->item(i)->setIcon(QPixmap::fromImage(d.image));});watch->setFuture(QtConcurrent::run([bytes=std::move(bytes)]{return decodeImage(bytes,true,320);}));});
    }
   }
-  sceneList->setCurrentRow(index);if(sceneList->currentItem())sceneList->scrollToItem(sceneList->currentItem(),QAbstractItemView::EnsureVisible);
+  if(sceneList->currentRow()!=index)sceneList->setCurrentRow(index);if(sceneList->currentItem())sceneList->scrollToItem(sceneList->currentItem(),QAbstractItemView::EnsureVisible);
  }
  void loadCatalog(){
   request("/api/mobile.php?action=catalog",[this](QJsonObject o){
@@ -444,31 +468,82 @@ class Window final:public QMainWindow{
  }
  void freeScene(int i){if(i<0||i>=scenes.size())return;index=i;sceneNavigation();auto p=scenes.at(i).toObject();showScene(p,QString("free:%1:%2").arg(generation).arg(i));advance.stop();int sec=number(p["duration_seconds"]);if(autoTour&&sec>0&&i+1<scenes.size())advance.start(qBound(1,sec,86400)*1000);}
  void openItem(QListWidgetItem *it){
-  if(mode!="viewer"||!it)return;int id=it->data(Qt::UserRole).toInt();bool t=it->data(Qt::UserRole+1).toBool();int g=++generation;advance.stop();
+  if(!it)return;if(role=="teacher"){if(!group){status->setText("Сначала выберите группу");return;}if(it->data(Qt::UserRole+1).toBool()){cmd("assign",{{"tour",it->data(Qt::UserRole).toInt()}});stage->showCatalog(false);}return;}if(mode!="viewer")return;int id=it->data(Qt::UserRole).toInt();bool t=it->data(Qt::UserRole+1).toBool();int g=++generation;advance.stop();
   request(QString("/api/mobile.php?action=%1&id=%2").arg(t?"tour":"panorama").arg(id),[this,g,t](QJsonObject o){if(g!=generation||o.isEmpty())return;if(t){scenes=o["scenes"].toArray();tourTitle=o["tour"].toObject()["title"].toString();int start=number(o["tour"].toObject()["start_scene_id"]);int i=0;for(int j=0;j<scenes.size();j++)if(number(scenes.at(j).toObject()["id"])==start)i=j;index=i;sceneNavigation(true);stage->showScenes(!scenes.isEmpty());freeScene(i);}else{scenes={};tourTitle.clear();sceneNavigation();stage->showCatalog(false);showScene(o["panorama"].toObject(),QString("p:%1").arg(g));}});
  }
- void applyLesson(QJsonObject s){
-  lesson=s;auto list=s["scenes"].toArray();int i=number(s["index"]);auto state=s["status"].toString();
-  status->setText(state.isEmpty()?"Ожидание экскурсии":state);
-  if(i<0||i>=list.size()||(role=="student"&&state!="running"&&state!="paused")){currentKey.clear();++generation;sphere->image({});sphere->resetEffects();audio.stop();return;}
-  auto scene=list.at(i).toObject();int tid=number(s["tour"]),sid=number(scene["id"]);QString key=QString("lesson:%1:%2").arg(s["lesson"].toString()).arg(sid);
-  if(key!=currentKey){currentKey=key;int g=++generation;request(QString("/api/mobile.php?action=tour&id=%1").arg(tid),[this,g,key,sid](QJsonObject o){if(g!=generation)return;if(o.isEmpty()){currentKey.clear();return;}for(auto v:o["scenes"].toArray())if(number(v.toObject()["id"])==sid){currentKey.clear();showScene(v.toObject(),key);break;}});}
-  auto view=s["view"].toObject();sphere->locked=role=="student"&&!view.isEmpty();if(sphere->locked){sphere->yaw=real(view["yaw"]);sphere->pitch=real(view["pitch"]);sphere->fov=real(view["fov"],75);sphere->update();}
-  output.setMuted(!s["audio"].toBool(true));
+ void stopVoice(bool send=true){if(!recording)return;recording=false;recordLimit.stop();if(!send)recordLesson.clear();recorder.stop();voiceButton->setText("🎙 Голос");}
+ void startVoice(){
+  if(recording){stopVoice();return;}if(recorder.recorderState()!=QMediaRecorder::StoppedState||voiceUploading||role!="teacher"||!group||!(lesson["status"]=="running"||lesson["status"]=="paused")){status->setText("Сначала запустите экскурсию");return;}
+  if(QMediaDevices::defaultAudioInput().isNull()||!voiceDir.isValid()){status->setText("Микрофон недоступен");return;}
+  QMediaFormat chosen;bool found=false;QString suffix;
+  for(auto format:{QMediaFormat::Ogg,QMediaFormat::WebM,QMediaFormat::Mpeg4Audio,QMediaFormat::MPEG4}){
+   QMediaFormat candidate(format);auto codecs=candidate.supportedAudioCodecs(QMediaFormat::Encode);
+   if(codecs.contains(QMediaFormat::AudioCodec::Opus))candidate.setAudioCodec(QMediaFormat::AudioCodec::Opus);else if(codecs.contains(QMediaFormat::AudioCodec::AAC))candidate.setAudioCodec(QMediaFormat::AudioCodec::AAC);else if(codecs.contains(QMediaFormat::AudioCodec::Vorbis))candidate.setAudioCodec(QMediaFormat::AudioCodec::Vorbis);else continue;
+   if(!candidate.isSupported(QMediaFormat::Encode))continue;chosen=candidate;suffix=format==QMediaFormat::Ogg?"ogg":format==QMediaFormat::WebM?"webm":"m4a";found=true;break;
+  }
+  if(!found){status->setText("Нет совместимого кодека записи Ogg/WebM/MP4");return;}
+  microphone.setDevice(QMediaDevices::defaultAudioInput());recorder.setMediaFormat(chosen);recorder.setAudioChannelCount(1);recorder.setAudioBitRate(32000);recordFile=voiceDir.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces)+"."+suffix);recorder.setOutputLocation(QUrl::fromLocalFile(recordFile));recordLesson=lesson["lesson"].toString();recordGroup=group;recording=true;voiceButton->setText("■ Отправить");recorder.record();recordLimit.start(60000);
  }
- void tick(){if(!group||polling||commanding)return;polling=true;int gid=group;request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid](QJsonObject o){polling=false;if(group==gid&&!o.isEmpty()&&!commanding)applyLesson(o["state"].toObject());});}
+ void finishVoice(){
+  if(recording){recording=false;recordLimit.stop();voiceButton->setText("🎙 Голос");}
+  auto path=recorder.actualLocation().toLocalFile();if(path.isEmpty())path=recordFile;
+  if(recordLesson.isEmpty()||recordGroup!=group||recordLesson!=lesson["lesson"].toString()){QFile::remove(path);return;}
+  auto lessonId=recordLesson;recordLesson.clear();QFile f(path);if(!f.open(QIODevice::ReadOnly)){status->setText("Запись недоступна");return;}auto bytes=f.read(1048577);f.close();QFile::remove(path);if(bytes.size()<12||bytes.size()>1048576){status->setText("Голос: запись пуста или больше 1 МБ");return;}
+  QUrl u=url("/api/classroom-voice.php");QUrlQuery q;q.addQueryItem("group",QString::number(group));q.addQueryItem("lesson",lessonId);u.setQuery(q);QNetworkRequest req(u);req.setTransferTimeout(30000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);req.setRawHeader("X-CSRF-Token",csrf.toUtf8());req.setHeader(QNetworkRequest::ContentTypeHeader,"application/octet-stream");voiceUploading=true;voiceButton->setEnabled(false);auto *reply=net.post(req,bytes);connect(reply,&QNetworkReply::finished,this,[this,reply]{auto data=QJsonDocument::fromJson(reply->readAll()).object();bool ok=reply->error()==QNetworkReply::NoError;logReply(reply,0);reply->deleteLater();voiceUploading=false;voiceButton->setEnabled(true);status->setText(ok?"Голос отправлен":data.value("error").toString("Ошибка отправки голоса"));});
+ }
+ void clearVoice(){++voiceEpoch;voiceQueue.clear();voiceSeen.clear();voiceLesson.clear();voiceBusy=false;output.setVolume(1.f);voicePlayer.stop();voicePlayer.setSource({});if(voiceFile){delete voiceFile;voiceFile=nullptr;}stopVoice(false);}
+ void pumpVoice(){
+  if(voiceBusy||voiceQueue.isEmpty()||role!="student")return;voiceBusy=true;int id=voiceQueue.dequeue(),gid=group;auto epoch=voiceEpoch;
+  QNetworkRequest req(url(QString("/api/classroom-voice.php?group=%1&id=%2").arg(gid).arg(id)));req.setTransferTimeout(15000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);auto *reply=net.get(req);
+  connect(reply,&QNetworkReply::finished,this,[this,reply,epoch]{auto bytes=reply->readAll();auto mime=reply->header(QNetworkRequest::ContentTypeHeader).toString();bool ok=reply->error()==QNetworkReply::NoError;reply->deleteLater();if(epoch!=voiceEpoch)return;if(!ok||bytes.size()>1048576||bytes.isEmpty()){voiceBusy=false;pumpVoice();return;}QString ext=mime.contains("ogg")?"ogg":mime.contains("mp4")?"m4a":"webm";voiceFile=new QTemporaryFile(QDir::tempPath()+"/minivr-voice-XXXXXX."+ext,this);if(!voiceFile->open()||voiceFile->write(bytes)!=bytes.size()){delete voiceFile;voiceFile=nullptr;voiceBusy=false;pumpVoice();return;}voiceFile->close();voicePlayer.setSource(QUrl::fromLocalFile(voiceFile->fileName()));voicePlayer.play();});
+ }
+ void endVoice(){voicePlayer.setSource({});if(voiceFile){delete voiceFile;voiceFile=nullptr;}voiceBusy=false;output.setVolume(1.f);pumpVoice();}
+ void receiveVoice(QJsonObject response){if(role!="student")return;auto s=response["state"].toObject();auto key=s["lesson"].toString();if(key.isEmpty()||!(s["status"]=="running"||s["status"]=="paused")){if(!voiceLesson.isEmpty())clearVoice();return;}if(key!=voiceLesson){clearVoice();voiceLesson=key;}for(auto item:response["voice"].toArray()){auto v=item.toObject();int id=number(v["id"]);if(!voiceSeen.contains(id)){voiceSeen.insert(id);if(real(response["now"])-real(v["created"])<=120000)voiceQueue.enqueue(id);}}pumpVoice();}
+ void sendView(bool force=false){
+  if(role!="teacher"||!group||commanding)return;
+  auto list=lesson["scenes"].toArray();int i=number(lesson["index"]);if(i<0||i>=list.size())return;
+  int sid=number(list.at(i).toObject()["id"]);if(currentKey!=QString("lesson:%1:%2").arg(lesson["lesson"].toString()).arg(sid)||number(activeScene["id"])!=sid)return;
+  QJsonObject v{{"scene",sid},{"yaw",sphere->yaw},{"pitch",sphere->pitch},{"fov",sphere->fov}};
+  if(!force&&number(lastSentView["scene"])==sid&&std::abs(angleDelta(real(lastSentView["yaw"]),sphere->yaw))+std::abs(real(lastSentView["pitch"])-sphere->pitch)+std::abs(real(lastSentView["fov"])-sphere->fov)<.8)return;
+  lastSentView=v;cmd("view",v);
+ }
+ void editDurations(){
+  if(role!="teacher"||lesson["scenes"].toArray().isEmpty())return;auto lessonId=lesson["lesson"].toString();int gid=group;
+  QDialog dlg(this);dlg.setWindowTitle("Время показа панорам");dlg.resize(560,520);auto *layout=new QVBoxLayout(&dlg);layout->addWidget(new QLabel("0 секунд — ручное переключение"));auto *scroll=new QScrollArea;scroll->setWidgetResizable(true);auto *body=new QWidget;auto *form=new QFormLayout(body);QList<QSpinBox*> fields;
+  for(auto v:lesson["scenes"].toArray()){auto p=v.toObject();auto *spin=new QSpinBox;spin->setRange(0,3600);spin->setSuffix(" с");spin->setValue(number(p["duration"]));form->addRow(p["title"].toString(),spin);fields.append(spin);}
+  scroll->setWidget(body);layout->addWidget(scroll);auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);layout->addWidget(buttons);connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+  if(dlg.exec()==QDialog::Accepted&&group==gid&&lesson["lesson"].toString()==lessonId){QJsonArray values;for(auto *f:fields)values.append(f->value());cmd("durations",{{"durations",values}});}
+ }
+ void applyLesson(QJsonObject s){
+  if(recording&&(recordLesson!=s["lesson"].toString()||!(s["status"]=="running"||s["status"]=="paused")))stopVoice(false);lesson=s;auto list=s["scenes"].toArray();int i=number(s["index"]);auto state=s["status"].toString();
+  const QHash<QString,QString> labels{{"ready","Готово к запуску"},{"running","Экскурсия идёт"},{"paused","Пауза"},{"finished","Завершена"}};
+  status->setText(labels.value(state,"Ожидание экскурсии"));
+  if(role=="teacher"){for(auto pair:{qMakePair(classAudio,QString("audio")),qMakePair(classHide,QString("hide")),qMakePair(classCardboard,QString("cardboard"))}){QSignalBlocker b(pair.first);pair.first->setChecked(s[pair.second].toBool(pair.second=="audio"));pair.first->setEnabled(!s.isEmpty());}classClock->setText(state=="running"&&real(s["deadline"])>0?QString("%1 с").arg(qMax(0,int((real(s["deadline"])-QDateTime::currentMSecsSinceEpoch()+999)/1000))):state=="paused"?QString("%1 с").arg(int(real(s["remaining"])/1000)):"—");}
+  if(role=="student"){if(s["cardboard"].toBool())status->setText("Запрошен Cardboard — используйте мобильный VR-клиент");bool hide=s["hide"].toBool()&&(state=="running"||state=="paused");if(hide!=remoteHidden){remoteHidden=hide;if(hide&&!immersive)toggleImmersive();else if(!hide&&immersive)toggleImmersive();}}
+  if(i<0||i>=list.size()||(role=="student"&&state!="running"&&state!="paused")){if(!currentKey.isEmpty()){currentKey.clear();++generation;sphere->image({});sphere->resetEffects();audio.stop();}sphere->clearRemoteView();if(role=="teacher"){scenes={};sceneNavigation();}return;}
+  auto scene=list.at(i).toObject();int tid=number(s["tour"]),sid=number(scene["id"]);QString tourKey=s["lesson"].toString()+":"+QString::number(tid),key=QString("lesson:%1:%2").arg(s["lesson"].toString()).arg(sid);
+  if(role=="teacher"&&loadedLessonTour==tourKey){for(int j=0;j<scenes.size();++j)if(number(scenes.at(j).toObject()["id"])==sid){index=j;break;}sceneNavigation();}
+  if(key!=currentKey){currentKey=key;int g=++generation;
+   auto applyDetails=[this,g,key,sid,tourKey](QJsonArray details,QString title){if(g!=generation)return;loadedLessonTour=tourKey;lessonDetails=details;if(role=="teacher"){bool rebuild=scenes!=details;scenes=details;tourTitle=title;for(int j=0;j<scenes.size();++j)if(number(scenes.at(j).toObject()["id"])==sid){index=j;break;}sceneNavigation(rebuild);if(rebuild)stage->showScenes(true);}for(auto v:details)if(number(v.toObject()["id"])==sid){currentKey.clear();showScene(v.toObject(),key);return;}currentKey.clear();};
+   if(loadedLessonTour==tourKey&&!lessonDetails.isEmpty())applyDetails(lessonDetails,tourTitle);
+   else request(QString("/api/mobile.php?action=tour&id=%1").arg(tid),[this,g,applyDetails](QJsonObject o){if(g!=generation)return;if(o.isEmpty()){currentKey.clear();return;}applyDetails(o["scenes"].toArray(),o["tour"].toObject()["title"].toString());});
+  }
+  auto view=s["view"].toObject();sphere->locked=role=="student"&&!view.isEmpty();if(!sphere->locked)sphere->clearRemoteView();if(sphere->locked){sphere->setRemoteView(view["stamp"].toString(),real(view["yaw"]),real(view["pitch"]),real(view["fov"],75));}
+  auto inkState=s["ink"].toObject();sphere->setInk(inkState[QString::number(sid)].toArray());output.setMuted(!s["audio"].toBool(true));
+ }
+ void tick(){if(!group||polling||commanding)return;polling=true;int gid=group;auto epoch=commandEpoch;request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid,epoch](QJsonObject o){polling=false;if(group==gid&&!commanding&&epoch==commandEpoch){if(!o.isEmpty()){applyLesson(o["state"].toObject());receiveVoice(o);}else if(role=="student"){sphere->clearRemoteView();clearVoice();output.setMuted(true);}}});}
  void cmd(QString action,QJsonObject extra={}){
-  if(role!="teacher"||!group||commanding)return;commanding=true;extra["action"]=action;extra["lesson"]=lesson["lesson"];int gid=group;
-  request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid](QJsonObject o){commanding=false;if(group==gid&&!o.isEmpty())applyLesson(o["state"].toObject());},extra,true);
+  if(role!="teacher"||!group)return;if(commanding){if(action!="view"&&teacherCommands.size()<32)teacherCommands.enqueue({action,extra});return;}commanding=true;++commandEpoch;extra["action"]=action;extra["lesson"]=lesson["lesson"];int gid=group;
+  request(QString("/api/group-lesson.php?group=%1").arg(gid),[this,gid,action](QJsonObject o){commanding=false;if(group==gid&&!o.isEmpty())applyLesson(o["state"].toObject());else if(action=="view")lastSentView={};if(group==gid&&!teacherCommands.isEmpty()){auto next=teacherCommands.dequeue();cmd(next.first,next.second);}},extra,true);
  }
  void selectMode(QString m){
   if(authenticating)return;
   if(!role.isEmpty()){status->setText("Сначала выйдите из учётной записи");return;}
-  mode=m;teacher->setVisible(false);groups->clear();group=0;poll.stop();advance.stop();sphere->setAutoRotation(false);audio.stop();currentKey.clear();++generation;sphere->image({});sphere->resetEffects();sphere->locked=false;output.setMuted(false);
+  mode=m;teacherCommands.clear();clearVoice();{QSignalBlocker b(brushToggle);brushToggle->setChecked(false);}sphere->configureInk(false,inkColor,.5f);if(remoteHidden&&immersive)toggleImmersive();++commandEpoch;followTick.stop();{QSignalBlocker b(followView);followView->setChecked(false);}lastSentView={};loadedLessonTour.clear();lessonDetails={};remoteHidden=false;library->setTabEnabled(library->indexOf(catalog),true);teacher->setVisible(false);groups->clear();group=0;poll.stop();advance.stop();sphere->setAutoRotation(false);audio.stop();currentKey.clear();++generation;sphere->image({});sphere->resetEffects();sphere->locked=false;output.setMuted(false);
   stage->closeDrawers();scenes={};tourTitle.clear();sceneNavigation();groups->setVisible(m!="viewer");activeScene={};sceneTitle->clear();guideButton->setEnabled(false);if(m=="viewer"){stage->showCatalog(true);loadCatalog();return;}
   bool ok=false;QString login=QInputDialog::getText(this,"MiniVR","Логин",QLineEdit::Normal,{},&ok);if(!ok){selectMode("viewer");return;}
   QString password=QInputDialog::getText(this,"MiniVR","Пароль",QLineEdit::Password,{},&ok);if(!ok){selectMode("viewer");return;}
-  authenticating=true;request("/api/desktop-session.php?action=login",[this,m](QJsonObject o){authenticating=false;if(o.isEmpty()){selectMode("viewer");return;}role=o["role"].toString();csrf=o["csrf"].toString();groups->addItem("Выберите группу",0);for(auto v:o["groups"].toArray()){auto g=v.toObject();groups->addItem(g["name"].toString(),number(g["id"]));}teacher->setVisible(role=="teacher");status->setText(o["name"].toString());poll.start(750);},{{"username",login},{"password",password},{"role",m}},true);
+  authenticating=true;request("/api/desktop-session.php?action=login",[this,m](QJsonObject o){authenticating=false;if(o.isEmpty()){selectMode("viewer");return;}role=o["role"].toString();csrf=o["csrf"].toString();groups->addItem("Выберите группу",0);for(auto v:o["groups"].toArray()){auto g=v.toObject();groups->addItem(g["name"].toString(),number(g["id"]));}teacher->setVisible(role=="teacher");if(role=="teacher"){library->setCurrentWidget(tourList);library->setTabEnabled(library->indexOf(catalog),false);stage->showCatalog(true);followTick.start(450);}status->setText(o["name"].toString());poll.start(750);},{{"username",login},{"password",password},{"role",m}},true);
  }
 public:
  Window(){
@@ -489,19 +564,19 @@ public:
   auto *depth=menu->addMenu("Режим глубины");auto *depthGroup=new QActionGroup(this);depthGroup->setExclusive(true);int dm=0;for(auto title:{"3D выключено","Сферические слои","Ray Marching"}){auto *a=depth->addAction(title);a->setCheckable(true);a->setChecked(dm==1);depthGroup->addAction(a);connect(a,&QAction::triggered,this,[this,dm]{sphere->setDepthMode(dm);});++dm;}
   setting("Кеш",[this]{cacheSettings();});setting("Журнал",[this]{journal->show();journal->raise();journal->activateWindow();});menu->addSeparator();setting("Просмотр",[this]{selectMode("viewer");});setting("Преподаватель",[this]{selectMode("teacher");});setting("Ученик",[this]{selectMode("student");});setting("Выйти",[this]{if(role.isEmpty()){selectMode("viewer");return;}request("/api/desktop-session.php?action=logout",[this](QJsonObject o){if(o["ok"].toBool()){role.clear();csrf.clear();selectMode("viewer");}}, {},true);});
   auto *fullKey=new QShortcut(QKeySequence(Qt::Key_F11),this);connect(fullKey,&QShortcut::activated,this,[this]{toggleImmersive();});auto *escapeKey=new QShortcut(QKeySequence(Qt::Key_Escape),this);connect(escapeKey,&QShortcut::activated,this,[this]{if(immersive)toggleImmersive();else stage->closeDrawers();});
-  groups=new QComboBox;bar->addWidget(groups);groups->hide();connect(groups,&QComboBox::currentIndexChanged,this,[this]{group=groups->currentData().toInt();lesson={};currentKey.clear();++generation;audio.stop();sphere->image({});sphere->resetEffects();tick();});
+  groups=new QComboBox;bar->addWidget(groups);groups->hide();connect(groups,&QComboBox::currentIndexChanged,this,[this]{++commandEpoch;teacherCommands.clear();clearVoice();group=groups->currentData().toInt();lesson={};loadedLessonTour.clear();lessonDetails={};lastSentView={};scenes={};sceneNavigation();currentKey.clear();++generation;audio.stop();sphere->image({});sphere->resetEffects();tick();});
   auto *root=new QWidget;auto *right=new QVBoxLayout(root);right->setContentsMargins(0,0,0,0);right->setSpacing(0);
   auto *catalogDrawer=new QFrame;catalogDrawer->setObjectName("drawer");auto *left=new QVBoxLayout(catalogDrawer);left->setContentsMargins(12,12,12,12);left->setSpacing(8);auto *heading=new QHBoxLayout;auto *headingText=new QLabel("Коллекция MiniVR");headingText->setObjectName("drawerTitle");heading->addWidget(headingText,1);auto *closeCatalog=new QPushButton("×");heading->addWidget(closeCatalog);left->addLayout(heading);
   search=new QLineEdit;search->setPlaceholderText("Поиск панорам и экскурсий");left->addWidget(search);library=new QTabWidget;catalog=new QListWidget;tourList=new QListWidget;for(auto *list:{catalog,tourList})configureCards(list);library->addTab(tourList,"Экскурсии");library->addTab(catalog,"Панорамы");left->addWidget(library,1);
   auto *sceneDrawer=new QFrame;sceneDrawer->setObjectName("drawer");auto *sceneLayout=new QVBoxLayout(sceneDrawer);sceneLayout->setContentsMargins(10,8,10,8);sceneLayout->setSpacing(4);auto *sceneHeader=new QHBoxLayout;tourHeading=new QLabel("Панорамы экскурсии");tourHeading->setObjectName("drawerTitle");sceneHeader->addWidget(tourHeading,1);auto *closeScenes=new QPushButton("×");sceneHeader->addWidget(closeScenes);sceneLayout->addLayout(sceneHeader);sceneList=new QListWidget;configureCards(sceneList,true);sceneLayout->addWidget(sceneList,1);
-  connect(search,&QLineEdit::textChanged,this,[this]{filterCatalog();});connect(tourList,&QListWidget::itemClicked,this,[this](auto *i){openItem(i);});connect(sceneList,&QListWidget::itemClicked,this,[this](QListWidgetItem *item){if(mode=="viewer"&&sceneList->row(item)!=index)freeScene(sceneList->row(item));});
-  teacher=new QWidget;auto *controls=new QHBoxLayout(teacher);tours=new QComboBox;controls->addWidget(tours,1);
-  auto button=[this,controls](QString title,auto fn){auto *b=new QPushButton(title);controls->addWidget(b);connect(b,&QPushButton::clicked,this,fn);};
-  button("Назначить",[this]{cmd("assign",{{"tour",tours->currentData().toInt()}});});button("Старт",[this]{cmd("start");});button("Пауза",[this]{cmd("pause");});button("Стоп",[this]{cmd("stop");});
-  button("Передать взгляд",[this]{auto list=lesson["scenes"].toArray();int i=number(lesson["index"]);if(i>=0&&i<list.size())cmd("view",{{"scene",number(list.at(i).toObject()["id"])},{"yaw",sphere->yaw},{"pitch",sphere->pitch},{"fov",sphere->fov}});});
-  button("Свободный взгляд",[this]{cmd("release");});teacher->hide();right->addWidget(teacher);
-  sphere=new Sphere;sphere->layerDiagnostic=[this](QString msg){log(msg);};stage=new DrawerStage;stage->install(sphere,catalogDrawer,sceneDrawer);right->addWidget(stage,1);
-  connect(browse,&QPushButton::clicked,this,[this]{if(mode=="viewer")stage->showCatalog(!stage->catalogOpen());else status->setText("Каталог доступен в режиме просмотра");});connect(sceneDrawerButton,&QPushButton::clicked,this,[this]{stage->showScenes(!stage->scenesOpen());});connect(closeCatalog,&QPushButton::clicked,this,[this]{stage->showCatalog(false);});connect(closeScenes,&QPushButton::clicked,this,[this]{stage->showScenes(false);});
+  connect(search,&QLineEdit::textChanged,this,[this]{filterCatalog();});connect(tourList,&QListWidget::itemClicked,this,[this](auto *i){openItem(i);});connect(sceneList,&QListWidget::itemClicked,this,[this](QListWidgetItem *item){if(mode=="viewer"&&sceneList->row(item)!=index)freeScene(sceneList->row(item));else if(role=="teacher"){int sid=number(scenes.at(sceneList->row(item)).toObject()["id"]);auto list=lesson["scenes"].toArray();for(int j=0;j<list.size();++j)if(number(list.at(j).toObject()["id"])==sid){cmd("scene",{{"index",j}});break;}}});
+  teacher=new QWidget;auto *teacherLayout=new QVBoxLayout(teacher);teacherLayout->setContentsMargins(8,4,8,4);teacherLayout->setSpacing(3);auto *controls=new QHBoxLayout;teacherLayout->addLayout(controls);tours=new QComboBox;tours->hide();controls->addWidget(tours);
+  auto button=[this,controls](QString title,auto fn){auto *b=new QPushButton(title);controls->addWidget(b);connect(b,&QPushButton::clicked,this,fn);return b;};
+  button("☰ Экскурсия",[this]{stage->showCatalog(!stage->catalogOpen());});button("▶",[this]{cmd("start");})->setToolTip("Начать или продолжить");button("Ⅱ",[this]{cmd("pause");})->setToolTip("Пауза");button("■",[this]{cmd("stop");})->setToolTip("Остановить");button("Время",[this]{editDurations();});classClock=new QLabel("—");controls->addWidget(classClock);controls->addStretch();
+  button("◎ Взгляд",[this]{sendView(true);});followView=new QCheckBox("Связь");controls->addWidget(followView);connect(followView,&QCheckBox::toggled,this,[this](bool on){lastSentView={};if(on)sendView(true);else cmd("release");});button("Свободно",[this]{QSignalBlocker b(followView);followView->setChecked(false);cmd("release");});
+  auto *options=new QHBoxLayout;teacherLayout->addLayout(options);classAudio=new QCheckBox("Аудиогид группы");classHide=new QCheckBox("Скрыть меню учащихся");classCardboard=new QCheckBox("Cardboard учащихся");for(auto pair:{qMakePair(classAudio,QString("audio")),qMakePair(classHide,QString("hide")),qMakePair(classCardboard,QString("cardboard"))}){options->addWidget(pair.first);connect(pair.first,&QCheckBox::toggled,this,[this,key=pair.second](bool on){cmd(key,{{"value",on}});});}brushToggle=new QCheckBox("Кисть");options->addWidget(brushToggle);inkWidth=new QDoubleSpinBox;inkWidth->setRange(.1,3);inkWidth->setSingleStep(.1);inkWidth->setValue(.5);options->addWidget(inkWidth);auto *color=new QPushButton("Цвет");options->addWidget(color);auto configure=[this]{sphere->configureInk(role=="teacher"&&brushToggle->isChecked(),inkColor,float(inkWidth->value()));};connect(brushToggle,&QCheckBox::toggled,this,[configure]{configure();});connect(inkWidth,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[configure]{configure();});connect(color,&QPushButton::clicked,this,[this,configure]{auto c=QColorDialog::getColor(inkColor,this);if(c.isValid()){inkColor=c;configure();}});for(auto action:{QString("ink-undo"),QString("ink-clear")}){auto *b=new QPushButton(action=="ink-undo"?"↶":"Очистить");options->addWidget(b);connect(b,&QPushButton::clicked,this,[this,action]{auto list=lesson["scenes"].toArray();int i=number(lesson["index"]);if(i>=0&&i<list.size())cmd(action,{{"scene",number(list.at(i).toObject()["id"])}});});}voiceButton=new QPushButton("🎙 Голос");options->addWidget(voiceButton);connect(voiceButton,&QPushButton::clicked,this,[this]{startVoice();});options->addStretch();connect(&followTick,&QTimer::timeout,this,[this]{if(followView->isChecked())sendView();});teacher->hide();right->addWidget(teacher);
+  sphere=new Sphere;sphere->inkFinished=[this](QJsonObject stroke){auto list=lesson["scenes"].toArray();int i=number(lesson["index"]);if(role=="teacher"&&i>=0&&i<list.size()&&number(activeScene["id"])==number(list.at(i).toObject()["id"]))cmd("ink",{{"scene",number(activeScene["id"])},{"stroke",stroke}});};sphere->layerDiagnostic=[this](QString msg){log(msg);};stage=new DrawerStage;stage->install(sphere,catalogDrawer,sceneDrawer);right->addWidget(stage,1);
+  connect(browse,&QPushButton::clicked,this,[this]{if(mode=="viewer"||role=="teacher")stage->showCatalog(!stage->catalogOpen());else status->setText("Каталог доступен в режиме просмотра");});connect(sceneDrawerButton,&QPushButton::clicked,this,[this]{stage->showScenes(!stage->scenesOpen());});connect(closeCatalog,&QPushButton::clicked,this,[this]{stage->showCatalog(false);});connect(closeScenes,&QPushButton::clicked,this,[this]{stage->showScenes(false);});
   mediaPanel=new QWidget;mediaPanel->setObjectName("mediaPanel");auto *media=new QHBoxLayout(mediaPanel);right->addWidget(mediaPanel);mediaPanel->hide();auto *desc=new QPushButton("Описание");media->addWidget(desc);connect(desc,&QPushButton::clicked,this,[this]{showDescription();});autoButton=new QPushButton("Авто: выкл");autoButton->setCheckable(true);media->addWidget(autoButton);connect(autoButton,&QPushButton::toggled,this,[this](bool on){autoTour=on;autoButton->setText(on?"Авто: вкл":"Авто: выкл");advance.stop();if(on&&mode=="viewer"&&index>=0&&index+1<scenes.size()){int sec=number(scenes.at(index).toObject()["duration_seconds"]);if(sec>0)advance.start(qBound(1,sec,86400)*1000);}});
   guideButton=new QPushButton("Аудиогид");guideButton->setEnabled(false);media->addWidget(guideButton);connect(guideButton,&QPushButton::clicked,this,[this]{if(audio.playbackState()==QMediaPlayer::PlayingState){guideEnabled=false;audio.pause();}else{guideEnabled=true;if(mode=="viewer"||lesson["audio"].toBool(true))audio.play();}});guideSeek=new QSlider(Qt::Horizontal);guideSeek->setRange(0,0);media->addWidget(guideSeek,1);connect(guideSeek,&QSlider::sliderMoved,this,[this](int p){audio.setPosition(qint64(p)*1000);});connect(&audio,&QMediaPlayer::durationChanged,this,[this](qint64 d){guideSeek->setRange(0,int(d/1000));});connect(&audio,&QMediaPlayer::positionChanged,this,[this](qint64 p){if(!guideSeek->isSliderDown())guideSeek->setValue(int(p/1000));});connect(&audio,&QMediaPlayer::playbackStateChanged,this,[this](auto state){guideButton->setText(state==QMediaPlayer::PlayingState?"Пауза аудиогида":"Аудиогид");});
   musicPanel=new QWidget;musicPanel->setObjectName("mediaPanel");auto *musicRow=new QHBoxLayout(musicPanel);right->addWidget(musicPanel);musicPanel->hide();auto *prev=new QPushButton("◀");musicButton=new QPushButton("Музыка ▶");auto *next=new QPushButton("▶▶");musicTitle=new QLabel("Музыка");auto *volume=new QSlider(Qt::Horizontal);volume->setRange(0,100);volume->setValue(35);volume->setMaximumWidth(110);musicRow->addWidget(prev);musicRow->addWidget(musicButton);musicRow->addWidget(next);musicRow->addWidget(musicTitle,1);musicRow->addWidget(new QLabel("Громкость"));musicRow->addWidget(volume);
@@ -523,7 +598,7 @@ public:
  QScrollBar:vertical{background:#142431;width:8px;} QScrollBar:horizontal{background:#142431;height:8px;} QScrollBar::handle{background:#456477;border-radius:4px;} QScrollBar::add-line,QScrollBar::sub-line{height:0;width:0;}
  QStatusBar{background:#142431;color:#8faab9;} QSlider::groove:horizontal{height:4px;background:#345363;} QSlider::handle:horizontal{background:#55dfc7;width:12px;margin:-4px 0;border-radius:6px;}
  )QSS");setCentralWidget(root);status=new QLabel;statusBar()->addWidget(status,1);gpuLabel=new QLabel;statusBar()->addPermanentWidget(gpuLabel);connect(&gpuTick,&QTimer::timeout,this,[this]{gpuLabel->setText(sphere->diagnostics());});gpuTick.start(1000);stage->showCatalog(true);
-  audio.setAudioOutput(&output);connect(&cameraTick,&QTimer::timeout,this,[this]{updateCamera();});cameraTick.start(30);advance.setSingleShot(true);connect(&advance,&QTimer::timeout,this,[this]{freeScene(index+1);});connect(&poll,&QTimer::timeout,this,[this]{tick();});connect(catalog,&QListWidget::itemClicked,this,[this](auto *i){openItem(i);});
+  capture.setAudioInput(&microphone);capture.setRecorder(&recorder);recordLimit.setSingleShot(true);connect(&recordLimit,&QTimer::timeout,this,[this]{stopVoice();});connect(&recorder,&QMediaRecorder::recorderStateChanged,this,[this](auto state){if(state==QMediaRecorder::StoppedState)finishVoice();});connect(&recorder,&QMediaRecorder::errorOccurred,this,[this](auto,QString message){recordLesson.clear();stopVoice(false);log("Микрофон: "+message);status->setText(message);});voicePlayer.setAudioOutput(&voiceOutput);voiceOutput.setVolume(1.f);connect(&voicePlayer,&QMediaPlayer::playbackStateChanged,this,[this](auto state){if(state==QMediaPlayer::PlayingState)output.setVolume(.25f);});connect(&voicePlayer,&QMediaPlayer::mediaStatusChanged,this,[this](auto state){if(state==QMediaPlayer::EndOfMedia)QTimer::singleShot(0,this,[this,epoch=voiceEpoch]{if(epoch==voiceEpoch&&voiceBusy)endVoice();});});connect(&voicePlayer,&QMediaPlayer::errorOccurred,this,[this](auto,QString message){log("Голос: "+message);QTimer::singleShot(0,this,[this,epoch=voiceEpoch]{if(epoch==voiceEpoch&&voiceBusy)endVoice();});});audio.setAudioOutput(&output);connect(&cameraTick,&QTimer::timeout,this,[this]{updateCamera();});cameraTick.start(30);advance.setSingleShot(true);connect(&advance,&QTimer::timeout,this,[this]{freeScene(index+1);});connect(&poll,&QTimer::timeout,this,[this]{tick();});connect(catalog,&QListWidget::itemClicked,this,[this](auto *i){openItem(i);});
   connect(&tileTick,&QTimer::timeout,this,[this]{QElapsedTimer t;t.start();tiles.view(sphere->yaw,sphere->pitch,sphere->fov,sphere->width(),sphere->height());sphere->traceEvent("tile_tick",t.nsecsElapsed()/1e6);});tileTick.start(100);
   connect(&net,&QNetworkAccessManager::sslErrors,this,[this](QNetworkReply *r,const QList<QSslError>& errors){for(const auto &e:errors)log("TLS "+safeUrl(r->url())+": "+e.errorString());});
   log("MiniVR Desktop запущен");if(!sphere->tracePath().isEmpty())log("Frame trace: "+sphere->tracePath());QStringList formats;for(const auto &f:QImageReader::supportedImageFormats())formats<<QString::fromLatin1(f);log("Доступные форматы: "+formats.join(", "));if(!formats.contains("webp"))log("ВНИМАНИЕ: отсутствует декодер WebP (Qt Image Formats / imageformats/qwebp.dll)");loadCatalog();loadMusic();
