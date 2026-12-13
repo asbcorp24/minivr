@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.24)
+project(MiniVR LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets Network Multimedia)
+qt_standard_project_setup()
+qt_add_executable(MiniVR WIN32 main.cpp)
+target_link_libraries(MiniVR PRIVATE Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network Qt6::Multimedia)

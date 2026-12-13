@@ -1,0 +1,39 @@
+name: MiniVR Desktop Native
+on:
+  pull_request:
+    paths:
+      - 'desktop-native/**'
+      - '.github/workflows/desktop-native.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'desktop-native/**'
+      - '.github/workflows/desktop-native.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          modules: qtmultimedia
+      - name: Compile
+        run: |
+          cmake -S desktop-native -B build-desktop -A x64
+          cmake --build build-desktop --config Release
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/MiniVR
+          Copy-Item build-desktop/Release/MiniVR.exe dist/MiniVR/
+          windeployqt --release dist/MiniVR/MiniVR.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniVR-Desktop-Windows-x64
+          path: dist/MiniVR/
+          if-no-files-found: error
