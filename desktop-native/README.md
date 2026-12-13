@@ -9,4 +9,7 @@ cmake --build build-desktop --config Release
 ```
 Windows CI packages the executable and Qt runtime as a portable folder. Keep the full folder.
 
-Limitations: initial version, no depth parallax/ray marching, tiles, 3D objects, classroom ink/voice, group creation, offline cache/ZIP, hotspot overlay or OpenXR desktop yet. No physical device/production test. Scene images are downloaded from the configured HTTPS server only. Current rendering uses full images and a single eye for stereo.
+Limitations: initial version, no adaptive multilayer occlusion fill, tiles, 3D objects, classroom ink/voice, group creation, offline cache/ZIP, hotspot overlay or OpenXR desktop yet. No physical device/production test. Scene images are downloaded from the configured HTTPS server only. Current rendering uses full images and a single eye for stereo.
+
+## GPU depth and motion
+Choose 3D off, 12-level parallax or Ray Marching in the toolbar. The default approximates a quantized radial depth field with four iterations; it is not the website's independent occlusion-filled mesh stack. Ray Marching uses up to 48 steps and six binary refinements. Both use the server depth map (white near, black far) and respond to mouse movement. Water and foliage animate only inside existing alpha masks and respect explicit effect flags and strengths. Missing maps fall back to ordinary viewing. Mono 360 only; stereo and 180 remain unchanged. Full visual parity, shader runtime verification on actual GPUs, and performance measurements are pending.
