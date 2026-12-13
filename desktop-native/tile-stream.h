@@ -86,6 +86,7 @@ public:
     
     s={x,y,clock};lookup.setPixelColor(x,y,QColor(n%Side,n/Side,0,255));
     if(patchReady)patchReady(Patch{n,x,y,std::move(im)});
+    });
    });
   }
  }
