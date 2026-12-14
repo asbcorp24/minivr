@@ -144,25 +144,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $warnings=[];
             if(!panoramaCreateThumbnails($pending))$warnings[]='Превью недоступно: используется оригинал';
             if($current['projection']==='360'&&$current['stereo']==='mono'&&!buildPanoramaTiles(UPLOAD_DIR.'/'.$name,__DIR__.'/../tiles/'.pathinfo($name,PATHINFO_FILENAME)))$warnings[]='Тайлы недоступны: используется оригинал';
-            $effects=json_decode((string)$current['effects'],true);
-            if(!is_array($effects))$effects=[];
-            foreach(['parallaxDepth','parallaxDepthOriginal','parallaxFoliageMask','parallaxWaterMask'] as $key)$effects[$key]=null;
-            $effects['parallaxEnabled']=false;
-            $effects['parallaxMicroMotion']=false;
-            $effects['parallaxWaterMotion']=false;
-            foreach(['masks','waterPolygon','flowArrows','lamps'] as $key)$effects[$key]=[];
-            $db->beginTransaction();
-            $q=$db->prepare('UPDATE panoramas SET image=?,preview=?,effects=? WHERE id=? AND image=?');
-            $q->execute([$pending,panoramaThumbnailUrl($pending,'card'),json_encode($effects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),$id,$current['image']]);
-            if($q->rowCount()!==1)throw new RuntimeException('Панорама была изменена другим запросом. Обновите страницу.');
-            $db->commit();
+            $effects=galleryPublishImage($db,$id,$current,$pending,panoramaThumbnailUrl($pending,'card'));
             $pending=null;
             try{panoramaRemoveUnreferenced($db,(string)$current['image']);}catch(Throwable $cleanup){error_log('MiniVR gallery image cleanup: '.$cleanup->getMessage());}
             if($async){echo json_encode(['ok'=>true,'id'=>$id,'image'=>'/uploads/'.$name,'src'=>panoramaThumbnailUrl('/uploads/'.$name,'card') ?: '/uploads/'.$name,'effects'=>$effects,'warnings'=>$warnings,'width'=>(int)$dimensions[0],'height'=>(int)$dimensions[1]],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
             header('Location:/admin/gallery.php?id='.$id.'&replaced=1');exit;
         }catch(Throwable $e){
-            if($db->inTransaction())$db->rollBack();
-            if($pending!==null){try{panoramaRemoveUnreferenced($db,$pending);}catch(Throwable $cleanup){error_log('MiniVR gallery upload cleanup: '.$cleanup->getMessage());}}
+            try{if($db->inTransaction())$db->rollBack();}catch(Throwable $rollback){error_log('MiniVR gallery rollback: '.$rollback->getMessage());}
+            if($pending!==null){try{$db=dbEnsureAlive($db);panoramaRemoveUnreferenced($db,$pending);}catch(Throwable $cleanup){error_log('MiniVR gallery upload cleanup: '.$cleanup->getMessage());}}
             error_log('MiniVR gallery replacement: '.$e->getMessage());
             $error='Не удалось заменить изображение: '.$e->getMessage();
             if($async){http_response_code(400);echo json_encode(['ok'=>false,'error'=>$error],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}

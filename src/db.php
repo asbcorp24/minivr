@@ -4,10 +4,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/mysql-db.php';
 
-function dbConnection(): PDO
+function dbConnection(bool $reconnect=false): PDO
 {
     static $db = null;
 
+    if ($reconnect) $db=null;
     if ($db instanceof PDO) {
         return $db;
     }
@@ -33,6 +34,17 @@ function dbConnection(): PDO
 
     $db->exec("PRAGMA busy_timeout=5000");
     return $db;
+}
+
+/** Only retry native MySQL connection-loss errors, never arbitrary SQL errors. */
+function dbConnectionLost(Throwable $e):bool {
+    return $e instanceof PDOException && in_array((int)($e->errorInfo[1]??0),[2006,2013],true);
+}
+/** Call only outside a transaction, after slow filesystem/image work. */
+function dbEnsureAlive(PDO $db):PDO {
+    if(!dbIsMysql($db))return $db;
+    try{$db->query('SELECT 1')->closeCursor();return $db;}
+    catch(PDOException $e){if(!dbConnectionLost($e))throw $e;return dbConnection(true);}
 }
 
 function db(): PDO
