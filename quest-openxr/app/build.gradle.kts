@@ -7,6 +7,7 @@ android {
         applicationId = "ru.specdpo.minivr.quest"
         minSdk = 29
         targetSdk = 32
+        buildConfigField("String", "API_BASE", "\"https://vr.specdpo.ru\"")
         versionCode = 7
         versionName = "0.1.6"
         ndk { abiFilters += listOf("arm64-v8a") }
