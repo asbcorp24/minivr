@@ -11,7 +11,7 @@ function localClassroomConfig():?array {
     $ip=$_SERVER['REMOTE_ADDR']??'';
     if(!filter_var($ip,FILTER_VALIDATE_IP))return null;
     $packed=@inet_pton($ip);
-    if(strlen($packed)!==4)return null;
+    if($packed===false||strlen($packed)!==4)return null;
     $a=ord($packed[0]);$b=ord($packed[1]);
     if(!($a===10||($a===172&&$b>=16&&$b<=31)||($a===192&&$b===168)||$a===127))return null;
     return $config;
@@ -21,7 +21,7 @@ function localStudent(PDO $db,array $config,string $device):array {
     $group=(int)($config['group_id']??0);
     if($group<=0)throw new RuntimeException('Локальная учебная группа не настроена.');
     authSchema($db);lessonSchema($db);voiceSchema($db);
-    $username='lan-'.hash('sha256',$device);
+    $username='lan-'.substr(hash('sha256',$device),0,60);
     dbBeginGroupWrite($db,$group);
     try{
         $q=$db->prepare('SELECT id,display_name,session_version,active,role FROM users WHERE username=?');$q->execute([$username]);$u=$q->fetch();$q->closeCursor();
