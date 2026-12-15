@@ -910,7 +910,7 @@ object QuestBridge {
             val input=android.widget.EditText(activity).apply{setSingleLine(true);setText(LocalServer.base(activity));hint="192.168.1.100:8080"}
             val dialog=android.app.AlertDialog.Builder(activity).setTitle("Сервер MiniVR").setMessage("Введите локальный IP и порт. После сохранения перезапустите приложение.").setView(input).setNegativeButton("Отмена",null).setNeutralButton("Основной сервер",null).setPositiveButton("Сохранить",null).create()
             dialog.setOnShowListener{
-                fun save(value:String){runCatching{LocalServer.save(activity,value)}.onSuccess{dialog.dismiss();activity.finish()}.onFailure{input.error=it.message?:"Неверный адрес"}}
+                fun save(value:String){runCatching{LocalServer.save(activity,value)}.onSuccess{dialog.dismiss();activity.finish();android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({android.os.Process.killProcess(android.os.Process.myPid())},300)}.onFailure{input.error=it.message?:"Неверный адрес"}}
                 dialog.getButton(-1).setOnClickListener{save(input.text.toString())};dialog.getButton(-3).setOnClickListener{save(BuildConfig.API_BASE)}
             };dialog.show()
         }
