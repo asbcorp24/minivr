@@ -36,17 +36,30 @@ internal object QuestClassroom {
     fun init(context:Context){
         if(::session.isInitialized)return
         app=context.applicationContext
-        session=StudentSession("https://vr.specdpo.ru",app)
+        session=StudentSession(LocalServer.base(app),app)
+        if(session.localMode){ui.post{connectLocal()};return}
         signedIn=session.hasLogin()
         if(signedIn)status="Вход сохранён · выберите группу"
+    }
+    private var connecting=false
+    private var autoLocal=true
+    private val retryLocal=Runnable{if(focused&&autoLocal&&group==0)connectLocal()}
+    private fun connectLocal(){
+        if(!session.localMode||connecting)return
+        autoLocal=true;connecting=true;val e=epoch;status="Подключение к локальному серверу"
+        worker.execute{val result=runCatching{session.localLogin()};ui.post{connecting=false;if(e!=epoch||!autoLocal)return@post;result.onSuccess{data->signedIn=true;leave();group=data.getJSONArray("groups").getJSONObject(0).getInt("id");status=data.optString("name")+" · Ожидание занятия";ui.post(poll)}.onFailure{status="Нет связи: "+it.message;ui.removeCallbacks(retryLocal);if(focused)ui.postDelayed(retryLocal,5000)}}}
     }
     fun open(context:Context){
         init(context)
         val activity=context as? Activity?:return
         ui.post{
             if(dialogOpen||activity.isFinishing)return@post
-            if(signedIn)groups(activity) else login(activity)
+            if(session.localMode){localOptions(activity);return@post};if(signedIn)groups(activity) else login(activity)
         }
+    }
+    private fun localOptions(activity:Activity){
+        dialogOpen=true
+        AlertDialog.Builder(activity).setTitle(status).setItems(arrayOf("Подключиться к классу","Настройки сервера","Самостоятельный просмотр")){_,i->when(i){0->connectLocal();1->QuestBridge.serverSettings(activity);2->{autoLocal=false;ui.removeCallbacks(retryLocal);leave();status="Самостоятельный просмотр"}}}.setNegativeButton("Закрыть",null).setOnDismissListener{dialogOpen=false}.show()
     }
     private fun login(activity:Activity){
         dialogOpen=true
@@ -105,6 +118,7 @@ internal object QuestClassroom {
         focused=value
         ui.removeCallbacks(poll)
         if(value&&group!=0)ui.post(poll) else stopVoice(false)
+        if(value&&session.localMode&&autoLocal&&group==0)ui.post(retryLocal) else ui.removeCallbacks(retryLocal)
     }}
     private val poll=object:Runnable{
         override fun run(){
@@ -119,7 +133,7 @@ internal object QuestClassroom {
                         if(!focused)return@post
                         result.onSuccess{apply(it)}.onFailure{
                             state=null;status="Связь потеряна";stopVoice(false);QuestAudio.pauseByUser(true)
-                            if(it is StudentSession.Failure&&it.sessionInvalid){session.forget();signedIn=false;leave();status="Войдите снова"}else if(it is StudentSession.Failure&&it.code==403){leave();status="Группа недоступна"}
+                            if(it is StudentSession.Failure&&it.sessionInvalid){session.forget();signedIn=false;leave();if(session.localMode)connectLocal() else status="Войдите снова"}else if(it is StudentSession.Failure&&it.code==403){leave();status="Группа недоступна"}
                         }
                     }
                 }

@@ -54,7 +54,7 @@ class NativeMediaCache(private val root:File, private val budget:()->Long) {
     }
     fun download(url:String, cancelled:()->Boolean={false}):File=get(url){tmp->
         require(!cancelled()){"Cancelled"}
-        val target=URL(url);require(target.protocol=="https")
+        val target=URL(url);require(LocalServer.allowed(target))
         val c=target.openConnection() as HttpURLConnection
         c.connectTimeout=10000;c.readTimeout=20000;c.instanceFollowRedirects=false
         try{

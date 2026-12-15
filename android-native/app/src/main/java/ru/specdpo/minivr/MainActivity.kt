@@ -52,7 +52,8 @@ class MainActivity : Activity(), SensorEventListener {
     private val headsetProfiles by lazy { CardboardProfiles(this) }
     private val ui = Handler(Looper.getMainLooper())
     private val cachePrefs by lazy{getSharedPreferences("media_cache",MODE_PRIVATE)}
-    private val api by lazy { MiniVrApi(BuildConfig.API_BASE, File(filesDir, "minivr-media")) { cachePrefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT) } }
+    private val serverBase by lazy { LocalServer.base(this) }
+    private val api by lazy { MiniVrApi(serverBase, File(if(serverBase==BuildConfig.API_BASE)filesDir else File(filesDir,"servers/"+LocalServer.scope(serverBase)), "minivr-media")) { cachePrefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT) } }
     private val prefetchWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     private val prefetchEpoch=AtomicInteger()
     private var prefetchKey=""
@@ -139,8 +140,11 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private val music by lazy { NativeMusicPlayer { api.cachedAudio(it) } }
     private val audio by lazy { NativeAudioGuide({ api.cachedAudio(it) }) { guideSpeaking=it;music.duck(it||teacherSpeaking) } }
-    private val student by lazy { StudentSession(BuildConfig.API_BASE, applicationContext) }
+    private val student by lazy { StudentSession(serverBase, applicationContext) }
     private var signedIn=false
+    private var localConnecting=false
+    private var localRetry=true
+    private val retryLocal=Runnable { if(foreground&&localRetry&&groupId==0) connectLocal() }
     private var groupId=0
     private var groupEpoch=0
     private var foreground=false
@@ -181,7 +185,7 @@ class MainActivity : Activity(), SensorEventListener {
                         result.onSuccess{applyLesson(it)}.onFailure{
                             stopVoice(false);audio.pause();classroomCover.visibility=View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
                             if(it is StudentSession.Failure&&it.sessionInvalid){
-                                leaveClassroom();classroomCover.visibility=View.GONE;signedIn=false;student.forget();notifyUser("Сессия завершена. Войдите через Группы.")
+                                leaveClassroom();classroomCover.visibility=View.GONE;signedIn=false;student.forget();if(student.localMode)connectLocal() else notifyUser("Сессия завершена. Войдите через Группы.")
                             }else if(it is StudentSession.Failure&&it.code==403){
                                 leaveClassroom();classroomCover.visibility=View.GONE;notifyUser("Группа недоступна. Выберите другую группу.")
                             }
@@ -456,17 +460,37 @@ class MainActivity : Activity(), SensorEventListener {
         classroomLabel=TextView(this).apply{setTextColor(Color.WHITE);textSize=18f;gravity=Gravity.CENTER;text="Вход учащегося"}
         classroomCover.addView(classroomLabel)
         classroomCover.addView(button("Выбрать группу") { if(signedIn)showStudentGroups() else showStudentLogin() })
+        classroomCover.addView(button("Настройки сервера") { serverSettings() })
         classroomCover.addView(button("Скачанные экскурсии") { showOfflineTours() })
         classroomCover.addView(button("Выйти из аккаунта") { logoutStudent() })
         root.addView(classroomCover,FrameLayout.LayoutParams(-1,-1))
         setContentView(root)
         signedIn=student.hasLogin()
         classroomCover.visibility=View.GONE
-        openCatalog()
+        if(student.localMode)connectLocal() else openCatalog()
     }
 
-
+    private fun serverSettings(){
+        val input=android.widget.EditText(this).apply{setSingleLine(true);setText(serverBase);hint="192.168.1.100:8080"}
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("Адрес сервера MiniVR").setMessage("Локальный IP — автоматический вход ученика. Для смены сервера приложение перезапустит просмотр.").setView(input).setNegativeButton("Отмена",null).setNeutralButton("Основной сервер",null).setPositiveButton("Сохранить",null).create()
+        dialog.setOnShowListener{
+            fun change(value:String){runCatching{LocalServer.save(this,value)}.onSuccess{localRetry=false;ui.removeCallbacks(retryLocal);dialog.dismiss();leaveClassroom();recreate()}.onFailure{input.error=it.message?:"Неверный адрес"}}
+            dialog.getButton(-1).setOnClickListener{change(input.text.toString())};dialog.getButton(-3).setOnClickListener{change(BuildConfig.API_BASE)}
+        };dialog.show()
+    }
+    private fun connectLocal(){
+        if(!student.localMode||localConnecting||isDestroyed||isFinishing)return
+        localRetry=true;localConnecting=true;val epoch=groupEpoch
+        classroomCover.visibility=View.VISIBLE;classroomLabel.text="Подключение к "+serverBase
+        thread(name="MiniVR-local-login"){
+            val result=runCatching{student.localLogin()}
+            runOnUiThread{localConnecting=false;if(isDestroyed||isFinishing||epoch!=groupEpoch||!localRetry)return@runOnUiThread
+                result.onSuccess{data->signedIn=true;val group=data.getJSONArray("groups").getJSONObject(0);joinClassroom(group.getInt("id"),data.optString("name")+" · "+group.optString("name"))}.onFailure{classroomLabel.text="Нет подключения: "+(it.message?:"Ошибка");ui.removeCallbacks(retryLocal);if(foreground)ui.postDelayed(retryLocal,5000)}
+            }
+        }
+    }
     private fun showStudentLogin(){
+        if(student.localMode){connectLocal();return}
         if(isFinishing||isDestroyed)return
         val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),0,dp(20),0)}
         val user=android.widget.EditText(this).apply{hint="Логин";isSingleLine=true}
@@ -493,6 +517,7 @@ class MainActivity : Activity(), SensorEventListener {
         };dialog.show()
     }
     private fun showStudentGroups(){
+        if(student.localMode){connectLocal();return}
         if(!signedIn){showStudentLogin();return}
         val epoch=groupEpoch
         thread(name="MiniVR-groups"){
@@ -513,7 +538,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(labels.isEmpty())classroomLabel.text="Вы пока не добавлены в учебную группу"
     }
     private fun logoutStudent(){
-        leaveClassroom();signedIn=false;classroomCover.visibility=View.GONE
+        localRetry=false;ui.removeCallbacks(retryLocal);leaveClassroom();signedIn=false;classroomCover.visibility=View.GONE
         thread(name="MiniVR-logout"){runCatching{student.logout()};runOnUiThread{openCatalog()}}
     }
     private fun joinClassroom(id:Int,name:String){
@@ -924,6 +949,7 @@ class MainActivity : Activity(), SensorEventListener {
             title, detail, icon, section, enabled, active, close, tap, toggle)
 
         menus.showControls(listOf(
+            option("Сервер MiniVR",serverBase,"⚙","Подключение",close=true){serverSettings()},
             option("Скачанные экскурсии", "Офлайн-библиотека", "↓", "Хранилище", enabled={groupId==0},close=true) { showOfflineTours() },
             option("Скачать экскурсию", "Сохранить все материалы", "↓", "Хранилище", enabled={groupId==0&&tour!=null&&!api.offlinePlayback},close=true) { tour?.let{downloadOffline(it.id)} },
             option("Кэш материалов", "Лимит и очистка", "↓", "Хранилище", close=true) { cacheSettings() },
@@ -1401,7 +1427,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onResume() {
         super.onResume()
-        foreground=true;if(groupId!=0){ui.removeCallbacks(classroomPoll);ui.post(classroomPoll)}
+        foreground=true;if(student.localMode&&localRetry&&groupId==0&&!localConnecting)ui.post(retryLocal);if(groupId!=0){ui.removeCallbacks(classroomPoll);ui.post(classroomPoll)}
         music.resume()
         updateMusicButton()
         surface.onResume()
@@ -1415,7 +1441,7 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onDestroy() {
         renderer.onContextRestored=null
         prefetchEpoch.incrementAndGet();prefetchWorker.shutdownNow();api.pinMedia(emptyList())
-        foreground=false;groupEpoch++;ui.removeCallbacks(classroomPoll);stopVoice(true)
+        foreground=false;groupEpoch++;ui.removeCallbacks(retryLocal);ui.removeCallbacks(classroomPoll);stopVoice(true)
         generation.incrementAndGet()
         ui.removeCallbacks(rotationTick)
         tileStreamer?.stop()

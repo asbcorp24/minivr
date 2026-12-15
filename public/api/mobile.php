@@ -11,7 +11,17 @@ function output(array $data):never { echo json_encode($data,JSON_UNESCAPED_UNICO
 function publicUrl(?string $path):?string {
  if(!$path)return null;
  if(str_starts_with($path,'/'))return $path;
- if(preg_match('~^https://~i',$path))return $path;
+ // Stored absolute URLs from the original site must resolve locally when
+ // the corresponding managed asset has been copied to this server.
+ if(preg_match('~^https?://~i',$path)){
+  $parts=parse_url($path);
+  $relative=$parts['path']??'';
+  if(in_array(strtolower($parts['host']??''),['vr.specdpo.ru'],true)&&preg_match('~^/(uploads|tiles)/~',$relative)){
+   $root=realpath(__DIR__.'/..');$file=realpath($root.$relative);
+   if($file&&str_starts_with($file,$root.DIRECTORY_SEPARATOR)&&is_file($file))return $relative.(isset($parts['query'])?'?'.$parts['query']:'');
+  }
+  return $path;
+ }
  return '/'.ltrim($path,'/');
 }
 function versionedMedia(?string $path):?string {
@@ -25,8 +35,8 @@ function versionedMedia(?string $path):?string {
  return $url.(str_contains($url,'?')?'&':'?').'v='.$stamp;
 }
 function versionEffects(array $fx):array{
- foreach(['parallaxDepth','waterMask','foliageMask','manualWaterMask','manualFoliageMask'] as $k)
-  if(isset($fx[$k])&&is_string($fx[$k])&&str_starts_with($fx[$k],'/'))$fx[$k]=versionedMedia($fx[$k]);
+ foreach(['parallaxDepth','parallaxDepthOriginal','parallaxWaterMask','parallaxFoliageMask','waterMask','foliageMask','manualWaterMask','manualFoliageMask'] as $k)
+  if(isset($fx[$k])&&is_string($fx[$k]))$fx[$k]=versionedMedia($fx[$k]);
  return $fx;
 }
 function tilesManifest(?string $image,string $projection,string $stereo):?string {

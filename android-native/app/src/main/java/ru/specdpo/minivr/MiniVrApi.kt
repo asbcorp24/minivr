@@ -81,18 +81,18 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
     fun pinMedia(paths:Collection<String>)=disk.pin(paths.mapNotNull{url(it)})
     fun cachedAudio(path:String?):String?=url(path)?.let{disk.cached(it)?.absolutePath?:if(offlinePlayback)null else it}
     fun prefetch(path:String,cancelled:()->Boolean={false}){url(path)?.let{disk.download(it,cancelled)}}
-    init { require(base.protocol == "https") { "Only HTTPS MiniVR servers are supported" } }
+    init { require(LocalServer.allowed(base)) { "Only HTTPS MiniVR servers are supported" } }
 
     fun url(path: String?): String? {
         if (path.isNullOrBlank() || path == "null") return null
         val resolved = URL(base, path)
-        require(resolved.protocol == "https") { "Media must use HTTPS" }
+        require(LocalServer.allowed(resolved)&&(!LocalServer.local(base.toString())||LocalServer.sameOrigin(base,resolved))) { "Media must use HTTPS" }
         return resolved.toString()
     }
 
     private fun connection(path: String): HttpURLConnection {
         val target = URL(base, path)
-        require(target.protocol == "https")
+        require(LocalServer.allowed(target)&&(!LocalServer.local(base.toString())||LocalServer.sameOrigin(base,target)))
         return (target.openConnection() as HttpURLConnection).apply {
             connectTimeout = 15000
             readTimeout = 60000
@@ -323,7 +323,7 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
         }else paths.add(scene.image)
         scene.audio?.let{paths.add(it)}
         for(key in listOf("parallaxDepth","waterMask","foliageMask","manualWaterMask","manualFoliageMask","environmentMask")){
-            scene.effects.optString(key).takeIf{it.startsWith("/")||it.startsWith("https://")}?.let{paths.add(it)}
+            scene.effects.optString(key).takeIf{it.startsWith("/")||it.startsWith("https://")||it.startsWith("http://")}?.let{paths.add(it)}
         }
         scene.objects.forEach{paths.add(it.url)}
         return paths.distinct()

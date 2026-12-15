@@ -1,12 +1,21 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../../src/classroom-voice.php';
+require_once __DIR__.'/../../src/local-classroom.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: private, no-store');
 try {
     $action=$_GET['action']??'groups';
     $method=$_SERVER['REQUEST_METHOD'];
-    if($action==='login'){
+    if($action==='local'){
+        if($method!=='POST'){http_response_code(405);exit;}
+        $config=localClassroomConfig();
+        if(!$config){http_response_code(403);echo '{"error":"Локальный режим отключён"}';exit;}
+        $raw=file_get_contents('php://input',false,null,0,1025);
+        if($raw===false||strlen($raw)>1024)throw new InvalidArgumentException('Неверный запрос.');
+        $in=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+        if(!is_string($in['device']??null))throw new InvalidArgumentException('Нет идентификатора устройства.');
+        echo json_encode(localStudent(db(),$config,$in['device']),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);exit;
+    }elseif($action==='login'){
         if($method!=='POST'){http_response_code(405);exit;}
         $raw=file_get_contents('php://input',false,null,0,8193);
         if($raw===false||strlen($raw)>8192)throw new InvalidArgumentException('Неверный запрос.');
