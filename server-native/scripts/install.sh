@@ -11,7 +11,11 @@ install -d -o minivr -g minivr -m 0750 /var/lib/minivr /var/lib/minivr/voice
 install -m 0755 build/minivr-server /opt/minivr-server/
 install -m 0644 schema.sql /opt/minivr-server/
 install -d /opt/minivr-server/web
-install -m 0644 web/index.html /opt/minivr-server/web/
+install -m 0644 web/index.html web/classroom.html web/viewer.html web/tour.html /opt/minivr-server/web/
+install -d /opt/minivr-server/web/native /opt/minivr-server/web/assets
+install -m 0644 web/native/*.js /opt/minivr-server/web/native/
+# Only public static assets, never PHP source.
+(cd ../public/assets && find . -type f ! -name '*.php' -exec install -D -m 0644 '{}' '/opt/minivr-server/web/assets/{}' \;)
 test -f /etc/minivr/server.json || install -m 0644 config.example.json /etc/minivr/server.json
 install -m 0644 systemd/minivr.service /etc/systemd/system/
 systemctl daemon-reload
