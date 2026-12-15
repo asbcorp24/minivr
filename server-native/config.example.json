@@ -8,5 +8,7 @@
   "voice_dir": "/var/lib/minivr/voice",
   "local_students": true,
   "group_id": 1,
-  "max_students": 100
+  "max_students": 100,
+  "ws_port": 8081,
+  "web_index": "/opt/minivr-server/web/index.html"
 }
