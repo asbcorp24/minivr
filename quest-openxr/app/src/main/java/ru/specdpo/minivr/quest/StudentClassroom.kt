@@ -14,9 +14,9 @@ import java.net.URL
 import java.net.HttpURLConnection
 import java.io.File
 
-class StudentSession(baseUrl: String, context:Context) {
+class StudentSession(baseUrl: String, private val context:Context) {
     private val base = URL(baseUrl.trimEnd('/') + "/")
-    private val prefs=context.getSharedPreferences("student_session",Context.MODE_PRIVATE)
+    private val prefs=context.getSharedPreferences(if(LocalServer.normalize(baseUrl)=="https://vr.specdpo.ru")"student_session" else "student_session_"+LocalServer.scope(baseUrl),Context.MODE_PRIVATE)
     private val alias="minivr.student.token.v1"
     private fun key():SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
@@ -43,13 +43,14 @@ class StudentSession(baseUrl: String, context:Context) {
         token=value
     }
     fun forget(){token="";prefs.edit().remove("token").commit()}
-    init { require(base.protocol == "https") }
+    val localMode=LocalServer.local(base.toString())
+    init { require(LocalServer.allowed(base)) }
     class Failure(val code: Int, message: String, val reason:String=""): Exception(message) {
         val sessionInvalid get()=code==401&&reason=="session_invalid"
     }
     private fun connect(path: String): HttpURLConnection {
         val target = URL(base, path)
-        require(target.protocol == "https" && target.host == base.host && target.port == base.port)
+        require(LocalServer.allowed(target)&&LocalServer.sameOrigin(base,target))
         return (target.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000; readTimeout = 10000; instanceFollowRedirects = false
             useCaches = false
@@ -76,6 +77,10 @@ class StudentSession(baseUrl: String, context:Context) {
     }
     fun login(user:String,password:String):JSONObject {
         return json("api/student.php?action=login",JSONObject().put("username",user).put("password",password)).also{save(it.getString("token"))}
+    }
+    fun localLogin():JSONObject {
+        require(localMode)
+        return json("api/student.php?action=local",JSONObject().put("device",LocalServer.device(context,base.toString()))).also{save(it.getString("token"))}
     }
     fun groups()=json("api/student.php?action=groups")
     fun poll(group:Int)=json("api/group-lesson.php?group=$group")
