@@ -25,7 +25,9 @@ object QuestBridge {
     @JvmStatic fun editorSave(w:Int,h:Int,pixels:ByteArray):Boolean=BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.save(w,h,pixels)
     @JvmStatic fun editorSaveState():Int=if(!BuildConfig.DEPTH_EDITOR)0 else if(QuestDepthEditor.saving)0 else QuestDepthEditor.saveResult
 
-    private const val BASE = "https://vr.specdpo.ru/"
+    @Volatile private var BASE = BuildConfig.API_BASE.trimEnd('/')+"/"
+    private fun serverRoot(app:Context)=if(BASE.trimEnd('/')==BuildConfig.API_BASE)app.filesDir else File(app.filesDir,"servers/"+LocalServer.scope(BASE))
+    private fun allowedMedia(url:URL)=LocalServer.allowed(url)&&(!LocalServer.local(BASE)||LocalServer.sameOrigin(URL(BASE),url))
     @Volatile private var disk:NativeMediaCache?=null
     private lateinit var offlineTours:OfflineTours
     @Volatile private var offlinePlayback=false
@@ -40,8 +42,9 @@ object QuestBridge {
     @Synchronized private fun cache(context:Context):NativeMediaCache{
         disk?.let{return it}
         val app=context.applicationContext;appContext=app
+        if(!BuildConfig.DEPTH_EDITOR)BASE=LocalServer.base(app).trimEnd('/')+"/"
         val prefs=app.getSharedPreferences("media_cache",Context.MODE_PRIVATE)
-        return NativeMediaCache(File(app.filesDir,"minivr-media")){prefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT)}.also{offlineTours=OfflineTours(File(app.filesDir,"offline-tours"),it);offlineTours.retain();disk=it}
+        return NativeMediaCache(File(serverRoot(app),"minivr-media")){prefs.getLong("limit",NativeMediaCache.DEFAULT_LIMIT)}.also{offlineTours=OfflineTours(File(serverRoot(app),"offline-tours"),it);offlineTours.retain();disk=it}
     }
     private fun cachedFile(context:Context,path:String):File {
         val url=URL(URL(BASE),path).toString()
@@ -184,7 +187,7 @@ object QuestBridge {
         throw failure ?: java.io.IOException("Network error")
     }
     private fun getOnce(url: URL, token:Int?): ByteArray {
-        require(url.protocol == "https") { "MiniVR media must use HTTPS" }
+        require(allowedMedia(url)) { "MiniVR media must use HTTPS" }
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 10000
             readTimeout = 20000
@@ -221,7 +224,7 @@ object QuestBridge {
 
     private fun cachedMetadata(key:String,url:String):ByteArray{
         val app=appContext
-        val file=app?.let{File(File(it.filesDir,"minivr-metadata").apply{mkdirs()},"$key.json")}
+        val file=app?.let{File(File(serverRoot(it),"minivr-metadata").apply{mkdirs()},"$key.json")}
         try{
             val bytes=get(URL(url))
             JSONObject(bytes.toString(Charsets.UTF_8))
@@ -535,7 +538,7 @@ object QuestBridge {
     }
     internal fun audioUrl(path:String?):String? = runCatching {
         if(path.isNullOrBlank()||path=="null")return null
-        URL(URL(BASE),path).takeIf{it.protocol=="https"}?.toString()?.let{disk?.cached(it)?.absolutePath?:if(offlinePlayback)null else it}
+        URL(URL(BASE),path).takeIf{allowedMedia(it)}?.toString()?.let{disk?.cached(it)?.absolutePath?:if(offlinePlayback)null else it}
     }.getOrNull()
     @JvmStatic fun audioState(state:Int){QuestAudio.state(state);if(!BuildConfig.DEPTH_EDITOR)QuestClassroom.focus(state==1)}
 
@@ -901,7 +904,19 @@ object QuestBridge {
         val id=rows[Math.floorMod(index,rows.size)].optInt("id")
         return (if(tour)tourIds() else panoramaIds()).indexOf(id)
     }
+    fun serverSettings(context:Context){
+        val activity=context as? android.app.Activity?:return
+        activity.runOnUiThread{
+            val input=android.widget.EditText(activity).apply{setSingleLine(true);setText(LocalServer.base(activity));hint="192.168.1.100:8080"}
+            val dialog=android.app.AlertDialog.Builder(activity).setTitle("Сервер MiniVR").setMessage("Введите локальный IP и порт. После сохранения перезапустите приложение.").setView(input).setNegativeButton("Отмена",null).setNeutralButton("Основной сервер",null).setPositiveButton("Сохранить",null).create()
+            dialog.setOnShowListener{
+                fun save(value:String){runCatching{LocalServer.save(activity,value)}.onSuccess{dialog.dismiss();activity.finish()}.onFailure{input.error=it.message?:"Неверный адрес"}}
+                dialog.getButton(-1).setOnClickListener{save(input.text.toString())};dialog.getButton(-3).setOnClickListener{save(BuildConfig.API_BASE)}
+            };dialog.show()
+        }
+    }
     @JvmStatic fun menuAction(context:Context,action:Int,tour:Boolean,index:Int):Int {
+        if(action==33&&!BuildConfig.DEPTH_EDITOR){serverSettings(context);return index}
         if(action==30&&!BuildConfig.DEPTH_EDITOR){QuestClassroom.open(context);return index}
         if(action==31&&!BuildConfig.DEPTH_EDITOR){showOfflineLibrary(context);return index}
         if(action==32&&!BuildConfig.DEPTH_EDITOR){offlineOnly=!offlineOnly;favoriteOnly=false;query="";settings=false;menuRevision.incrementAndGet();return 0}
@@ -1076,7 +1091,7 @@ object QuestBridge {
             text("Режим отображения 3D",32f,391f,19f,cyan)
             rect(32f,400f,450f,50f,if(renderMode==0)active else dark);text((if(renderMode==0)"✓ " else "")+"Параллакс",50f,432f,23f)
             rect(490f,400f,500f,50f,if(renderMode==1)active else dark);text((if(renderMode==1)"✓ " else "")+"По карте глубины",506f,432f,23f)
-            text("Кэш: %.2f ГБ / 5 ГБ".format((disk?.bytes()?:0L)/1073741824.0),490f,365f,17f,Color.WHITE,500f)
+            rect(490f,350f,500f,38f,dark);text("Сервер: "+BASE,506f,375f,18f,cyan,470f)
             rect(18f,466f,240f,35f,dark);text("Офлайн-библиотека",25f,489f,17f,cyan)
             rect(270f,466f,260f,35f,dark);text("Скачанные: "+if(offlineOnly)"вкл" else "выкл",280f,489f,17f,cyan)
             rect(540f,466f,220f,35f,dark);text("ⓘ Описание",550f,489f,18f,cyan)
