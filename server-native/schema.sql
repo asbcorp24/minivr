@@ -1,0 +1,17 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS panoramas(id INTEGER PRIMARY KEY,title TEXT NOT NULL,slug TEXT UNIQUE NOT NULL,description TEXT DEFAULT '',image TEXT NOT NULL,preview TEXT,published INTEGER DEFAULT 1,projection TEXT DEFAULT '360',stereo TEXT DEFAULT 'mono',effects TEXT DEFAULT '{}',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS tours(id INTEGER PRIMARY KEY,title TEXT NOT NULL,slug TEXT UNIQUE NOT NULL,description TEXT DEFAULT '',cover TEXT,published INTEGER DEFAULT 1,start_scene_id INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS tour_scenes(id INTEGER PRIMARY KEY,tour_id INTEGER NOT NULL,panorama_id INTEGER NOT NULL,title TEXT,sort_order INTEGER DEFAULT 0,guided_points TEXT DEFAULT '[]',camera_keyframes TEXT DEFAULT '[]',scene_audio TEXT DEFAULT '',duration_seconds INTEGER,start_yaw REAL,start_pitch REAL,start_fov REAL,geo_lat REAL,geo_lng REAL);
+CREATE INDEX IF NOT EXISTS native_scene_order ON tour_scenes(tour_id,sort_order,id);
+CREATE TABLE IF NOT EXISTS hotspots(id INTEGER PRIMARY KEY,scene_id INTEGER NOT NULL,target_scene_id INTEGER,label TEXT NOT NULL,yaw REAL DEFAULT 0,pitch REAL DEFAULT 0,type TEXT DEFAULT 'scene',content TEXT DEFAULT '',image_stereo TEXT DEFAULT 'mono',depth_map TEXT);
+CREATE TABLE IF NOT EXISTS music_tracks(id INTEGER PRIMARY KEY,title TEXT NOT NULL,artist TEXT DEFAULT '',file_path TEXT NOT NULL,sort_order INTEGER DEFAULT 0,is_active INTEGER DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS panorama_3d_objects(id INTEGER PRIMARY KEY,panorama_id INTEGER NOT NULL,name TEXT NOT NULL,file_url TEXT NOT NULL,format TEXT NOT NULL,settings TEXT DEFAULT '{}',sort_order INTEGER DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT UNIQUE COLLATE NOCASE,display_name TEXT NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL,active INTEGER DEFAULT 1,session_version INTEGER DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS teaching_groups(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,name TEXT NOT NULL,UNIQUE(owner_id,name));
+CREATE TABLE IF NOT EXISTS teaching_members(group_id INTEGER NOT NULL,student_id INTEGER NOT NULL,PRIMARY KEY(group_id,student_id));
+CREATE TABLE IF NOT EXISTS group_lessons(group_id INTEGER PRIMARY KEY,state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS classroom_presence(group_id INTEGER NOT NULL,student_id INTEGER NOT NULL,last_seen INTEGER NOT NULL,PRIMARY KEY(group_id,student_id));
+CREATE TABLE IF NOT EXISTS native_sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL,session_version INTEGER NOT NULL,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS native_sessions_user ON native_sessions(user_id);
+CREATE TABLE IF NOT EXISTS classroom_voice(id INTEGER PRIMARY KEY AUTOINCREMENT,group_id INTEGER NOT NULL,lesson TEXT NOT NULL,token TEXT UNIQUE NOT NULL,mime TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS native_voice_group ON classroom_voice(group_id,lesson,created);

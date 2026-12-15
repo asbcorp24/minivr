@@ -1,0 +1,18 @@
+[Unit]
+Description=MiniVR native LAN server
+After=network.target
+[Service]
+User=minivr
+Group=minivr
+WorkingDirectory=/var/lib/minivr
+ExecStart=/opt/minivr-server/minivr-server /etc/minivr/server.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/minivr
+UMask=0027
+[Install]
+WantedBy=multi-user.target
