@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Pull a private website snapshot and media over HTTPS; no remote MySQL access."""
+import argparse, base64, datetime, fcntl, getpass, json, os, pathlib, shutil, sqlite3, subprocess, tempfile, time
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.parse import urlencode, urlsplit
+from concurrent.futures import ThreadPoolExecutor
+ROOT=pathlib.Path('/var/lib/minivr-sync')
+TABLES=('panoramas','tours','tour_scenes','hotspots','music_tracks','panorama_3d_objects','users','teaching_groups','teaching_members')
+def qi(s): return '"'+s.replace('"','""')+'"'
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs): return None
+def request(site,token,**params):
+    return build_opener(NoRedirect()).open(Request(site+'/api/native-sync.php?'+urlencode(params),headers={'X-MiniVR-Sync-Token':token,'Accept-Encoding':'identity'}),timeout=120)
+def records(stream):
+    for line in stream: yield json.loads(line)
+def snapshot(site,token,out,schema):
+    db=sqlite3.connect(out); db.executescript(schema.read_text()); db.execute('BEGIN')
+    seen=set(); current=None; count=0; ended=False
+    with request(site,token,action='database') as stream:
+        for i,r in enumerate(records(stream)):
+            t=r['type']
+            if i==0:
+                if t!='header' or r['version']!=1: raise ValueError('Protocol mismatch')
+                continue
+            if ended: raise ValueError('Unexpected data after end')
+            if t=='table' and current is None:
+                current=r['name']; columns=r['columns']; count=0
+                if current in seen: raise ValueError('Duplicate table')
+                seen.add(current)
+                if current in TABLES:
+                    dest={x[1] for x in db.execute('PRAGMA table_info('+qi(current)+')')}
+                    for col in columns:
+                        if col not in dest: db.execute('ALTER TABLE '+qi(current)+' ADD COLUMN '+qi(col))
+                else:
+                    db.execute('CREATE TABLE '+qi(current)+' ('+','.join(qi(c) for c in columns)+')')
+                insert='INSERT INTO '+qi(current)+' ('+','.join(map(qi,columns))+') VALUES ('+','.join('?' for _ in columns)+')'
+            elif t=='row' and current is not None:
+                row=r['data']; vals=[base64.b64decode(row[c]['base64']) if isinstance(row[c],dict) else row[c] for c in columns]
+                db.execute(insert,vals); count+=1
+            elif t=='end_table' and current is not None:
+                if count!=r['count']: raise ValueError('Row count mismatch')
+                print(current,count,flush=True); current=None
+            elif t=='end' and current is None: ended=True
+            else: raise ValueError('Unexpected database record')
+    if not ended or not set(TABLES[:3]+TABLES[6:]).issubset(seen): raise ValueError('Incomplete database snapshot')
+    for table,col,ref in [('tour_scenes','tour_id','tours'),('tour_scenes','panorama_id','panoramas'),('teaching_members','student_id','users'),('teaching_members','group_id','teaching_groups')]:
+        n=db.execute(f'SELECT COUNT(*) FROM {table} t LEFT JOIN {ref} r ON r.id=t.{col} WHERE r.id IS NULL').fetchone()[0]
+        if n: print(f'WARNING: {table}: {n} orphaned rows retained in snapshot',flush=True)
+    db.commit()
+    if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise ValueError('SQLite integrity check failed')
+    db.close()
+def media(site,token,root,jobs):
+    def download(r):
+        rel=pathlib.PurePosixPath(r['path'])
+        if rel.is_absolute() or rel.parts[0] not in ('uploads','tiles') or any(p in ('.','..') or p.startswith('.') or '\\' in p for p in rel.parts): raise ValueError('Unsafe media path')
+        dest=root.joinpath(*rel.parts)
+        if not dest.resolve().is_relative_to(root.resolve()): raise ValueError('Media path escapes root')
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        size,mtime=int(r['size']),int(r['mtime'])
+        if dest.is_file() and dest.stat().st_size==size and int(dest.stat().st_mtime)==mtime: return 0
+        for attempt in range(3):
+            temp=None
+            try:
+                with request(site,token,action='file',path=r['path']) as stream:
+                    if int(stream.headers['Content-Length'])!=size or int(stream.headers['X-MiniVR-Mtime'])!=mtime: raise IOError('Remote changed; retry sync')
+                    with tempfile.NamedTemporaryFile(dir=dest.parent,delete=False) as f:
+                        temp=pathlib.Path(f.name); shutil.copyfileobj(stream,f,1024*1024)
+                if temp.stat().st_size!=size: raise IOError('Incomplete download')
+                temp.chmod(0o644); os.utime(temp,(mtime,mtime)); os.replace(temp,dest); return size
+            except Exception:
+                if attempt==2: raise
+                time.sleep(1+attempt)
+            finally:
+                if temp: temp.unlink(missing_ok=True)
+    with request(site,token,action='manifest') as stream:
+        it=records(stream); header=next(it)
+        if header!={'type':'header','version':1}: raise ValueError('Protocol mismatch')
+        count=total=0; batch=[]; ended=False
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            for r in it:
+                if r['type']=='end': ended=True; break
+                if r['type']!='file': raise ValueError('Unexpected media record')
+                batch.append(r)
+                if len(batch)>=128:
+                    total+=sum(pool.map(download,batch)); count+=len(batch); batch=[]
+                    print(f'Media checked: {count}; downloaded: {total/1048576:.1f} MiB',flush=True)
+            total+=sum(pool.map(download,batch));count+=len(batch)
+        if not ended: raise ValueError('Incomplete manifest')
+        print(f'Media complete: {count} files; {total/1048576:.1f} MiB downloaded',flush=True)
+def apply(snapshot_path,config,root):
+    import pwd,grp
+    dest=pathlib.Path(config['database']); stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    backup=ROOT/('backup-'+stamp+'.sqlite')
+    subprocess.run(['systemctl','stop','minivr'],check=True)
+    try:
+        if dest.exists():
+            with sqlite3.connect(dest) as source,sqlite3.connect(backup) as target: source.backup(target)
+            backup.chmod(0o600); print('Previous local database:',backup,flush=True)
+        fd,name=tempfile.mkstemp(dir=dest.parent,prefix='.sync-');os.close(fd);temp=pathlib.Path(name)
+        try:
+            shutil.copyfile(snapshot_path,temp);os.chown(temp,pwd.getpwnam('minivr').pw_uid,grp.getgrnam('minivr').gr_gid);temp.chmod(0o640)
+            for ext in ('-wal','-shm'): pathlib.Path(str(dest)+ext).unlink(missing_ok=True)
+            os.replace(temp,dest)
+        finally: temp.unlink(missing_ok=True)
+    finally: subprocess.run(['systemctl','start','minivr'],check=True)
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--site',default='https://vr.specdpo.ru');p.add_argument('--setup',action='store_true');p.add_argument('--apply',action='store_true',help='Replace local database, including local users, after backup');p.add_argument('--jobs',type=int,default=2);a=p.parse_args()
+    if os.geteuid()!=0: p.error('Run with sudo')
+    site=a.site.rstrip('/');u=urlsplit(site)
+    if u.scheme!='https' or not u.hostname or u.username or u.password or u.query or u.fragment or u.path: p.error('HTTPS site origin required')
+    os.umask(0o077);ROOT.mkdir(mode=0o700,exist_ok=True)
+    with (ROOT/'lock').open('w') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        secret=ROOT/'token'
+        if a.setup:
+            import re
+            token=getpass.getpass('Website sync token: ').strip()
+            if not re.fullmatch('[a-f0-9]{64}',token): p.error('Expected 64 lowercase hex characters')
+            secret.write_text(token);secret.chmod(0o600);return
+        token=secret.read_text().strip()
+        cfg=json.loads(pathlib.Path('/etc/minivr/server.json').read_text())
+        schema=pathlib.Path(cfg['schema']);root=pathlib.Path(cfg['media_root'])
+        fd,name=tempfile.mkstemp(dir=ROOT,suffix='.sqlite');os.close(fd);tmp=pathlib.Path(name)
+        try:
+            snapshot(site,token,tmp,schema)
+            media(site,token,root,max(1,min(a.jobs,4)))
+            final=ROOT/'website.sqlite';os.replace(tmp,final)
+            print('Website snapshot:',final,flush=True)
+            if a.apply: apply(final,cfg,root)
+            else: print('Database not activated; run again with --apply to replace local DB after backup.',flush=True)
+        finally: tmp.unlink(missing_ok=True)
+if __name__=='__main__': main()

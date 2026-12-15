@@ -18,5 +18,6 @@ install -m 0644 web/native/*.js /opt/minivr-server/web/native/
 (cd ../public/assets && find . -type f ! -name '*.php' -exec install -D -m 0644 '{}' '/opt/minivr-server/web/assets/{}' \;)
 test -f /etc/minivr/server.json || install -m 0644 config.example.json /etc/minivr/server.json
 install -m 0644 systemd/minivr.service /etc/systemd/system/
+install -m 0755 scripts/sync_site.py /usr/local/bin/minivr-sync
 systemctl daemon-reload
 echo "Import database and media, configure group_id, then systemctl enable --now minivr"
