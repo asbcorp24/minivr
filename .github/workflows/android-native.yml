@@ -1,11 +1,13 @@
 name: MiniVR Native Android
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'android-native/**'
       - '.github/workflows/android-native.yml'
   push:
     branches:
+      - main
       - feature/android-app
     paths:
       - 'android-native/**'
