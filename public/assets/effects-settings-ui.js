@@ -29,13 +29,14 @@ function refresh(){
  const tools=mode?.options||[];
  for(const option of tools){option.disabled=(option.value==='sun'&&!sunActive)||(option.value==='moon'&&!moonActive)||(option.value==='polygon'&&!waterActive)||(option.value==='mask-river'&&!checked('riverFlow'))||(option.value==='mask-waterfall'&&!checked('waterfallFlow'))||(option.value==='mask-water'&&!checked('liveWater'))||(option.value==='mask-sky'&&!checked('clouds')&&!checked('stars'))||(option.value==='mask-light'&&!checked('lightBeams'))||(option.value==='mask-vegetation'&&!checked('windLeaves'))||(option.value==='lamp'&&!checked('lampGlow'))||(option.value==='mask-bubbles'&&!checked('bubbles'))||(option.value==='mask-steam'&&!checked('steam'))||(option.value==='mask-floating'&&!checked('floatingLeaves'))}
  if(mode?.selectedOptions[0]?.disabled){const available=Array.from(tools).find(o=>!o.disabled);if(available)mode.value=available.value}
+ // Keep the region editor visible even when all effect toggles are off.
+ // Users need to see the placement tool first, then enable the effect they want.
  const anyTool=sunActive||moonActive||waterActive||['riverFlow','waterfallFlow','liveWater','clouds','stars','lightBeams','lampGlow','windLeaves','bubbles','steam','floatingLeaves'].some(checked);
- if(map)map.hidden=!anyTool;
- if(map)map.style.display=anyTool?'':'none';
+ if(map){map.hidden=false;map.style.display='';}
  const polygon=mode?.value==='polygon'||mode?.value?.startsWith('mask-')||mode?.value==='lamp';
  if(undo){undo.hidden=!polygon;undo.style.display=polygon?'':'none'}
  if(clear){clear.hidden=!polygon;clear.style.display=polygon?'':'none'}
- const hint=document.querySelector('#effect-map-hint');if(hint&&anyTool)hint.textContent=polygon?'Добавляйте точки в выбранный слой; для маски требуется минимум три вершины.':'Нажмите на панораму для установки положения.';
+ const hint=document.querySelector('#effect-map-hint');if(hint)hint.textContent=polygon?'Добавляйте точки в выбранный слой; для маски требуется минимум три вершины.':'Нажмите на панораму для установки положения. Если нужный инструмент недоступен, сначала включите соответствующий эффект выше.';
 }
 form.addEventListener('change',refresh);
 form.addEventListener('input',e=>{if(e.target.type==='checkbox'||e.target.name==='particles')refresh()});
