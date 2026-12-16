@@ -22,6 +22,7 @@ data class PanoramaFormat(
 
 /** Pure OpenGL ES GPU renderer: no WebView or JavaScript. */
 class PanoramaRenderer : GLSurfaceView.Renderer {
+    @Volatile var gyroTracking = false
     @Volatile var yaw = 0f
     @Volatile var pitch = 0f
     @Volatile var fieldOfView = 75f
@@ -331,10 +332,10 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(location("seamTexel"), 0.5f / sourceImageWidth)
         val clock = (SystemClock.uptimeMillis() % 3_600_000L) / 1000f
         GLES20.glUniform1f(location("clockTime"), clock)
-        val autoX = if (fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed) * fx.depthAuto * .25f else 0f
-        val autoY = if (fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed * .6f) * fx.depthAuto * .12f else 0f
-        GLES20.glUniform2f(location("parallaxOffset"), (motionX * fx.depthMotionGain + autoX * fx.depthRotationGain) * fx.depthStrength * 2.5f,
-            (motionY * fx.depthMotionGain + autoY * fx.depthRotationGain) * fx.depthStrength * 2.5f)
+        val autoX = if (!gyroTracking && !stereoFrame && fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed) * fx.depthAuto * .25f else 0f
+        val autoY = if (!gyroTracking && !stereoFrame && fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed * .6f) * fx.depthAuto * .12f else 0f
+        GLES20.glUniform2f(location("parallaxOffset"), ((if (gyroTracking || stereoFrame) 0f else motionX) * fx.depthMotionGain + autoX * fx.depthRotationGain) * fx.depthStrength * 2.5f,
+            ((if (gyroTracking || stereoFrame) 0f else motionY) * fx.depthMotionGain + autoY * fx.depthRotationGain) * fx.depthStrength * 2.5f)
         GLES20.glUniform3f(location("depthParams"), fx.depthNonlinear, depthTexelX, depthTexelY)
         GLES20.glUniform4f(location("waterParams"), if (effectsEnabled) fx.waterStrength else 0f, fx.waterSpeed, 0f,
             Math.toRadians(fx.waterRadius.toDouble()).toFloat())
