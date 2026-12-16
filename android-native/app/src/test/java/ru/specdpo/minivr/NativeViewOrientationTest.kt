@@ -62,6 +62,14 @@ class NativeViewOrientationTest {
         assertEquals(0f, NativeViewOrientation.relativeView(before, after).pitch, .01f)
     }
 
+    @Test fun fullTurnDeltaIsAppliedOnFirstSampleWithoutInertia() {
+        val start = NativeViewOrientation.GyroAngles(0f, 0f)
+        val sample = NativeViewOrientation.GyroAngles(-30f, 15f)
+        val delta = NativeViewOrientation.relativeView(start, sample)
+        assertEquals(30f, delta.yaw, .001f)
+        assertEquals(15f, delta.pitch, .001f)
+    }
+
     @Test fun crossingTheZeroDegreeSeamIsSmooth() {
         val before = NativeViewOrientation.GyroAngles(179f, 0f)
         val after = NativeViewOrientation.GyroAngles(-179f, 0f)
