@@ -133,6 +133,7 @@ export function createAtmosphere(scene,settings={}){
   const radius=THREE.MathUtils.degToRad(clamp(settings.planetAtmosphereRadius??8,.5,45));
   const thickness=THREE.MathUtils.degToRad(clamp(settings.planetAtmosphereThickness??3,.2,18));
   const strength=clamp(settings.planetAtmosphereIntensity??65,0,100)/100*preset.gain;
+  const opacity=clamp(settings.planetAtmosphereOpacity??75,0,100)/100;
   const glow=clamp(settings.planetAtmosphereGlow??65,0,100)/100;
   const geometry=new THREE.SphereGeometry(100,96,48);
   const material=new THREE.ShaderMaterial({
@@ -141,6 +142,7 @@ export function createAtmosphere(scene,settings={}){
     uRadius:{value:radius},
     uThickness:{value:thickness},
     uStrength:{value:strength},
+    uOpacity:{value:opacity},
     uGlow:{value:glow},
     uTime:{value:0},
     uColour:{value:new THREE.Color(preset.color)},
@@ -151,7 +153,7 @@ export function createAtmosphere(scene,settings={}){
    fragmentShader:`precision highp float;
     varying vec3 vDirection;
     uniform vec3 uCentre,uColour,uRim;
-    uniform float uRadius,uThickness,uStrength,uGlow,uTime,uCorona;
+    uniform float uRadius,uThickness,uStrength,uOpacity,uGlow,uTime,uCorona;
     void main(){
      float cosine=clamp(dot(normalize(vDirection),normalize(uCentre)),-1.0,1.0);
      float angle=acos(cosine);
@@ -167,7 +169,7 @@ export function createAtmosphere(scene,settings={}){
       float rays=.78+.22*sin(azimuth*37.0+sin(azimuth*9.0)*3.0+uTime*.18);
       corona=haze*rays;
      }
-     float alpha=(rim*.42+inner*.20+outer*.27+haze*.13*uGlow+corona*.28)*uStrength;
+     float alpha=(rim*.42+inner*.20+outer*.27+haze*.13*uGlow+corona*.28)*uStrength*uOpacity;
      if(alpha<.001)discard;
      vec3 colour=mix(uColour,uRim,clamp(rim*.82+inner*.18,0.0,1.0));
      if(uCorona>.5)colour=mix(colour,vec3(1.0,.88,.66),clamp(corona*.75,0.0,1.0));
