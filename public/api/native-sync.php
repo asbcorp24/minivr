@@ -1,16 +1,15 @@
 <?php
 declare(strict_types=1);
-// Read-only replication endpoint. Disabled until a private token hash is installed.
+// Read-only replication endpoint. Requires a private synchronization token.
 require_once __DIR__.'/../../src/db.php';
+require_once __DIR__.'/../../src/native-sync-tokens.php';
 ini_set('display_errors','0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 function syncFail(int $status):void {http_response_code($status);exit;}
-$secret=__DIR__.'/../../data/native-sync.sha256';
-$expected=is_readable($secret)?trim((string)file_get_contents($secret)):'';
 $token=$_SERVER['HTTP_X_MINIVR_SYNC_TOKEN']??'';
 if(($_SERVER['REQUEST_METHOD']??'')!=='GET')syncFail(405);
-if(!preg_match('/^[a-f0-9]{64}$/D',$expected)||!preg_match('/^[a-f0-9]{64}$/D',$token)||!hash_equals($expected,hash('sha256',$token)))syncFail(403);
+try{if(!nativeSyncValid($token))syncFail(403);}catch(Throwable $e){error_log('MiniVR sync token store unavailable');syncFail(503);}
 set_time_limit(0);
 function emitSync(array $row):void {echo json_encode($row,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";}
 $action=$_GET['action']??'';
