@@ -25,9 +25,40 @@ const marker=(yaw,pitch,color,label,radius=0,innerRadius=0)=>{
  ctx.font='bold 14px system-ui';ctx.fillStyle='#fff';ctx.fillText(label,Math.min(canvas.width-110,p.x+12),Math.max(18,p.y-10));
  if(radius>0){const ry=radius/180*canvas.height,rx=radius/360*canvas.width;ctx.setLineDash([7,5]);ctx.strokeStyle=color;ctx.lineWidth=2;for(const offset of [-canvas.width,0,canvas.width]){ctx.beginPath();ctx.ellipse(p.x+offset,p.y,rx,ry,0,0,Math.PI*2);ctx.stroke()}if(innerRadius>0){const iry=innerRadius/180*canvas.height,irx=innerRadius/360*canvas.width;ctx.setLineDash([2,4]);ctx.lineWidth=1.5;for(const offset of [-canvas.width,0,canvas.width]){ctx.beginPath();ctx.ellipse(p.x+offset,p.y,irx,iry,0,0,Math.PI*2);ctx.stroke()}}ctx.setLineDash([])}
 };
+function drawPlanetAtmospherePreview(){
+ if(!field('planetAtmosphere')?.checked)return;
+ const yaw=number('planetAtmosphereYaw'),pitch=number('planetAtmospherePitch');
+ const bodyRadius=Math.max(.5,Math.min(45,number('planetAtmosphereRadius')||8));
+ const hazeWidth=Math.max(.2,Math.min(18,number('planetAtmosphereThickness')||3));
+ const opacity=Math.max(0,Math.min(100,Number(field('planetAtmosphereOpacity')?.value??75)))/100;
+ const intensity=Math.max(0,Math.min(100,Number(field('planetAtmosphereIntensity')?.value??65)))/100;
+ const type=field('planetAtmosphereType')?.value||'earth';
+ const colours={earth:[85,191,255],mars:[255,116,72],venus:[244,195,109],jupiter:[217,154,101],saturn:[228,194,126],uranus:[117,223,229],neptune:[84,139,255],star:[255,189,99]};
+ const [red,green,blue]=colours[type]||colours.earth;
+ const centre=normalize(yaw,pitch);
+ const outer=bodyRadius+hazeWidth;
+ const rx=Math.max(2,outer/360*canvas.width),ry=Math.max(2,outer/180*canvas.height);
+ const inner=Math.max(0,Math.min(.97,bodyRadius/outer));
+ const alpha=opacity*intensity;
+ if(alpha<=.001)return;
+ ctx.save();ctx.globalCompositeOperation='screen';
+ for(const offset of [-canvas.width,0,canvas.width]){
+  ctx.save();ctx.translate(centre.x+offset,centre.y);ctx.scale(rx,ry);
+  const gradient=ctx.createRadialGradient(0,0,0,0,0,1);
+  gradient.addColorStop(0,'rgba('+red+','+green+','+blue+',0)');
+  gradient.addColorStop(Math.max(0,inner-.035),'rgba('+red+','+green+','+blue+',0)');
+  gradient.addColorStop(Math.min(.99,inner+.04),'rgba('+red+','+green+','+blue+','+(alpha*.48)+')');
+  gradient.addColorStop(Math.min(.995,inner+.32*(1-inner)),'rgba('+red+','+green+','+blue+','+(alpha*.28)+')');
+  gradient.addColorStop(1,'rgba('+red+','+green+','+blue+',0)');
+  ctx.fillStyle=gradient;ctx.beginPath();ctx.arc(0,0,1,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+ }
+ ctx.restore();
+}
 function draw(){
  ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#14232b';ctx.fillRect(0,0,canvas.width,canvas.height);
  if(loaded)ctx.drawImage(image,0,0,canvas.width,canvas.height);
+ drawPlanetAtmospherePreview();
  ctx.fillStyle='rgba(0,0,0,.08)';ctx.fillRect(0,0,canvas.width,canvas.height);
  ctx.strokeStyle='rgba(255,255,255,.28)';ctx.lineWidth=1;
  for(let i=1;i<6;i++){ctx.beginPath();ctx.moveTo(i*canvas.width/6,0);ctx.lineTo(i*canvas.width/6,canvas.height);ctx.stroke()}
@@ -59,7 +90,7 @@ if(mode.value.startsWith('direction-')){const kind=mode.value.slice(10),rect=can
 canvas.setPointerCapture(e.pointerId);const [yaw,pitch]=names[mode.value]||[];if(yaw&&pitch){set(yaw,anchor.yaw);set(pitch,anchor.pitch)}draw()});
 canvas.addEventListener('pointermove',e=>{if(dragging&&mode.value.startsWith('direction-')){const p=read(e);if(editingArrow>=0){const kind=mode.value.slice(10),a=flowArrows[kind][editingArrow];a[editingEnd*2]=Math.round(p.yaw*10)/10;a[editingEnd*2+1]=Math.round(p.pitch*10)/10;saveArrows()}else previewArrow=[anchor.yaw,anchor.pitch,p.yaw,p.pitch];draw()}else if(dragging&&names[mode.value])apply(e)});
 const finish=()=>{if(dragging&&previewArrow&&mode.value.startsWith('direction-')){const kind=mode.value.slice(10),a=previewArrow;if(flowArrows[kind].length<40&&Math.hypot(a[2]-a[0],a[3]-a[1])>.5){flowArrows[kind].push(a.map(v=>Math.round(v*10)/10));saveArrows()}}previewArrow=null;editingArrow=-1;editingEnd=-1;dragging=false;anchor=null;draw()};canvas.addEventListener('pointerup',finish);canvas.addEventListener('pointercancel',finish);
-form.addEventListener('input',e=>{if(['sunYaw','sunPitch','moonYaw','moonPitch','planetAtmosphereYaw','planetAtmospherePitch','planetAtmosphereRadius','planetAtmosphereThickness','planetAtmosphereType','riverDirection','waterfallDirection'].includes(e.target.name))draw()});
+form.addEventListener('input',e=>{if(['sunYaw','sunPitch','moonYaw','moonPitch','planetAtmosphereYaw','planetAtmospherePitch','planetAtmosphereRadius','planetAtmosphereThickness','planetAtmosphereType','planetAtmosphereOpacity','planetAtmosphereIntensity','planetAtmosphereGlow','planetAtmosphere','riverDirection','waterfallDirection'].includes(e.target.name))draw()});
 document.getElementById('effect-map-file')?.addEventListener('change',e=>{const file=e.target.files?.[0];if(!file)return;const url=URL.createObjectURL(file);image.onload=()=>{loaded=true;draw();URL.revokeObjectURL(url)};image.src=url});
 if(canvas.dataset.src){image.onload=()=>{loaded=true;draw()};image.onerror=()=>{hint.textContent='Предпросмотр недоступен: выберите изображение для отображения.'};image.src=canvas.dataset.src}
 hint.textContent='Для сложного течения нарисуйте несколько стрелок в разных частях маски (до 40). Перетаскивайте круглые концы стрелок, чтобы исправить направление; Отмена удаляет последнюю стрелку, очистка — все стрелки выбранного эффекта. Выберите слой: контуры рисуются точками (от 3 вершин), фонари добавляются одиночными точками. Отмена и очистка работают с выбранным слоем.';
