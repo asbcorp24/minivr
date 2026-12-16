@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pull a private website snapshot and media over HTTPS; no remote MySQL access."""
-import argparse, base64, datetime, fcntl, getpass, json, os, pathlib, shutil, sqlite3, subprocess, tempfile, time
+import zipfile, argparse, base64, datetime, fcntl, getpass, json, os, pathlib, shutil, sqlite3, subprocess, tempfile, time
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlencode, urlsplit
 from concurrent.futures import ThreadPoolExecutor
@@ -50,43 +50,63 @@ def snapshot(site,token,out,schema):
     if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise ValueError('SQLite integrity check failed')
     db.close()
 def media(site,token,root,jobs):
-    def download(r):
-        rel=pathlib.PurePosixPath(r['path'])
-        if rel.is_absolute() or rel.parts[0] not in ('uploads','tiles') or any(p in ('.','..') or p.startswith('.') or '\\' in p for p in rel.parts): raise ValueError('Unsafe media path')
+    root.mkdir(parents=True,exist_ok=True)
+    def destination(r):
+        raw=r['path']; rel=pathlib.PurePosixPath(raw)
+        if rel.is_absolute() or not rel.parts or rel.parts[0] not in ('uploads','tiles') or any(p.startswith('.') or '\\' in p for p in rel.parts) or str(rel)!=raw:
+            raise ValueError('Unsafe media path')
         dest=root.joinpath(*rel.parts)
         if not dest.resolve().is_relative_to(root.resolve()): raise ValueError('Media path escapes root')
-        dest.parent.mkdir(parents=True,exist_ok=True)
-        size,mtime=int(r['size']),int(r['mtime'])
-        if dest.is_file() and dest.stat().st_size==size and int(dest.stat().st_mtime)==mtime: return 0
+        return dest
+    def download(r):
+        files=r['files']; expected={f['path']:f for f in files}
+        if len(expected)!=len(files): raise ValueError('Duplicate archive path')
+        changed=[]
+        for f in files:
+            d=destination(f)
+            if not d.is_file() or d.stat().st_size!=int(f['size']) or int(d.stat().st_mtime)!=int(f['mtime']): changed.append(f)
+        if not changed: return 0
         for attempt in range(3):
-            temp=None
             try:
-                with request(site,token,action='file',path=r['path']) as stream:
-                    if int(stream.headers['Content-Length'])!=size or int(stream.headers['X-MiniVR-Mtime'])!=mtime: raise IOError('Remote changed; retry sync')
-                    with tempfile.NamedTemporaryFile(dir=dest.parent,delete=False) as f:
-                        temp=pathlib.Path(f.name); shutil.copyfileobj(stream,f,1024*1024)
-                if temp.stat().st_size!=size: raise IOError('Incomplete download')
-                temp.chmod(0o644); os.utime(temp,(mtime,mtime)); os.replace(temp,dest); return size
+                with tempfile.TemporaryDirectory(prefix='minivr-archive-',dir=root) as temp:
+                    temp=pathlib.Path(temp); archive=temp/'bundle.zip'
+                    with request(site,token,action='archive',key=r['key'],version=r['version']) as stream:
+                        if stream.headers.get('X-MiniVR-Archive-Version')!=r['version']: raise IOError('Archive version mismatch')
+                        length=int(stream.headers['Content-Length'])
+                        with archive.open('wb') as f: shutil.copyfileobj(stream,f,1024*1024)
+                    if archive.stat().st_size!=length: raise IOError('Incomplete archive')
+                    with zipfile.ZipFile(archive) as z:
+                        entries=z.infolist()
+                        if len(entries)!=len(expected) or {x.filename for x in entries}!=set(expected): raise ValueError('Archive file list mismatch')
+                        for entry in entries:
+                            if entry.file_size!=int(expected[entry.filename]['size']) or entry.is_dir(): raise ValueError('Archive size mismatch')
+                        # Extract all changed files to staging; CRC is checked on reading.
+                        for i,f in enumerate(changed):
+                            with z.open(f['path']) as src,(temp/str(i)).open('wb') as dst: shutil.copyfileobj(src,dst,1024*1024)
+                            if (temp/str(i)).stat().st_size!=int(f['size']): raise IOError('Incomplete extraction')
+                        for i,f in enumerate(changed):
+                            d=destination(f); d.parent.mkdir(parents=True,exist_ok=True)
+                            staged=temp/str(i);staged.chmod(0o644);os.utime(staged,(int(f['mtime']),int(f['mtime'])));os.replace(staged,d)
+                    print(r['key'],f'{length/1048576:.1f} MiB',flush=True)
+                    return length
             except Exception:
                 if attempt==2: raise
-                time.sleep(1+attempt)
-            finally:
-                if temp: temp.unlink(missing_ok=True)
-    with request(site,token,action='manifest') as stream:
-        it=records(stream); header=next(it)
-        if header!={'type':'header','version':1}: raise ValueError('Protocol mismatch')
-        count=total=0; batch=[]; ended=False
+                time.sleep(attempt+1)
+    with request(site,token,action='archives') as stream:
+        it=records(stream)
+        if next(it)!={'type':'header','version':1}: raise ValueError('Protocol mismatch')
+        count=total=0;batch=[];ended=False
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             for r in it:
-                if r['type']=='end': ended=True; break
-                if r['type']!='file': raise ValueError('Unexpected media record')
+                if r['type']=='end': ended=True;break
+                if r['type']!='archive': raise ValueError('Unexpected archive record')
                 batch.append(r)
-                if len(batch)>=128:
-                    total+=sum(pool.map(download,batch)); count+=len(batch); batch=[]
-                    print(f'Media checked: {count}; downloaded: {total/1048576:.1f} MiB',flush=True)
+                if len(batch)>=jobs:
+                    total+=sum(pool.map(download,batch));count+=len(batch);batch=[]
+                    print(f'Archives checked: {count}; downloaded: {total/1048576:.1f} MiB',flush=True)
             total+=sum(pool.map(download,batch));count+=len(batch)
-        if not ended: raise ValueError('Incomplete manifest')
-        print(f'Media complete: {count} files; {total/1048576:.1f} MiB downloaded',flush=True)
+        if not ended: raise ValueError('Incomplete archive manifest')
+        print(f'Media complete: {count} archives; {total/1048576:.1f} MiB downloaded',flush=True)
 def apply(snapshot_path,config,root):
     import pwd,grp
     dest=pathlib.Path(config['database']); stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
