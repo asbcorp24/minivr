@@ -2,7 +2,7 @@
 const canvas=document.getElementById('effect-map'),form=canvas?.closest('form');if(!canvas||!form)return;
 const ctx=canvas.getContext('2d'),mode=document.getElementById('effect-map-mode'),hint=document.getElementById('effect-map-hint');
 const directions={river:'riverDirection',waterfall:'waterfallDirection'};
-const names={sun:['sunYaw','sunPitch'],moon:['moonYaw','moonPitch']};
+const names={sun:['sunYaw','sunPitch'],moon:['moonYaw','moonPitch'],planet:['planetAtmosphereYaw','planetAtmospherePitch']};
 const field=name=>form.elements.namedItem(name);
 const number=name=>Number(field(name)?.value)||0;
 const set=(name,value)=>{if(field(name)){field(name).value=String(Math.round(value*10)/10);field(name).dispatchEvent(new Event('change',{bubbles:true}))}};
@@ -20,10 +20,10 @@ document.getElementById('effect-map-clear')?.addEventListener('click',()=>{if(mo
 
 const normalize=(yaw,pitch)=>({x:(yaw+180)/360*canvas.width,y:(90-pitch)/180*canvas.height});
 const read=(e)=>{const rect=canvas.getBoundingClientRect(),x=Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)),y=Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height));return {yaw:x*360-180,pitch:90-y*180}};
-const marker=(yaw,pitch,color,label,radius=0)=>{
+const marker=(yaw,pitch,color,label,radius=0,innerRadius=0)=>{
  const p=normalize(yaw,pitch);ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,6,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#10202a';ctx.stroke();
  ctx.font='bold 14px system-ui';ctx.fillStyle='#fff';ctx.fillText(label,Math.min(canvas.width-110,p.x+12),Math.max(18,p.y-10));
- if(radius>0){const ry=radius/180*canvas.height,rx=radius/360*canvas.width;ctx.setLineDash([7,5]);ctx.strokeStyle=color;ctx.lineWidth=2;for(const offset of [-canvas.width,0,canvas.width]){ctx.beginPath();ctx.ellipse(p.x+offset,p.y,rx,ry,0,0,Math.PI*2);ctx.stroke()}ctx.setLineDash([])}
+ if(radius>0){const ry=radius/180*canvas.height,rx=radius/360*canvas.width;ctx.setLineDash([7,5]);ctx.strokeStyle=color;ctx.lineWidth=2;for(const offset of [-canvas.width,0,canvas.width]){ctx.beginPath();ctx.ellipse(p.x+offset,p.y,rx,ry,0,0,Math.PI*2);ctx.stroke()}if(innerRadius>0){const iry=innerRadius/180*canvas.height,irx=innerRadius/360*canvas.width;ctx.setLineDash([2,4]);ctx.lineWidth=1.5;for(const offset of [-canvas.width,0,canvas.width]){ctx.beginPath();ctx.ellipse(p.x+offset,p.y,irx,iry,0,0,Math.PI*2);ctx.stroke()}}ctx.setLineDash([])}
 };
 function draw(){
  ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#14232b';ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -45,6 +45,7 @@ function draw(){
  for(const [yaw,pitch] of lamps)marker(yaw,pitch,'#ffca76','✦ Фонарь');
  marker(number('moonYaw'),number('moonPitch'),'#d5e5ff','☾ Луна');
  marker(number('sunYaw'),number('sunPitch'),'#ffd66a','☀ Солнце');
+ if(field('planetAtmosphere')?.checked){const r=number('planetAtmosphereRadius'),t=number('planetAtmosphereThickness');marker(number('planetAtmosphereYaw'),number('planetAtmospherePitch'),'#75dfff','🪐 Планета',r+t,r)}
 
 }
 function apply(e){
@@ -58,7 +59,7 @@ if(mode.value.startsWith('direction-')){const kind=mode.value.slice(10),rect=can
 canvas.setPointerCapture(e.pointerId);const [yaw,pitch]=names[mode.value]||[];if(yaw&&pitch){set(yaw,anchor.yaw);set(pitch,anchor.pitch)}draw()});
 canvas.addEventListener('pointermove',e=>{if(dragging&&mode.value.startsWith('direction-')){const p=read(e);if(editingArrow>=0){const kind=mode.value.slice(10),a=flowArrows[kind][editingArrow];a[editingEnd*2]=Math.round(p.yaw*10)/10;a[editingEnd*2+1]=Math.round(p.pitch*10)/10;saveArrows()}else previewArrow=[anchor.yaw,anchor.pitch,p.yaw,p.pitch];draw()}else if(dragging&&names[mode.value])apply(e)});
 const finish=()=>{if(dragging&&previewArrow&&mode.value.startsWith('direction-')){const kind=mode.value.slice(10),a=previewArrow;if(flowArrows[kind].length<40&&Math.hypot(a[2]-a[0],a[3]-a[1])>.5){flowArrows[kind].push(a.map(v=>Math.round(v*10)/10));saveArrows()}}previewArrow=null;editingArrow=-1;editingEnd=-1;dragging=false;anchor=null;draw()};canvas.addEventListener('pointerup',finish);canvas.addEventListener('pointercancel',finish);
-form.addEventListener('input',e=>{if(['sunYaw','sunPitch','moonYaw','moonPitch','riverDirection','waterfallDirection'].includes(e.target.name))draw()});
+form.addEventListener('input',e=>{if(['sunYaw','sunPitch','moonYaw','moonPitch','planetAtmosphereYaw','planetAtmospherePitch','planetAtmosphereRadius','planetAtmosphereThickness','planetAtmosphereType','riverDirection','waterfallDirection'].includes(e.target.name))draw()});
 document.getElementById('effect-map-file')?.addEventListener('change',e=>{const file=e.target.files?.[0];if(!file)return;const url=URL.createObjectURL(file);image.onload=()=>{loaded=true;draw();URL.revokeObjectURL(url)};image.src=url});
 if(canvas.dataset.src){image.onload=()=>{loaded=true;draw()};image.onerror=()=>{hint.textContent='Предпросмотр недоступен: выберите изображение для отображения.'};image.src=canvas.dataset.src}
 hint.textContent='Для сложного течения нарисуйте несколько стрелок в разных частях маски (до 40). Перетаскивайте круглые концы стрелок, чтобы исправить направление; Отмена удаляет последнюю стрелку, очистка — все стрелки выбранного эффекта. Выберите слой: контуры рисуются точками (от 3 вершин), фонари добавляются одиночными точками. Отмена и очистка работают с выбранным слоем.';
