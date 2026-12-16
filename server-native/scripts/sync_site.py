@@ -14,7 +14,7 @@ def request(site,token,**params):
 def records(stream):
     for line in stream: yield json.loads(line)
 def snapshot(site,token,out,schema):
-    db=sqlite3.connect(out); db.executescript(schema.read_text()); db.execute('BEGIN')
+    db=sqlite3.connect(out); db.executescript(schema.read_text(encoding='utf-8')); db.execute('BEGIN')
     seen=set(); current=None; count=0; ended=False
     with request(site,token,action='database') as stream:
         for i,r in enumerate(records(stream)):
@@ -128,8 +128,9 @@ def apply(snapshot_path,config,root):
         finally: temp.unlink(missing_ok=True)
     finally: subprocess.run(['systemctl','start','minivr'],check=True)
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--site',default='https://vr.specdpo.ru');p.add_argument('--setup',action='store_true');p.add_argument('--apply',action='store_true',help='Replace local database, including local users, after backup');p.add_argument('--jobs',type=int,default=1);p.add_argument('--delay',type=int,default=20);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--site',default='https://vr.specdpo.ru');p.add_argument('--setup',action='store_true');p.add_argument('--apply',action='store_true',help='Replace local database, including local users, after backup');p.add_argument('--jobs',type=int,default=1);p.add_argument('--delay',type=int,default=20);p.add_argument('--config',type=pathlib.Path,default=pathlib.Path('/etc/minivr/server.json'));p.add_argument('--output',type=pathlib.Path,help='Standalone download directory (no service required)');a=p.parse_args()
     if a.delay<0:p.error('Delay must be nonnegative')
+    if a.apply and a.output:p.error('--apply and --output cannot be combined')
     if os.geteuid()!=0: p.error('Run with sudo')
     site=a.site.rstrip('/');u=urlsplit(site)
     if u.scheme!='https' or not u.hostname or u.username or u.password or u.query or u.fragment or u.path: p.error('HTTPS site origin required')
@@ -143,16 +144,34 @@ def main():
             if not re.fullmatch('[a-f0-9]{64}',token): p.error('Expected 64 lowercase hex characters')
             secret.write_text(token);secret.chmod(0o600);return
         token=secret.read_text().strip()
-        cfg=json.loads(pathlib.Path('/etc/minivr/server.json').read_text())
-        schema=pathlib.Path(cfg['schema']);root=pathlib.Path(cfg['media_root'])
-        fd,name=tempfile.mkstemp(dir=ROOT,suffix='.sqlite');os.close(fd);tmp=pathlib.Path(name)
+        if a.apply and not a.config.is_file():
+            p.error('Для --apply сначала установите C++ сервер: отсутствует '+str(a.config)+'. Для скачивания без установки уберите --apply.')
+        if a.config.is_file() and a.output is None:
+            cfg=json.loads(a.config.read_text())
+            schema=pathlib.Path(cfg['schema']);root=pathlib.Path(cfg['media_root'])
+            final=ROOT/'website.sqlite'
+        else:
+            cfg=None
+            output=(a.output or ROOT/'download').resolve()
+            output.mkdir(parents=True,exist_ok=True)
+            root=output/'public';final=output/'minivr.sqlite'
+            schema=pathlib.Path('/opt/minivr-server/schema.sql')
+            print('Standalone download:',output,flush=True)
+        if not schema.is_file():
+            schema=pathlib.Path(__file__).resolve().parents[1]/'schema.sql'
+        if not schema.is_file():
+            p.error('Не найден schema.sql. Запустите скрипт из полного репозитория MiniVR или установите сервер.')
+        final.parent.mkdir(parents=True,exist_ok=True)
+        print('Database destination:',final,flush=True)
+        print('Media destination:',root,flush=True)
+        fd,name=tempfile.mkstemp(dir=final.parent,suffix='.sqlite');os.close(fd);tmp=pathlib.Path(name)
         try:
             snapshot(site,token,tmp,schema)
             time.sleep(a.delay)
             media(site,token,root,max(1,min(a.jobs,4)),a.delay)
-            final=ROOT/'website.sqlite';os.replace(tmp,final)
+            os.replace(tmp,final)
             print('Website snapshot:',final,flush=True)
             if a.apply: apply(final,cfg,root)
-            else: print('Database not activated; run again with --apply to replace local DB after backup.',flush=True)
+            else: print('Download complete. Database not activated.',flush=True)
         finally: tmp.unlink(missing_ok=True)
 if __name__=='__main__': main()
