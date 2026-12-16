@@ -231,8 +231,7 @@ class MainActivity : Activity(), SensorEventListener {
         else "Только наклон; горизонтально — пальцем"
     }
     private var baseline: NativeViewOrientation.GyroAngles? = null
-    private var filteredGyro: NativeViewOrientation.GyroAngles? = null
-    private var gyroTimestamp = 0L
+    private var latestGyro: NativeViewOrientation.GyroAngles? = null
     private var baselineView = Pair(0f, 0f)
     private var lastTouchX = 0f
     private var lastTouchY = 0f
@@ -632,7 +631,7 @@ class MainActivity : Activity(), SensorEventListener {
         val m=viewMotion?:return
         val t=((now-viewStart).toFloat()/viewDuration).coerceIn(0f,1f);val e=t*t*(3-2*t)
         renderer.yaw=m[0]+m[3]*e;renderer.pitch=m[1]+m[4]*e;renderer.fieldOfView=m[2]+(m[5]-m[2])*e
-        if(gyro){baseline=filteredGyro;baselineView=Pair(renderer.yaw,renderer.pitch)}
+        if(gyro){baseline=latestGyro;baselineView=Pair(renderer.yaw,renderer.pitch)}
         if(t>=1f)viewMotion=null
     }
     private fun stopVoice(clear:Boolean){
@@ -1333,15 +1332,17 @@ class MainActivity : Activity(), SensorEventListener {
         gyroSensor = null
         tiltOnly = false
         baseline = null
-        filteredGyro = null
-        gyroTimestamp = 0L
+        latestGyro = null
         gravitySample = null
         magneticSample = null
         orientationSource = ""
+        renderer.gyroTracking = false
         if (!active) return
+        renderer.motionX = 0f
+        renderer.motionY = 0f
         for (type in rotationTypes) {
             val sensor = sensors.getDefaultSensor(type) ?: continue
-            if (runCatching { sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME) }.getOrDefault(false)) {
+            if (runCatching { sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_FASTEST, 0) }.getOrDefault(false)) {
                 gyroSensor = sensor
                 orientationSource = sensor.name
                 gyro = true
@@ -1351,14 +1352,15 @@ class MainActivity : Activity(), SensorEventListener {
         if (!gyro) {
             val accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             val magnetometer = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
-            if (accelerometer != null && runCatching { sensors.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_GAME) }.getOrDefault(false)) {
+            if (accelerometer != null && runCatching { sensors.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_FASTEST, 0) }.getOrDefault(false)) {
                 gyroSensor = accelerometer
-                val magnetic = magnetometer != null && runCatching { sensors.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_GAME) }.getOrDefault(false)
+                val magnetic = magnetometer != null && runCatching { sensors.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_FASTEST, 0) }.getOrDefault(false)
                 tiltOnly = !magnetic
                 orientationSource = if (magnetic) "Акселерометр + магнитометр" else "Только наклоны; горизонтально — пальцем"
                 gyro = true
             }
         }
+        renderer.gyroTracking = gyro
         Toast.makeText(this, if (gyro) "GYRO: $orientationSource" else "Нет доступных датчиков ориентации", Toast.LENGTH_LONG).show()
     }
 
@@ -1375,7 +1377,7 @@ class MainActivity : Activity(), SensorEventListener {
                 Sensor.TYPE_ACCELEROMETER -> {
                     if(event.values.size < 3) return
                     val old = gravitySample
-                    gravitySample = FloatArray(3) { i -> if(old == null) event.values[i] else old[i] * .85f + event.values[i] * .15f }
+                    gravitySample = FloatArray(3) { i -> if(old == null) event.values[i] else old[i] * .25f + event.values[i] * .75f }
                 }
                 Sensor.TYPE_MAGNETIC_FIELD -> magneticSample = event.values.copyOf()
                 else -> return
@@ -1393,12 +1395,9 @@ class MainActivity : Activity(), SensorEventListener {
                 sample = NativeViewOrientation.fromRotationMatrix(matrix) ?: return
             }
         }
-        val previous = filteredGyro
-        val elapsed = (event.timestamp - gyroTimestamp) / 1_000_000_000f
-        val direction = if (baseline == null || previous == null || elapsed <= 0f || elapsed > 1f) sample
-            else NativeViewOrientation.smooth(previous, sample, elapsed)
-        filteredGyro = direction
-        gyroTimestamp = event.timestamp
+        // Rotation vectors are already fused by Android. Do not add camera inertia.
+        val direction = sample
+        latestGyro = direction
         val first = baseline
         if (first == null) {
             baseline = direction
@@ -1407,8 +1406,7 @@ class MainActivity : Activity(), SensorEventListener {
             val delta = NativeViewOrientation.relativeView(first, direction)
             if (!tiltOnly) renderer.yaw = baselineView.first + delta.yaw
             renderer.pitch = (baselineView.second + delta.pitch).coerceIn(-89f, 89f)
-            renderer.motionX = (-delta.yaw / 45f).coerceIn(-.7f, .7f)
-            renderer.motionY = (delta.pitch / 45f).coerceIn(-.7f, .7f)
+            // Head rotation is orientation, not camera translation. Keep stereo depth intact.
         }
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
