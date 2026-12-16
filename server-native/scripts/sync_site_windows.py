@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pull a private website snapshot and media over HTTPS; no remote MySQL access."""
-import zipfile, argparse, base64, datetime, getpass, json, os, pathlib, shutil, sqlite3, subprocess, tempfile, time
+import zipfile, argparse, base64, getpass, json, os, pathlib, shutil, sqlite3, tempfile, time
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlencode, urlsplit
 TABLES=('panoramas','tours','tour_scenes','hotspots','music_tracks','panorama_3d_objects','users','teaching_groups','teaching_members')
@@ -8,7 +8,7 @@ def qi(s): return '"'+s.replace('"','""')+'"'
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 def request(site,token,**params):
-    return build_opener(NoRedirect()).open(Request(site+'/api/native-sync.php?'+urlencode(params),headers={'X-MiniVR-Sync-Token':token,'Accept-Encoding':'identity'}),timeout=120)
+    return build_opener(NoRedirect()).open(Request(site+'/api/native-sync.php?'+urlencode(params),headers={'X-MiniVR-Sync-Token':token,'Accept-Encoding':'identity'}),timeout=600)
 def records(stream):
     for line in stream: yield json.loads(line)
 def snapshot(site,token,out,schema):
@@ -54,7 +54,7 @@ def media(site,token,root,delay):
     root.mkdir(parents=True,exist_ok=True)
     def destination(r):
         raw=r['path']; rel=pathlib.PurePosixPath(raw)
-        if rel.is_absolute() or not rel.parts or rel.parts[0] not in ('uploads','tiles') or any(p.startswith('.') or '\\' in p for p in rel.parts) or str(rel)!=raw:
+        if rel.is_absolute() or not rel.parts or rel.parts[0] not in ('uploads','tiles') or any(p.startswith('.') or p.endswith(('.', ' ')) or any(ch in p for ch in '\\:<>"|?*') or pathlib.PureWindowsPath(p).is_reserved() for p in rel.parts) or str(rel)!=raw:
             raise ValueError('Unsafe media path')
         dest=root.joinpath(*rel.parts)
         if not dest.resolve().is_relative_to(root.resolve()): raise ValueError('Media path escapes root')
@@ -129,7 +129,9 @@ def main():
     token=getpass.getpass('Токен синхронизации сайта: ').strip()
     if not re.fullmatch('[a-f0-9]{64}',token):p.error('Expected 64 lowercase hex characters')
     with (root/'sync.lock').open('a+b') as lock:
-        lock.seek(0);lock.write(b'0');lock.flush();lock.seek(0)
+        lock.seek(0,os.SEEK_END)
+        if lock.tell()==0:lock.write(b'0');lock.flush()
+        lock.seek(0)
         try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
         except OSError:raise SystemExit('Другая синхронизация уже запущена')
         fd,name=tempfile.mkstemp(dir=root,suffix='.sqlite');os.close(fd);tmp=pathlib.Path(name)
