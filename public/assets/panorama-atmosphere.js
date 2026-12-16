@@ -111,6 +111,74 @@ export function createAtmosphere(scene,settings={}){
   });
   parts.push({object:beams,geo:beamGeo,mat:{dispose(){for(const mat of mats)mat.dispose()}}});
  }
+
+ // Planetary limb scattering and stellar corona. The selected centre is
+ // placed in panorama longitude/latitude; the body itself remains in the
+ // source panorama, while this layer adds only its atmospheric envelope.
+ if(settings.planetAtmosphere){
+  const presets={
+   earth:{color:'#55bfff',rim:'#bceeff',gain:1.0,corona:false},
+   mars:{color:'#ff7448',rim:'#ffc09a',gain:.92,corona:false},
+   venus:{color:'#f4c36d',rim:'#fff0bf',gain:.88,corona:false},
+   jupiter:{color:'#d99a65',rim:'#ffe0b0',gain:.78,corona:false},
+   saturn:{color:'#e4c27e',rim:'#fff0c5',gain:.82,corona:false},
+   uranus:{color:'#75dfe5',rim:'#d1ffff',gain:.86,corona:false},
+   neptune:{color:'#548bff',rim:'#b6caff',gain:.92,corona:false},
+   star:{color:'#ffbd63',rim:'#fff4d2',gain:1.25,corona:true}
+  };
+  const preset=presets[settings.planetAtmosphereType]||presets.earth;
+  const yaw=THREE.MathUtils.degToRad(clamp(settings.planetAtmosphereYaw??0,-180,180));
+  const pitch=THREE.MathUtils.degToRad(clamp(settings.planetAtmospherePitch??20,-90,90));
+  const centre=new THREE.Vector3(Math.cos(pitch)*Math.cos(yaw),Math.sin(pitch),-Math.cos(pitch)*Math.sin(yaw)).normalize();
+  const radius=THREE.MathUtils.degToRad(clamp(settings.planetAtmosphereRadius??8,.5,45));
+  const thickness=THREE.MathUtils.degToRad(clamp(settings.planetAtmosphereThickness??3,.2,18));
+  const strength=clamp(settings.planetAtmosphereIntensity??65,0,100)/100*preset.gain;
+  const glow=clamp(settings.planetAtmosphereGlow??65,0,100)/100;
+  const geometry=new THREE.SphereGeometry(100,96,48);
+  const material=new THREE.ShaderMaterial({
+   uniforms:{
+    uCentre:{value:centre},
+    uRadius:{value:radius},
+    uThickness:{value:thickness},
+    uStrength:{value:strength},
+    uGlow:{value:glow},
+    uTime:{value:0},
+    uColour:{value:new THREE.Color(preset.color)},
+    uRim:{value:new THREE.Color(preset.rim)},
+    uCorona:{value:preset.corona?1:0}
+   },
+   vertexShader:`precision highp float;varying vec3 vDirection;void main(){vDirection=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+   fragmentShader:`precision highp float;
+    varying vec3 vDirection;
+    uniform vec3 uCentre,uColour,uRim;
+    uniform float uRadius,uThickness,uStrength,uGlow,uTime,uCorona;
+    void main(){
+     float cosine=clamp(dot(normalize(vDirection),normalize(uCentre)),-1.0,1.0);
+     float angle=acos(cosine);
+     float edge=angle-uRadius;
+     float width=max(.0001,uThickness);
+     float rim=exp(-pow(edge/(width*.13),2.0));
+     float inner=exp(-pow((edge+width*.10)/(width*.30),2.0))*smoothstep(-width*.55,-width*.08,edge);
+     float outer=exp(-max(edge,0.0)/(width*(.34+.95*uGlow)))*smoothstep(-width*.18,width*.035,edge);
+     float haze=exp(-max(edge,0.0)/(width*(.85+1.8*uGlow)))*smoothstep(-width*.1,width*.16,edge);
+     float corona=0.0;
+     if(uCorona>.5){
+      float azimuth=atan(vDirection.z-uCentre.z,vDirection.x-uCentre.x);
+      float rays=.78+.22*sin(azimuth*37.0+sin(azimuth*9.0)*3.0+uTime*.18);
+      corona=haze*rays;
+     }
+     float alpha=(rim*.42+inner*.20+outer*.27+haze*.13*uGlow+corona*.28)*uStrength;
+     if(alpha<.001)discard;
+     vec3 colour=mix(uColour,uRim,clamp(rim*.82+inner*.18,0.0,1.0));
+     if(uCorona>.5)colour=mix(colour,vec3(1.0,.88,.66),clamp(corona*.75,0.0,1.0));
+     gl_FragColor=vec4(colour,clamp(alpha,0.0,.82));
+    }`,
+   side:THREE.BackSide,transparent:true,depthWrite:false,depthTest:false,blending:THREE.AdditiveBlending
+  });
+  const mesh=new THREE.Mesh(geometry,material);mesh.layers.enableAll();mesh.renderOrder=9;scene.add(mesh);
+  parts.push({object:mesh,geo:geometry,mat:material});
+  updates.push((time,camera)=>{material.uniforms.uTime.value=time*.001;camera.getWorldPosition(mesh.position)});
+ }
  if(settings.sunRays){
   const intensity=clamp(settings.sunIntensity,0,100)/100;
   const sun=new THREE.Sprite(new THREE.SpriteMaterial({color:0xffdfa0,transparent:true,opacity:intensity*.13,depthWrite:false,depthTest:false,blending:THREE.AdditiveBlending}));
