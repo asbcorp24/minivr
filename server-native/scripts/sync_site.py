@@ -10,7 +10,7 @@ def qi(s): return '"'+s.replace('"','""')+'"'
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 def request(site,token,**params):
-    return build_opener(NoRedirect()).open(Request(site+'/api/native-sync.php?'+urlencode(params),headers={'X-MiniVR-Sync-Token':token,'Accept-Encoding':'identity'}),timeout=120)
+    return build_opener(NoRedirect()).open(Request(site+'/api/native-sync.php?'+urlencode(params),headers={'X-MiniVR-Sync-Token':token,'Accept-Encoding':'identity'}),timeout=600)
 def records(stream):
     for line in stream: yield json.loads(line)
 def snapshot(site,token,out,schema):
@@ -49,7 +49,7 @@ def snapshot(site,token,out,schema):
     db.commit()
     if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise ValueError('SQLite integrity check failed')
     db.close()
-def media(site,token,root,jobs):
+def media(site,token,root,jobs,delay=20):
     root.mkdir(parents=True,exist_ok=True)
     def destination(r):
         raw=r['path']; rel=pathlib.PurePosixPath(raw)
@@ -91,22 +91,26 @@ def media(site,token,root,jobs):
                     return length
             except Exception:
                 if attempt==2: raise
-                time.sleep(attempt+1)
+                time.sleep(max(delay,attempt+1))
     with request(site,token,action='archives') as stream:
         it=records(stream)
         if next(it)!={'type':'header','version':1}: raise ValueError('Protocol mismatch')
-        count=total=0;batch=[];ended=False
-        with ThreadPoolExecutor(max_workers=jobs) as pool:
-            for r in it:
-                if r['type']=='end': ended=True;break
-                if r['type']!='archive': raise ValueError('Unexpected archive record')
-                batch.append(r)
-                if len(batch)>=jobs:
-                    total+=sum(pool.map(download,batch));count+=len(batch);batch=[]
-                    print(f'Archives checked: {count}; downloaded: {total/1048576:.1f} MiB',flush=True)
-            total+=sum(pool.map(download,batch));count+=len(batch)
+        archives=[];ended=False
+        for r in it:
+            if r['type']=='end': ended=True;break
+            if r['type']!='archive': raise ValueError('Unexpected archive record')
+            archives.append(r)
         if not ended: raise ValueError('Incomplete archive manifest')
-        print(f'Media complete: {count} archives; {total/1048576:.1f} MiB downloaded',flush=True)
+    total=0
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for i in range(0,len(archives),jobs):
+            batch=archives[i:i+jobs]
+            downloaded=sum(pool.map(download,batch));total+=downloaded
+            print(f'Archives checked: {min(i+jobs,len(archives))}/{len(archives)}; downloaded: {total/1048576:.1f} MiB',flush=True)
+            if downloaded:
+                print(f'Server cooldown: {delay} seconds',flush=True)
+                time.sleep(delay)
+    print(f'Media complete: {len(archives)} archives; {total/1048576:.1f} MiB downloaded',flush=True)
 def apply(snapshot_path,config,root):
     import pwd,grp
     dest=pathlib.Path(config['database']); stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -124,7 +128,8 @@ def apply(snapshot_path,config,root):
         finally: temp.unlink(missing_ok=True)
     finally: subprocess.run(['systemctl','start','minivr'],check=True)
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--site',default='https://vr.specdpo.ru');p.add_argument('--setup',action='store_true');p.add_argument('--apply',action='store_true',help='Replace local database, including local users, after backup');p.add_argument('--jobs',type=int,default=2);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--site',default='https://vr.specdpo.ru');p.add_argument('--setup',action='store_true');p.add_argument('--apply',action='store_true',help='Replace local database, including local users, after backup');p.add_argument('--jobs',type=int,default=1);p.add_argument('--delay',type=int,default=20);a=p.parse_args()
+    if a.delay<0:p.error('Delay must be nonnegative')
     if os.geteuid()!=0: p.error('Run with sudo')
     site=a.site.rstrip('/');u=urlsplit(site)
     if u.scheme!='https' or not u.hostname or u.username or u.password or u.query or u.fragment or u.path: p.error('HTTPS site origin required')
@@ -143,7 +148,8 @@ def main():
         fd,name=tempfile.mkstemp(dir=ROOT,suffix='.sqlite');os.close(fd);tmp=pathlib.Path(name)
         try:
             snapshot(site,token,tmp,schema)
-            media(site,token,root,max(1,min(a.jobs,4)))
+            time.sleep(a.delay)
+            media(site,token,root,max(1,min(a.jobs,4)),a.delay)
             final=ROOT/'website.sqlite';os.replace(tmp,final)
             print('Website snapshot:',final,flush=True)
             if a.apply: apply(final,cfg,root)
