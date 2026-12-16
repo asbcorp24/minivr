@@ -38,6 +38,13 @@ internal object NativeViewOrientation {
     )
 
 
+    /** Legacy smoothing for Android TV only; phone tracking uses raw fused rotation. */
+    fun smooth(previous: GyroAngles, current: GyroAngles, seconds: Float): GyroAngles {
+        val alpha = (1.0 - kotlin.math.exp(-seconds.coerceIn(0f, .1f).toDouble() / .065)).toFloat()
+        return GyroAngles(wrap(previous.heading + wrap(current.heading - previous.heading) * alpha),
+            previous.elevation + (current.elevation - previous.elevation) * alpha)
+    }
+
     data class RotationStep(val yaw: Float, val direction: Int)
 
     /** The equirectangular seam is at +/-180 degrees, including mirrored images. */
