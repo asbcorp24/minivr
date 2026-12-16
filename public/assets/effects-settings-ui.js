@@ -7,7 +7,7 @@ const mode=document.querySelector('#effect-map-mode');
 const undo=document.querySelector('#effect-map-undo'),clear=document.querySelector('#effect-map-clear');
 const groups={
  rotation:['rotationSpeed'],
- planetAtmosphere:['planetAtmosphereType','planetAtmosphereRadius','planetAtmosphereThickness','planetAtmosphereIntensity','planetAtmosphereGlow'],
+ planetAtmosphere:['planetAtmosphereType','planetAtmosphereRadius','planetAtmosphereThickness','planetAtmosphereIntensity','planetAtmosphereOpacity','planetAtmosphereGlow'],
  fog:['fogDensity','fogHeight'],
  storm:['stormIntensity'],
  sunRays:['sunIntensity','sunYaw','sunPitch'],
