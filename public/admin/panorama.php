@@ -235,6 +235,8 @@ $editorImage=$existing?($desktopPreview?'/admin/panorama-preview.php?id='.$editI
 </div><p>Углы в градусах: горизонталь −180…180, вертикаль −90…90. Настройте направление эффекта на панораме.</p>
 <label>Направление солнца (горизонталь) <input type="number" name="sunYaw" min="-180" max="180" value="<?=htmlspecialchars((string)($savedEffects['sunYaw']??0))?>" step="any"></label>
 <label>Высота солнца <input type="number" name="sunPitch" min="-90" max="90" value="<?=htmlspecialchars((string)($savedEffects['sunPitch']??35))?>" step="any"></label>
+<label>Планета / звезда: горизонтальный угол <input type="number" name="planetAtmosphereYaw" min="-180" max="180" value="<?=htmlspecialchars((string)($savedEffects['planetAtmosphereYaw']??0))?>" step="any"></label>
+<label>Планета / звезда: высота <input type="number" name="planetAtmospherePitch" min="-90" max="90" value="<?=htmlspecialchars((string)($savedEffects['planetAtmospherePitch']??20))?>" step="any"></label>
 <label>Высота тумана относительно камеры <input type="number" name="fogHeight" min="-10" max="10" value="<?=htmlspecialchars((string)($savedEffects['fogHeight']??-3))?>" step="any"></label>
 
 <label>Вода: горизонтальный угол <input type="number" name="waterYaw" min="-180" max="180" value="<?=htmlspecialchars((string)($savedEffects['waterYaw']??0))?>" step="any"></label>
