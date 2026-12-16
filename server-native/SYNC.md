@@ -1,6 +1,6 @@
 # MiniVR LAN synchronization
 
-Deploy the new PHP endpoint on the main website first. On that website (not Radxa), from the repository root run:
+Deploy the new PHP endpoint on the main website first. Open `/admin/native-sync.php` as an administrator, create a named token, select its lifetime and copy it once. Only token hashes are stored outside the public directory. Tokens can be revoked individually. The PHP worker needs write access to `data`. The legacy SSH setup below remains optional. On that website (not Radxa), from the repository root run:
 
     umask 077
     mkdir -p data
