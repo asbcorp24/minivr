@@ -50,6 +50,11 @@ try{
   $groups=syncMediaGroups($root,$key);$files=$groups[$key]??null;
   if(!$files||!hash_equals(syncArchiveVersion($files),$version))syncFail(409);
   $tmp=tempnam(sys_get_temp_dir(),'minivr-zip-');if($tmp===false)syncFail(500);
+  // PHP may terminate on client disconnect without running finally.
+  // Register cleanup before building the archive.
+  register_shutdown_function(static function()use($tmp){if(is_file($tmp))@unlink($tmp);});
+  ignore_user_abort(true);
+  $stream=null;
   try{
    $zip=new ZipArchive();if($zip->open($tmp,ZipArchive::OVERWRITE)!==true)throw new RuntimeException('ZIP open');
    foreach($files as $f){
@@ -59,9 +64,18 @@ try{
    }
    if(!$zip->close())throw new RuntimeException('ZIP close');
    foreach($files as $f){$p=$root.'/'.$f['path'];clearstatcache(true,$p);if(!is_file($p)||filesize($p)!==$f['size']||filemtime($p)!==$f['mtime'])throw new RuntimeException('Media changed');}
-   header('Content-Type: application/zip');header('Content-Length: '.filesize($tmp));header('X-MiniVR-Archive-Version: '.$version);
-   readfile($tmp);
-  }finally{@unlink($tmp);}
+   $stream=fopen($tmp,'rb');if(!$stream)throw new RuntimeException('ZIP read');
+   $stat=fstat($stream);if($stat===false)throw new RuntimeException('ZIP stat');
+   // On Linux, unlink the name before transmitting; the open descriptor
+   // keeps the bytes alive until closed, even if the worker is killed.
+   if(!@unlink($tmp))error_log('MiniVR sync: temporary ZIP unlink deferred');
+   header('Content-Type: application/zip');header('Content-Length: '.$stat['size']);header('X-MiniVR-Archive-Version: '.$version);
+   while(!feof($stream)){
+    $chunk=fread($stream,1024*1024);if($chunk===false)throw new RuntimeException('ZIP stream read');
+    echo $chunk;flush();
+    if(connection_aborted())break;
+   }
+  }finally{if(is_resource($stream))fclose($stream);if(is_file($tmp))@unlink($tmp);}
   exit;
  }
  if($action==='database'){
