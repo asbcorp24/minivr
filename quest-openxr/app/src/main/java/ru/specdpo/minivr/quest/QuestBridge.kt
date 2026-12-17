@@ -948,7 +948,7 @@ object QuestBridge {
         if(action==33&&!BuildConfig.DEPTH_EDITOR){serverSettings(context);return index}
         if(action==30&&!BuildConfig.DEPTH_EDITOR){QuestClassroom.open(context);return index}
         if(action==31&&!BuildConfig.DEPTH_EDITOR){showOfflineLibrary(context);return index}
-        if(action==32&&!BuildConfig.DEPTH_EDITOR){offlineOnly=!offlineOnly;favoriteOnly=false;query="";settings=false;menuRevision.incrementAndGet();return 0}
+        if(action==32&&!BuildConfig.DEPTH_EDITOR){offlineOnly=!offlineOnly;favoriteOnly=false;query="";settings=false;selectedTourCategoryId=-2;menuRevision.incrementAndGet();return 0}
         if(action==34&&!BuildConfig.DEPTH_EDITOR){if(tour&&!offlineOnly)showTourCategoryPicker(context);return index}
         when(action){
             15,16,17,19 -> {
