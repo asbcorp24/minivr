@@ -1,6 +1,9 @@
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS panoramas(id INTEGER PRIMARY KEY,title TEXT NOT NULL,slug TEXT UNIQUE NOT NULL,description TEXT DEFAULT '',image TEXT NOT NULL,preview TEXT,published INTEGER DEFAULT 1,projection TEXT DEFAULT '360',stereo TEXT DEFAULT 'mono',effects TEXT DEFAULT '{}',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
-CREATE TABLE IF NOT EXISTS tours(id INTEGER PRIMARY KEY,title TEXT NOT NULL,slug TEXT UNIQUE NOT NULL,description TEXT DEFAULT '',cover TEXT,published INTEGER DEFAULT 1,start_scene_id INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS tour_categories(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,slug TEXT UNIQUE NOT NULL,description TEXT DEFAULT '',cover TEXT,published INTEGER NOT NULL DEFAULT 1,sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS native_category_order ON tour_categories(published,sort_order,id);
+CREATE TABLE IF NOT EXISTS tours(id INTEGER PRIMARY KEY,title TEXT NOT NULL,slug TEXT UNIQUE NOT NULL,description TEXT DEFAULT '',cover TEXT,published INTEGER DEFAULT 1,start_scene_id INTEGER,category_id INTEGER DEFAULT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS native_tour_category ON tours(category_id,published);
 CREATE TABLE IF NOT EXISTS tour_scenes(id INTEGER PRIMARY KEY,tour_id INTEGER NOT NULL,panorama_id INTEGER NOT NULL,title TEXT,sort_order INTEGER DEFAULT 0,guided_points TEXT DEFAULT '[]',camera_keyframes TEXT DEFAULT '[]',scene_audio TEXT DEFAULT '',duration_seconds INTEGER,start_yaw REAL,start_pitch REAL,start_fov REAL,geo_lat REAL,geo_lng REAL);
 CREATE INDEX IF NOT EXISTS native_scene_order ON tour_scenes(tour_id,sort_order,id);
 CREATE TABLE IF NOT EXISTS hotspots(id INTEGER PRIMARY KEY,scene_id INTEGER NOT NULL,target_scene_id INTEGER,label TEXT NOT NULL,yaw REAL DEFAULT 0,pitch REAL DEFAULT 0,type TEXT DEFAULT 'scene',content TEXT DEFAULT '',image_stereo TEXT DEFAULT 'mono',depth_map TEXT);
