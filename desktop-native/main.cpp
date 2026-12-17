@@ -6,6 +6,7 @@
 #include "threepp-backend.h"
 #endif
 #include <QtWidgets>
+#include <QSignalBlocker>
 #include "tile-stream.h"
 #include "layer-depth.h"
 #include <QtConcurrent>
