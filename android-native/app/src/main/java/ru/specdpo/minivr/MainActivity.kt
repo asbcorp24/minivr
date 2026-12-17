@@ -722,7 +722,9 @@ class MainActivity : Activity(), SensorEventListener {
                 if (item.isTour) "TOUR" else item.format.uppercase(),
                 if (item.isTour) "tour" else "panorama",
                 selectedMaterialId == item.id && selectedMaterialIsTour == item.isTour,
-                item.thumbnail
+                item.thumbnail,
+                item.categoryId,
+                item.categoryTitle
             )
         }
         val offline = cached.map { item ->
