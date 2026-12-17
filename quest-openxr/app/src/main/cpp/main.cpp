@@ -1395,7 +1395,7 @@ static void updateController(App& a) {
         if(menuCall(a,"action",11)==1){if(y>=350&&y<=388&&x>=490&&x<=990){action(33);return;}if(y>=466&&y<=501&&x>=18&&x<=530){if(x<=258)action(31);else if(x>=270){a.browsingTours=true;action(32);a.selectedPanoramaIndex=0;}return;}if(y>=400&&y<=450&&x>=32&&x<=990){if(x<=482)action(21);else if(x>=490)action(22);return;}if(x>=490&&x<=990&&y>=120&&y<=341){int n=(int)((y-120)/57);if(n>=0&&n<4&&y-120-n*57<=50)action(n==3?19:15+n);return;}if(y>=160&&y<=210&&x>=32&&x<=450)action(x<232?7:8);if(y>=280&&y<=330&&x>=32&&x<=450)action(x<232?12:13);return;}
         if(y>=46&&y<=76&&x>=900){action(9);return;}
         if(y>=412&&y<460&&x>=18){int row=(int)((y-412)/24),col=(int)((x-18)/27.5f);if(x>=981&&row==1){action(10);return;}if(col>=0&&col<35){action(100+row*35+col);return;}}
-        if(y>=466&&y<=501){if(x>=214&&x<=349){action(6);return;}if(x>=18&&x<=206){int count=menuCall(a,"visibleCount");if(count>0){int page=a.selectedPanoramaIndex/12+(x<108?-1:1);int pages=(count+11)/12;page=(page+pages)%pages;a.selectedPanoramaIndex=page*12;updateMenuTexture(a);}return;}}
+        if(y>=466&&y<=501){if(x>=214&&x<=349){action(6);return;}if(x>=360&&x<=530){action(34);return;}if(x>=18&&x<=206){int count=menuCall(a,"visibleCount");if(count>0){int page=a.selectedPanoramaIndex/12+(x<108?-1:1);int pages=(count+11)/12;page=(page+pages)%pages;a.selectedPanoramaIndex=page*12;updateMenuTexture(a);}return;}}
         if(y>=84&&y<402&&x>=18&&x<1014){int col=(int)((x-18)/249),row=(int)((y-84)/108);int index=(a.selectedPanoramaIndex/12)*12+row*4+col;int count=menuCall(a,"visibleCount");if(index>=0&&index<count)a.selectedPanoramaIndex=index;else return;}
         else return;
     }

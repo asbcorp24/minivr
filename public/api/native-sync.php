@@ -3,6 +3,7 @@ declare(strict_types=1);
 // Read-only replication endpoint. Requires a private synchronization token.
 require_once __DIR__.'/../../src/db.php';
 require_once __DIR__.'/../../src/native-sync-tokens.php';
+require_once __DIR__.'/../../src/tour-categories.php';
 ini_set('display_errors','0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
@@ -79,7 +80,7 @@ try{
   exit;
  }
  if($action==='database'){
-  $db=db();$mysql=dbIsMysql($db);
+  $db=db();tourCategoryEnsureSchema($db);$mysql=dbIsMysql($db);
   if($mysql){$db->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');}else{$db->beginTransaction();}
   $tables=$mysql?$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN):$db->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN);
   header('Content-Type: application/x-ndjson');

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/db.php';
+require_once __DIR__.'/tour-categories.php';
 
 
 /** Make a consistent snapshot, including committed WAL data, on SQLite <3.27.
@@ -104,9 +105,10 @@ function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=nul
         $sqlite=new PDO('sqlite:'.$snap,null,null,$opts);
         if($sqlite->query('PRAGMA integrity_check')->fetchColumn()!=='ok')throw new RuntimeException('SQLite integrity check failed');
         dbInitializeSqlite($sqlite);
+        tourCategoryEnsureSchema($sqlite);
         if(dbTableExists($sqlite,'panorama_ai_index')&&!in_array('scores',array_column($sqlite->query('PRAGMA table_info(panorama_ai_index)')->fetchAll(),'name'),true))
             $sqlite->exec("ALTER TABLE panorama_ai_index ADD COLUMN scores TEXT NOT NULL DEFAULT '[]'");
-        $tables=['panoramas','tours','tour_scenes','hotspots','embed_links','panorama_tags','panorama_tag_map','objects360','object360_views','object360_cylinders','object360_cylinder_views','users','student_tokens','auth_attempts','teaching_groups','teaching_members','group_lessons','classroom_voice','app_downloads','push_subscriptions','push_events','push_deliveries','quest_depth_devices','quest_depth_versions','panorama_ai_index','music_tracks','panorama_3d_objects'];
+        $tables=['panoramas','tour_categories','tours','tour_scenes','hotspots','embed_links','panorama_tags','panorama_tag_map','objects360','object360_views','object360_cylinders','object360_cylinder_views','users','student_tokens','auth_attempts','teaching_groups','teaching_members','group_lessons','classroom_voice','app_downloads','push_subscriptions','push_events','push_deliveries','quest_depth_devices','quest_depth_versions','panorama_ai_index','music_tracks','panorama_3d_objects'];
         $sourceTables=$sqlite->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN);
         if($unknown=array_diff($sourceTables,$tables))throw new RuntimeException('Unrecognized SQLite tables: '.implode(', ',$unknown));
         $existing=$target->query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()")->fetchAll(PDO::FETCH_COLUMN);
@@ -130,6 +132,7 @@ function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=nul
         // Only declared foreign keys are checked here. Parents are copied
         // before children, so descendants of archived rows are archived too.
         $references=[
+            'tours'=>['category_id'=>'tour_categories'],
             'tour_scenes'=>['tour_id'=>'tours','panorama_id'=>'panoramas'],
             'hotspots'=>['scene_id'=>'tour_scenes'],
             'object360_views'=>['object_id'=>'objects360'],
@@ -154,6 +157,7 @@ function migrateSqliteToMysql(string $source,PDO $target,?callable $progress=nul
                 while($row=$rows->fetch()){
                     $missing=[];
                     foreach($references[$table]??[] as $column=>$parent){
+                        if($row[$column]===null)continue;
                         $check=$parentQueries[$parent]??= $target->prepare('SELECT 1 FROM '.$parent.' WHERE id=?');
                         $check->execute([$row[$column]]);
                         if(!$check->fetchColumn())$missing[]=$column.'='.($row[$column]??'NULL').' missing in '.$parent;

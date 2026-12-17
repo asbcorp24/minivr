@@ -32,6 +32,7 @@ object QuestBridge {
     private lateinit var offlineTours:OfflineTours
     @Volatile private var offlinePlayback=false
     @Volatile private var offlineOnly=false
+    @Volatile private var selectedTourCategoryId=-2 // -2 all, -1 uncategorized, positive category id
     private val offlineWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     private val offlineBusy=java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var appContext:Context?=null
@@ -840,7 +841,7 @@ object QuestBridge {
         cache(context)
         activity.runOnUiThread{
             val entries=offlineTours.entries()
-            val labels=entries.map{it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
+            val labels=entries.map{(if(it.categoryTitle.isBlank())"" else it.categoryTitle+" · ")+it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
             android.app.AlertDialog.Builder(activity).setTitle("Скачанные экскурсии")
                 .setItems(labels.toTypedArray()){_,i->
                     val entry=entries[i]
@@ -852,7 +853,7 @@ object QuestBridge {
                         }.setNegativeButton("Назад"){_,_->showOfflineLibrary(activity)}.show()
                 }.setPositiveButton("Скачать"){_,_->
                     val rows=rowsForOnlineTours()
-                    android.app.AlertDialog.Builder(activity).setTitle("Выберите экскурсию").setItems(rows.map{it.optString("title")}.toTypedArray()){_,i->saveOffline(activity,rows[i].optInt("id"))}.setNegativeButton("Отмена",null).show()
+                    android.app.AlertDialog.Builder(activity).setTitle("Выберите экскурсию") .setItems(rows.map{(if(it.optString("category_title").isBlank())"" else it.optString("category_title")+" · ")+it.optString("title")}.toTypedArray()){_,i->saveOffline(activity,rows[i].optInt("id"))}.setNegativeButton("Отмена",null).show()
                 }.setNegativeButton("Закрыть",null).show()
         }
     }
@@ -894,10 +895,38 @@ object QuestBridge {
         val valid=if(tour)tourIds().toSet() else panoramaIds().toSet()
         return (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.filter{it.optInt("id") in valid}
     }
-    private fun visibleRows(tour:Boolean):List<JSONObject> = rowsFor(tour).filter {
-        (!favoriteOnly || favoriteKey(tour,it.optInt("id")) in favorites) &&
-        (query.isBlank() || (it.optString("title")+" "+it.optString("tags")).contains(query,true))
+    private fun visibleRows(tour:Boolean):List<JSONObject> = rowsFor(tour).filter { row ->
+        val categoryId=if(row.isNull("category_id"))-1 else row.optInt("category_id",-1)
+        (!tour || offlineOnly || selectedTourCategoryId==-2 || categoryId==selectedTourCategoryId) &&
+        (!favoriteOnly || favoriteKey(tour,row.optInt("id")) in favorites) &&
+        (query.isBlank() || (row.optString("title")+" "+row.optString("tags")).contains(query,true))
     }
+    private fun selectedTourCategoryLabel():String {
+        if(selectedTourCategoryId==-2)return "Все направления"
+        if(selectedTourCategoryId==-1)return "Без направления"
+        val rows=catalogSnapshot?.optJSONArray("categories")?:return "Направление"
+        for(i in 0 until rows.length()){val row=rows.optJSONObject(i)?:continue;if(row.optInt("id")==selectedTourCategoryId)return row.optString("title","Направление")}
+        return "Направление"
+    }
+    private fun showTourCategoryPicker(context:Context){
+        val activity=context as? android.app.Activity?:return
+        val categories=catalogSnapshot?.optJSONArray("categories")?:org.json.JSONArray()
+        val labels=mutableListOf("Все направления","Без направления")
+        val ids=mutableListOf(-2,-1)
+        for(i in 0 until categories.length()){
+            val row=categories.optJSONObject(i)?:continue
+            val id=row.optInt("id");if(id>0){ids.add(id);labels.add(row.optString("title","Направление"))}
+        }
+        val selected=ids.indexOf(selectedTourCategoryId).coerceAtLeast(0)
+        activity.runOnUiThread{
+            android.app.AlertDialog.Builder(activity).setTitle("Направление экскурсий")
+                .setSingleChoiceItems(labels.toTypedArray(),selected){dialog,which->
+                    selectedTourCategoryId=ids.getOrElse(which){-2};selectedIndexForCategory();dialog.dismiss()
+                }.setNegativeButton("Отмена",null).show()
+        }
+    }
+    private fun selectedIndexForCategory(){menuRevision.incrementAndGet()}
+
     @JvmStatic fun visibleCount(tour:Boolean):Int=visibleRows(tour).size
     @JvmStatic fun visibleIndex(tour:Boolean,index:Int):Int {
         val rows=visibleRows(tour);if(rows.isEmpty())return -1
@@ -919,7 +948,8 @@ object QuestBridge {
         if(action==33&&!BuildConfig.DEPTH_EDITOR){serverSettings(context);return index}
         if(action==30&&!BuildConfig.DEPTH_EDITOR){QuestClassroom.open(context);return index}
         if(action==31&&!BuildConfig.DEPTH_EDITOR){showOfflineLibrary(context);return index}
-        if(action==32&&!BuildConfig.DEPTH_EDITOR){offlineOnly=!offlineOnly;favoriteOnly=false;query="";settings=false;menuRevision.incrementAndGet();return 0}
+        if(action==32&&!BuildConfig.DEPTH_EDITOR){offlineOnly=!offlineOnly;favoriteOnly=false;query="";settings=false;selectedTourCategoryId=-2;menuRevision.incrementAndGet();return 0}
+        if(action==34&&!BuildConfig.DEPTH_EDITOR){if(tour&&!offlineOnly)showTourCategoryPicker(context);return index}
         when(action){
             15,16,17,19 -> {
                 parallaxQuality=if(action==19)3 else action-15
@@ -939,7 +969,7 @@ object QuestBridge {
             11 -> return if(settings)1 else 0
             12 -> {userStrength=(userStrength-.25f).coerceAtLeast(0f)}
             13 -> {userStrength=(userStrength+.25f).coerceAtMost(2f)}
-            1 -> {offlineOnly=false;favoriteOnly=false;settings=false;query="";return 0}
+            1 -> {offlineOnly=false;favoriteOnly=false;settings=false;query="";selectedTourCategoryId=-2;return 0}
             2 -> {offlineOnly=false;favoriteOnly=false;settings=false;query="";return 0}
             3 -> {favoriteOnly=!favoriteOnly;settings=false;return 0}
             4 -> {settings=!settings;return index}
@@ -1116,7 +1146,8 @@ object QuestBridge {
             rect(18f,466f,90f,35f,dark);text("←",48f,490f,23f,cyan)
             rect(116f,466f,90f,35f,dark);text("→",146f,490f,23f,cyan)
             rect(214f,466f,135f,35f,dark);text("★ Избранное",221f,489f,16f,cyan)
-            text("${page+1}/${maxOf(1,(rows.size+11)/12)} · ${rows.size}",365f,489f,16f,cyan)
+            rect(360f,466f,170f,35f,dark);text("▦ "+selectedTourCategoryLabel(),368f,489f,15f,cyan,155f)
+            text("${page+1}/${maxOf(1,(rows.size+11)/12)} · ${rows.size}",535f,489f,16f,cyan)
             rect(540f,466f,220f,35f,dark);text("ⓘ Описание",550f,489f,18f,cyan)
             rect(770f,466f,235f,35f,dark);text("♫ Музыка",785f,489f,18f,cyan)
         }

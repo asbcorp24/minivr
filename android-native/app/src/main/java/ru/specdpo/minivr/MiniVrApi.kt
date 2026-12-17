@@ -16,7 +16,9 @@ data class CatalogEntry(
     val isTour: Boolean,
     val description: String = "",
     val thumbnail: String? = null,
-    val format: String = ""
+    val format: String = "",
+    val categoryId: Int? = null,
+    val categoryTitle: String = ""
 )
 data class MusicTrack(val id: Int, val title: String, val artist: String, val path: String)
 
@@ -141,7 +143,9 @@ class MiniVrApi(baseUrl: String, private val imageCache: File, budget:()->Long={
                 val projection = if (isTour) "TOUR" else row.optString("projection", "360")
                 entries.add(CatalogEntry(row.getInt("id"), row.getString("title"), isTour,
                     row.optString("description", ""),
-                    thumbnail.takeIf { it.isNotBlank() && it != "null" }, projection))
+                    thumbnail.takeIf { it.isNotBlank() && it != "null" }, projection,
+                    if (isTour && !row.isNull("category_id")) row.optInt("category_id") else null,
+                    if (isTour) row.optString("category_title", "").takeIf { it != "null" } ?: "" else ""))
             }
         }
         return entries

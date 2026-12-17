@@ -17,6 +17,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -30,7 +31,9 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
         val icon: String,
         val group: String = "",
         val selected: Boolean = false,
-        val thumbnail: String? = null
+        val thumbnail: String? = null,
+        val categoryId: Int? = null,
+        val categoryTitle: String = ""
     )
     data class Control(
         val title: String,
@@ -275,18 +278,33 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
         val panoramas = items.count { it.group == "panorama" }
         val cached = items.count { it.group == "cache" }
         var category = items.firstOrNull { it.selected }?.group ?: if (tours > 0) "tour" else if (panoramas > 0) "panorama" else "cache"
+        var selectedTourCategory = "all"
         var searchTerm = ""
         lateinit var layout: Layout
         val tabs = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, dp(12))
         }
+        val categoryScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+        }
+        val categoryBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        categoryScroll.addView(categoryBar)
+        val categoryFilterButtons = mutableListOf<Pair<String, Button>>()
         var toursButton: Button? = null
         var panoramasButton: Button? = null
         var cacheButton: Button? = null
         fun refresh() {
-            val visible = items.filter { it.group == category &&
-                it.title.contains(searchTerm, ignoreCase = true) }
+            val visible = items.filter { item ->
+                item.group == category && item.title.contains(searchTerm, ignoreCase = true) &&
+                    (category != "tour" || selectedTourCategory == "all" ||
+                        (selectedTourCategory == "uncategorized" && item.categoryId == null) ||
+                        selectedTourCategory == "id:${item.categoryId}")
+            }
             layout.caption.text = "${visible.size} материалов" + if (status.isBlank()) "" else " · $status"
             toursButton?.text = "ЭКСКУРСИИ · ${items.count { it.group == "tour" }}"
             panoramasButton?.text = "ПАНОРАМЫ · ${items.count { it.group == "panorama" }}"
@@ -300,19 +318,45 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
             cacheButton?.setTextColor(if (category == "cache") cyan else MiniVrStyle.muted)
             toursButton?.setTextColor(if (category == "tour") cyan else MiniVrStyle.muted)
             panoramasButton?.setTextColor(if (category == "panorama") cyan else MiniVrStyle.muted)
+            categoryScroll.visibility = if (category == "tour" && categoryFilterButtons.size > 1) View.VISIBLE else View.GONE
+            categoryFilterButtons.forEach { (key, button) ->
+                val active = selectedTourCategory == key
+                button.background = shape(if (active) selectedCard else card,
+                    if (active) cyan else MiniVrStyle.line, if (active) 2 else 1)
+                button.setTextColor(if (active) cyan else MiniVrStyle.muted)
+            }
         }
-        layout = shell("Выберите пространство", "Экскурсии и панорамы с сайта MiniVR.",
+        fun rebuildCategoryFilters() {
+            categoryBar.removeAllViews()
+            categoryFilterButtons.clear()
+            val categories = items.filter { it.group == "tour" }
+                .map { item ->
+                    val key = item.categoryId?.let { "id:$it" } ?: "uncategorized"
+                    key to (item.categoryTitle.ifBlank { "Без направления" })
+                }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
+            val filters = listOf("all" to "ВСЕ НАПРАВЛЕНИЯ") + categories
+            filters.forEach { (key, title) ->
+                val button = action(title) { selectedTourCategory = key; refresh() }
+                categoryFilterButtons.add(key to button)
+                categoryBar.addView(button, LinearLayout.LayoutParams(-2, dp(42)).apply {
+                    rightMargin = dp(7)
+                })
+            }
+        }
+        layout = shell("Выберите пространство", "Экскурсии сгруппированы по направлениям. Панорамы доступны отдельно.",
             searchable = true) {
             searchTerm = it
             refresh()
         }
-        toursButton = action("ЭКСКУРСИИ · $tours") { category = "tour"; refresh() }
+        toursButton = action("ЭКСКУРСИИ · $tours") { category = "tour"; selectedTourCategory = "all"; refresh() }
         panoramasButton = action("ПАНОРАМЫ · $panoramas") { category = "panorama"; refresh() }
         tabs.addView(toursButton, LinearLayout.LayoutParams(0, dp(55), 1f).apply { rightMargin = dp(6) })
         tabs.addView(panoramasButton, LinearLayout.LayoutParams(0, dp(55), 1f).apply { leftMargin = dp(6) })
         cacheButton = action("КЭШ · $cached") { category = "cache"; refresh() }
         tabs.addView(cacheButton, LinearLayout.LayoutParams(0, dp(55), 1f).apply { leftMargin = dp(6) })
         layout.root.addView(tabs, 3)
+        layout.root.addView(categoryScroll, 4)
+        rebuildCategoryFilters()
         lateinit var reload: Button
         reload = action("⟳  Обновить каталог") {
             reload.isEnabled = false
@@ -326,6 +370,7 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
                         val added = updated.count { it.group != "cache" && (it.group to it.id) !in old }
                         items = updated
                         status = if (added > 0) "Новых: $added" else "Новых материалов нет"
+                        rebuildCategoryFilters()
                     }.onFailure { status = "Нет обновления: ошибка связи" }
                     reload.isEnabled = true
                     reload.text = "⟳  Обновить каталог"
@@ -333,7 +378,7 @@ class NativeMenuDialogs(private val activity: Activity, private val thumbnails: 
                 }
             }
         }
-        layout.root.addView(reload, 4, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) })
+        layout.root.addView(reload, 5, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) })
         refresh()
     }
 

@@ -6,7 +6,7 @@ import org.json.JSONArray
 
 /** Only explicitly saved, complete snapshots are offered for offline viewing. */
 class OfflineTours(private val root:File,private val media:NativeMediaCache){
-    data class Entry(val id:Int,val title:String,val scenes:Int,val resources:List<String>,val bytes:Long,val complete:Boolean)
+    data class Entry(val id:Int,val title:String,val scenes:Int,val resources:List<String>,val bytes:Long,val complete:Boolean,val categoryTitle:String="")
     init{root.mkdirs()}
     private fun manifest(id:Int)=File(root,"$id.json")
     @Synchronized fun snapshot(id:Int):JSONObject?=runCatching{JSONObject(manifest(id).readText()).getJSONObject("tourData")}.getOrNull()
@@ -17,7 +17,7 @@ class OfflineTours(private val root:File,private val media:NativeMediaCache){
             val tour=data.getJSONObject("tourData")
             val files=urls.map{media.file(it)}
             Entry(data.getInt("id"),tour.getJSONObject("tour").optString("title"),tour.getJSONArray("scenes").length(),urls,
-                files.sumOf{if(it.isFile)it.length() else 0L},files.all{it.isFile&&it.length()>0})
+                files.sumOf{if(it.isFile)it.length() else 0L},files.all{it.isFile&&it.length()>0},tour.getJSONObject("tour").optString("category_title",""))
         }.getOrNull()
     }.sortedBy{it.title.lowercase()}
     @Synchronized fun retain(){media.retainOffline(entries().flatMap{it.resources})}
