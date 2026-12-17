@@ -3,7 +3,7 @@
 import zipfile, argparse, base64, getpass, json, os, pathlib, shutil, sqlite3, tempfile, time
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlencode, urlsplit
-TABLES=('panoramas','tours','tour_scenes','hotspots','music_tracks','panorama_3d_objects','users','teaching_groups','teaching_members')
+TABLES=('panoramas','tour_categories','tours','tour_scenes','hotspots','music_tracks','panorama_3d_objects','users','teaching_groups','teaching_members')
 def qi(s): return '"'+s.replace('"','""')+'"'
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
