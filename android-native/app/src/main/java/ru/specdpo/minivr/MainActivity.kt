@@ -86,7 +86,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showOfflineTours(){
         if(groupId!=0){notifyUser("Сначала завершите групповое занятие");return}
         val entries=api.offlineTours.entries()
-        val labels=entries.map{it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
+        val labels=entries.map{(if(it.categoryTitle.isBlank())"" else it.categoryTitle+" · ")+it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
         android.app.AlertDialog.Builder(this).setTitle("Скачанные экскурсии")
             .setItems(labels.toTypedArray()){_,i->
                 val item=entries[i]
@@ -107,7 +107,7 @@ class MainActivity : Activity(), SensorEventListener {
             val result=runCatching{api.catalog(requireNetwork=true).filter{it.isTour}}
             runOnUiThread{
                 if(isDestroyed||isFinishing)return@runOnUiThread
-                result.onSuccess{rows->android.app.AlertDialog.Builder(this).setTitle("Скачать экскурсию").setItems(rows.map{it.title}.toTypedArray()){_,i->downloadOffline(rows[i].id)}.setNegativeButton("Отмена",null).show()}
+                result.onSuccess{rows->android.app.AlertDialog.Builder(this).setTitle("Скачать экскурсию").setItems(rows.map{(if(it.categoryTitle.isBlank())"" else it.categoryTitle+" · ")+it.title}.toTypedArray()){_,i->downloadOffline(rows[i].id)}.setNegativeButton("Отмена",null).show()}
                     .onFailure{notifyUser("Нет связи: "+it.message)}
             }
         }
