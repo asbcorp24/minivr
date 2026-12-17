@@ -97,7 +97,7 @@ class App{
  }
 
 public:
- explicit App(J conf):db(conf.at("database").get<std::string>()),cfg(std::move(conf)),root(fs::canonical(cfg.at("media_root").get<std::string>())),voiceDir(cfg.value("voice_dir",std::string("voice"))){db.exec(read(cfg.value("schema",std::string("schema.sql"))));fs::create_directories(voiceDir);}
+ explicit App(J conf):db(conf.at("database").get<std::string>()),cfg(std::move(conf)),root(fs::canonical(cfg.at("media_root").get<std::string>())),voiceDir(cfg.value("voice_dir",std::string("voice"))){db.exec(read(cfg.value("schema",std::string("schema.sql"))));auto columns=db.query("PRAGMA table_info(tours)");bool hasCategory=false;for(const auto&column:columns)if(str(column.value("name",J()))=="category_id")hasCategory=true;if(!hasCategory)db.exec("ALTER TABLE tours ADD COLUMN category_id INTEGER DEFAULT NULL");db.exec("CREATE INDEX IF NOT EXISTS native_tour_category ON tours(category_id,published)");fs::create_directories(voiceDir);}
  std::string liveSnapshot(std::string ip,std::string target,std::string cookieHeader){
   std::lock_guard l(mutex);check(lan(ip),"LAN only",403);
   std::smatch m;check(std::regex_match(target,m,std::regex("/ws\\?group=([1-9][0-9]{0,17})")));
