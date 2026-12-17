@@ -35,5 +35,5 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring
       - run: find src public scripts tests config -name '*.php' -print0 | xargs -0 -n1 php -l
-      - run: php tests/mysql-migration.php
+      - run: php tests/mysql-migration.php && php tests/tour-categories.php && php tests/tour-archive.php
       - run: php tests/admin-panorama-list.php && php tests/teaching-groups.php && php tests/group-lessons.php
