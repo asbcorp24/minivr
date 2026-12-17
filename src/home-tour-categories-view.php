@@ -5,7 +5,9 @@ function homeTourEscape(mixed $value):string{return htmlspecialchars((string)$va
 <div class="tour-direction-list">
 <?php foreach($tourBlocks as $block):
  $blockUrl=$block['id']===null?'/tour-category.php?uncategorized=1':'/tour-category.php?id='.(int)$block['id'];
- $blockCover=$block['cover']??($block['tours'][0]['cover']?:$block['tours'][0]['fallback_cover']??'');
+ $blockCover=(string)($block['cover']??'');
+ if($blockCover==='')$blockCover=(string)($block['tours'][0]['cover']??'');
+ if($blockCover==='')$blockCover=(string)($block['tours'][0]['fallback_cover']??'');
 ?>
 <section class="tour-direction">
  <div class="tour-direction-head">
