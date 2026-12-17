@@ -227,8 +227,16 @@ $editorImage=$existing?($desktopPreview?'/admin/panorama-preview.php?id='.$editI
 </fieldset>
 <label class="check"><input type="checkbox" name="fireflies" <?=!empty($savedEffects['fireflies'])?'checked':''?>> Светлячки</label>
 <label>Количество светлячков <input type="range" name="fireflyDensity" min="0" max="100" value="<?=htmlspecialchars((string)($savedEffects['fireflyDensity']??30))?>"></label><fieldset style="border:1px solid #36738d;border-radius:12px;padding:12px;margin-top:14px"><legend>Области действия</legend>
-<div style="margin:16px 0;padding:14px;border:1px solid #36738d;border-radius:14px;background:#0b1e29;color:#eaf5fa">
-<strong>Визуальный редактор областей 360°</strong>
+<style>
+#effect-map-panel:fullscreen,#effect-map-panel.effect-map-expanded{box-sizing:border-box;margin:0!important;border:0!important;border-radius:0!important;width:100%;height:100%;overflow:auto;background:#0b1e29;display:flex!important;flex-direction:column;gap:6px;padding:12px!important}
+#effect-map-panel.effect-map-expanded{position:fixed;inset:0;z-index:2147483646}
+#effect-map-panel:fullscreen #effect-map,#effect-map-panel.effect-map-expanded #effect-map{width:min(100%,var(--effect-map-fit,100%))!important;height:auto!important;flex:0 0 auto;align-self:center;max-width:none!important;max-height:none!important}
+#effect-map-panel:fullscreen > :not(canvas),#effect-map-panel.effect-map-expanded > :not(canvas){flex:0 0 auto}
+#effect-map-panel:fullscreen p,#effect-map-panel.effect-map-expanded p{margin:0}
+body.effect-map-lock{overflow:hidden!important}
+</style>
+<div id="effect-map-panel" style="margin:16px 0;padding:14px;border:1px solid #36738d;border-radius:14px;background:#0b1e29;color:#eaf5fa">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Визуальный редактор областей 360°</strong><button type="button" id="effect-map-fullscreen" aria-pressed="false">⛶ На весь экран</button></div>
 <p style="opacity:.75">Выберите инструмент и отметьте нужное место прямо на панораме. Углы и радиус сохраняются в полях ниже.</p>
 <label>Инструмент <select id="effect-map-mode"><option value="sun">☀ Положение солнца</option><option value="moon">☾ Положение луны</option><option value="mask-planet">🪐 Контур атмосферы (по точкам)</option><option value="polygon">✎ Контур воды (лунная дорожка)</option><option value="direction-river">➜ Направление реки (проведите стрелку)</option><option value="direction-waterfall">⬇ Направление водопада (проведите стрелку)</option><option value="mask-river">🌊 Маска течения реки</option><option value="mask-waterfall">💦 Маска водопада</option><option value="mask-water">💧 Маска живой воды</option><option value="mask-sky">☁ Маска неба</option><option value="mask-light">☀ Маска световых лучей</option><option value="mask-vegetation">🍃 Маска растительности</option><option value="lamp">✦ Точка фонаря</option><option value="mask-bubbles">◌ Область пузырьков</option><option value="mask-steam">♨ Область пара</option><option value="mask-floating">🍂 Плавающие листья</option></select></label>
 <input type="hidden" name="waterPolygon" value="<?=htmlspecialchars(json_encode($savedEffects['waterPolygon']??[],JSON_UNESCAPED_UNICODE),ENT_QUOTES)?>"><div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><button type="button" id="effect-map-undo">Отменить точку</button><button type="button" id="effect-map-clear">Очистить контур</button></div><canvas id="effect-map" width="960" height="480" data-src="<?=htmlspecialchars($editorImage,ENT_QUOTES)?>" style="display:block;width:100%;height:auto;aspect-ratio:2/1;border-radius:10px;touch-action:none;cursor:crosshair;background:#14232b"></canvas>

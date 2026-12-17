@@ -73,5 +73,32 @@ document.getElementById('effect-map-file')?.addEventListener('change',e=>{const 
 if(canvas.dataset.src){image.onload=()=>{loaded=true;draw()};image.onerror=()=>{hint.textContent='Предпросмотр недоступен: выберите изображение для отображения.'};image.src=canvas.dataset.src}
 hint.textContent='Для сложного течения нарисуйте несколько стрелок в разных частях маски (до 40). Перетаскивайте круглые концы стрелок, чтобы исправить направление; Отмена удаляет последнюю стрелку, очистка — все стрелки выбранного эффекта. Выберите слой: контуры рисуются точками (от 3 вершин), фонари добавляются одиночными точками. Отмена и очистка работают с выбранным слоем.';
 mode.addEventListener('change',draw);
+const panel=document.getElementById('effect-map-panel'),full=document.getElementById('effect-map-fullscreen');
+if(panel&&full){
+ const expanded=()=>document.fullscreenElement===panel||panel.classList.contains('effect-map-expanded');
+ const fit=()=>{
+  const active=expanded();
+  full.textContent=active?'⤢ Выйти из полноэкранного режима':'⛶ На весь экран';
+  full.setAttribute('aria-pressed',String(active));
+  if(!active){panel.style.removeProperty('--effect-map-fit');canvas.width=960;canvas.height=480;draw();return}
+  const css=getComputedStyle(panel),children=Array.from(panel.children).filter(n=>n!==canvas&&getComputedStyle(n).display!=='none');
+  const used=children.reduce((h,n)=>{const s=getComputedStyle(n);return h+n.getBoundingClientRect().height+(parseFloat(s.marginTop)||0)+(parseFloat(s.marginBottom)||0)},0);
+  const height=Math.max(100,panel.clientHeight-used-(parseFloat(css.paddingTop)||0)-(parseFloat(css.paddingBottom)||0)-(parseFloat(css.rowGap)||0)*children.length-4);
+  panel.style.setProperty('--effect-map-fit',Math.floor(height*2)+'px');
+  const width=Math.max(960,Math.min(2560,Math.round(canvas.getBoundingClientRect().width*(window.devicePixelRatio||1)/2)*2));
+  canvas.width=width;canvas.height=width/2;draw();
+ };
+ const close=async()=>{if(document.fullscreenElement===panel){try{await document.exitFullscreen()}catch(_){}}panel.classList.remove('effect-map-expanded');document.body.classList.remove('effect-map-lock');fit();full.focus()};
+ full.addEventListener('click',async()=>{
+  if(expanded()){await close();return}
+  try{if(!panel.requestFullscreen)throw Error('Fullscreen unavailable');await panel.requestFullscreen()}
+  catch(_){panel.classList.add('effect-map-expanded');document.body.classList.add('effect-map-lock')}
+  fit();
+ });
+ document.addEventListener('fullscreenchange',fit);
+ window.addEventListener('resize',()=>{if(expanded())fit()});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel.classList.contains('effect-map-expanded')){e.preventDefault();close()}});
+ mode.addEventListener('change',()=>{if(expanded())requestAnimationFrame(fit)});
+}
 draw();
 })();
