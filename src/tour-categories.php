@@ -47,7 +47,7 @@ function tourCategorySlug(string $value):string {
     return $slug!==''?$slug:'direction-'.bin2hex(random_bytes(4));
 }
 function tourCategoryValidId(PDO $db,mixed $value):?int {
-    if($value===null||$value===''||(int)$value===0)return null;
+    if($value===null||$value===''||$value===0||$value==='0')return null;
     $id=filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if($id===false)throw new InvalidArgumentException('Выберите корректное направление.');
     $q=$db->prepare('SELECT id FROM tour_categories WHERE id=?');$q->execute([$id]);
