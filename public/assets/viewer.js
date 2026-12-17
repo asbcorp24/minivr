@@ -7,7 +7,7 @@ import {createBloomPipeline} from '/assets/panorama-bloom.js';
 import {createPanorama3DObjects} from '/assets/panorama-3d-objects.js';
 import {createEnvironment} from '/assets/panorama-environment.js';
 import {createMoonlight} from '/assets/panorama-moonlight.js';
-import {createAtmosphere} from '/assets/panorama-atmosphere.js?v=planet-atmo2';
+import {createAtmosphere} from '/assets/panorama-atmosphere.js?v=planet-atmo3';
 import {createPanoramaEffects} from '/assets/panorama-effects.js?v=4';
 import {createTiledPanorama} from '/assets/tiled-panorama.js?v=image-quality1';
 import {seamBlurAmount,installPanoramaSeamShader} from '/assets/panorama-seam-blur.js';

@@ -1,3 +1,4 @@
+import {atmosphereMask} from '/assets/planet-atmosphere-mask.js?v=1';
 import * as THREE from '/assets/vendor/three/three.module.js';
 /** Additive atmospheric layers. All resources are owned and disposed by this module. */
 export function createAtmosphere(scene,settings={}){
@@ -115,7 +116,15 @@ export function createAtmosphere(scene,settings={}){
  // Planetary limb scattering and stellar corona. The selected centre is
  // placed in panorama longitude/latitude; the body itself remains in the
  // source panorama, while this layer adds only its atmospheric envelope.
- if(settings.planetAtmosphere){
+ if(settings.planetAtmosphere&&Array.isArray(settings.masks?.planet)&&settings.masks.planet.length>=3){
+  const texture=new THREE.CanvasTexture(atmosphereMask(settings.masks.planet,settings));
+  texture.colorSpace=THREE.SRGBColorSpace;texture.wrapS=THREE.RepeatWrapping;texture.minFilter=THREE.LinearFilter;
+  const geometry=new THREE.SphereGeometry(100,96,48);
+  const material=new THREE.MeshBasicMaterial({map:texture,side:THREE.BackSide,transparent:true,depthWrite:false,depthTest:false,toneMapped:false});
+  const mesh=new THREE.Mesh(geometry,material);mesh.layers.enableAll();mesh.renderOrder=9;scene.add(mesh);
+  parts.push({object:mesh,geo:geometry,mat:{dispose(){texture.dispose();material.dispose()}}});
+  updates.push((time,camera)=>camera.getWorldPosition(mesh.position));
+ }else if(settings.planetAtmosphere&&!settings.planetAtmosphereContour){
   const presets={
    earth:{color:'#55bfff',rim:'#bceeff',gain:1.0,corona:false},
    mars:{color:'#ff7448',rim:'#ffc09a',gain:.92,corona:false},

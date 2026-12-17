@@ -7,7 +7,7 @@ const mode=document.querySelector('#effect-map-mode');
 const undo=document.querySelector('#effect-map-undo'),clear=document.querySelector('#effect-map-clear');
 const groups={
  rotation:['rotationSpeed'],
- planetAtmosphere:['planetAtmosphereType','planetAtmosphereRadius','planetAtmosphereThickness','planetAtmosphereIntensity','planetAtmosphereOpacity','planetAtmosphereGlow'],
+ planetAtmosphere:['planetAtmosphereType','planetAtmosphereSurface','planetAtmosphereThickness','planetAtmosphereIntensity','planetAtmosphereOpacity','planetAtmosphereGlow'],
  fog:['fogDensity','fogHeight'],
  storm:['stormIntensity'],
  sunRays:['sunIntensity','sunYaw','sunPitch'],
@@ -28,7 +28,7 @@ function refresh(){
  const waterActive=checked('moon')&&checked('moonPath'),moonActive=checked('moon'),sunActive=checked('sunRays');
  const tool=mode?.value||'water';
  const tools=mode?.options||[];
- for(const option of tools){option.disabled=(option.value==='sun'&&!sunActive)||(option.value==='moon'&&!moonActive)||(option.value==='planet'&&!checked('planetAtmosphere'))||(option.value==='polygon'&&!waterActive)||(option.value==='mask-river'&&!checked('riverFlow'))||(option.value==='mask-waterfall'&&!checked('waterfallFlow'))||(option.value==='mask-water'&&!checked('liveWater'))||(option.value==='mask-sky'&&!checked('clouds')&&!checked('stars'))||(option.value==='mask-light'&&!checked('lightBeams'))||(option.value==='mask-vegetation'&&!checked('windLeaves'))||(option.value==='lamp'&&!checked('lampGlow'))||(option.value==='mask-bubbles'&&!checked('bubbles'))||(option.value==='mask-steam'&&!checked('steam'))||(option.value==='mask-floating'&&!checked('floatingLeaves'))}
+ for(const option of tools){option.disabled=(option.value==='sun'&&!sunActive)||(option.value==='moon'&&!moonActive)||(option.value==='mask-planet'&&!checked('planetAtmosphere'))||(option.value==='polygon'&&!waterActive)||(option.value==='mask-river'&&!checked('riverFlow'))||(option.value==='mask-waterfall'&&!checked('waterfallFlow'))||(option.value==='mask-water'&&!checked('liveWater'))||(option.value==='mask-sky'&&!checked('clouds')&&!checked('stars'))||(option.value==='mask-light'&&!checked('lightBeams'))||(option.value==='mask-vegetation'&&!checked('windLeaves'))||(option.value==='lamp'&&!checked('lampGlow'))||(option.value==='mask-bubbles'&&!checked('bubbles'))||(option.value==='mask-steam'&&!checked('steam'))||(option.value==='mask-floating'&&!checked('floatingLeaves'))}
  if(mode?.selectedOptions[0]?.disabled){const available=Array.from(tools).find(o=>!o.disabled);if(available)mode.value=available.value}
  // Keep the region editor visible even when all effect toggles are off.
  // Users need to see the placement tool first, then enable the effect they want.
