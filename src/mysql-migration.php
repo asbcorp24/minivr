@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/db.php';
+require_once __DIR__.'/tour-categories.php';
 
 
 /** Make a consistent snapshot, including committed WAL data, on SQLite <3.27.
