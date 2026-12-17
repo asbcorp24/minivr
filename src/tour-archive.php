@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/gallery-save.php';
+require_once __DIR__.'/tour-categories.php';
 
 const TOUR_ARCHIVE_LIMIT=8589934592; // 8 GiB uncompressed
 const TOUR_ARCHIVE_FILE_LIMIT=536870912;
@@ -82,7 +83,8 @@ function taExport(PDO $db,int $id,string $root,string $dest):void{
     }
     $sceneIds=array_map('intval',array_column($scenes,'id'));
     foreach($hotspots as $h)if($h['target_scene_id']&&!in_array($h['target_scene_id'],$sceneIds,true))throw new RuntimeException('Переход ведёт за пределы экскурсии.');
-    $manifest=['format'=>'minivr-tour','version'=>1,'tour'=>taPick($tour,'tours')+['start_scene_id'=>(int)($tour['start_scene_id']??0)],
+    $category=null;if(!empty($tour['category_id'])){$category=taRows($db,'SELECT title,slug,description,cover FROM tour_categories WHERE id=?',[(int)$tour['category_id']])[0]??null;}
+    $manifest=['format'=>'minivr-tour','version'=>1,'tour'=>taPick($tour,'tours')+['start_scene_id'=>(int)($tour['start_scene_id']??0)],'category'=>$category,
         'panoramas'=>array_values($panos),'scenes'=>array_map(static fn($s)=>taPick($s,'tour_scenes')+['id'=>(int)$s['id'],'panorama_id'=>(int)$s['panorama_id']],$scenes),
         'hotspots'=>$hotspots,'objects'=>$objects,'music'=>array_values($music)];
     $zip=new ZipArchive();if($zip->open($dest,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw new RuntimeException('Не удалось создать ZIP.');
@@ -101,6 +103,7 @@ function taExport(PDO $db,int $id,string $root,string $dest):void{
             $files[$url]=['entry'=>$entry,'sha256'=>$hash,'size'=>$size];return $url;
         };
         $manifest['tour']=taTransform($manifest['tour'],$rewrite);
+        if(is_array($manifest['category']))$manifest['category']=taTransform($manifest['category'],$rewrite);
         foreach(['panoramas','scenes','hotspots','objects','music'] as $key)foreach($manifest[$key] as &$row)$row=taTransform($row,$rewrite);
         unset($row);
         $manifest['files']=$files;
@@ -183,7 +186,23 @@ function taImport(PDO $db,string $archive,string $root):int{
             $columns=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?array_column(taRows($db,'SHOW COLUMNS FROM panoramas'),'Field'):array_column(taRows($db,'PRAGMA table_info(panoramas)'),'name');
             foreach(['audio_description','description_audio'] as $k)if(array_key_exists($k,$r)&&in_array($k,$columns,true))$db->prepare('UPDATE panoramas SET '.$k.'=? WHERE id=?')->execute([$r[$k],$pid]);
         }
-        $tid=taInsert($db,'tours',taTransform($m['tour'],$rewrite),['slug'=>'import-'.bin2hex(random_bytes(12)),'published'=>0]);
+        $categoryId=null;
+        if(is_array($m['category']??null)){
+            $category=taTransform($m['category'],$rewrite);$categorySlug=(string)($category['slug']??'');
+            if($categorySlug!==''){
+                $find=$db->prepare('SELECT id FROM tour_categories WHERE slug=?');$find->execute([$categorySlug]);$categoryId=(int)($find->fetchColumn()?:0);
+            }
+            if(!$categoryId){
+                $categoryTitle=trim((string)($category['title']??''));
+                if($categoryTitle==='')throw new RuntimeException('Название направления в архиве отсутствует.');
+                $slug=$categorySlug!==''?$categorySlug:tourCategorySlug($categoryTitle);
+                $exists=$db->prepare('SELECT 1 FROM tour_categories WHERE slug=?');$exists->execute([$slug]);
+                if($exists->fetchColumn())$slug.='-'.bin2hex(random_bytes(3));
+                $create=$db->prepare('INSERT INTO tour_categories(title,slug,description,cover,published,sort_order) VALUES(?,?,?,?,1,0)');
+                $create->execute([$categoryTitle,$slug,(string)($category['description']??''),$category['cover']??null]);$categoryId=(int)$db->lastInsertId();
+            }
+        }
+        $tid=taInsert($db,'tours',taTransform($m['tour'],$rewrite),['slug'=>'import-'.bin2hex(random_bytes(12)),'published'=>0,'category_id'=>$categoryId]);
         foreach($m['scenes'] as $r){
             $old=(int)($r['id']??0);$pid=$panos[(int)($r['panorama_id']??0)]??0;
             if(!$old||isset($scenes[$old])||!$pid)throw new RuntimeException('Неверная связь сцены.');
