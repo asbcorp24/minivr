@@ -38,6 +38,8 @@ class App(tk.Tk):
         self.ollama = tk.StringVar(value=cfg.get("ollama","http://127.0.0.1:11434"))
         self.model = tk.StringVar(value=cfg.get("model",MODEL))
         self.default_prompt = cfg.get("default_prompt", SYSTEM).strip() or SYSTEM
+        from vision import PLACE_PROMPT
+        self.place_prompt = (cfg.get("place_prompt") or PLACE_PROMPT).strip() or PLACE_PROMPT
         self.search_key = tk.StringVar(value=cfg.get("vision_search_api_key",""))
         self.search_folder = tk.StringVar(value=cfg.get("vision_search_folder_id","b1gveqvh0ktms1vf7r6s"))
         self.vision_key = tk.StringVar(value=cfg.get("vision_api_key", ""))
@@ -134,6 +136,8 @@ class App(tk.Tk):
         self.vision_settings_btn.pack(side="left",padx=5)
         self.place_btn=ttk.Button(vision_row,text="Определить место по фото",command=lambda:self.recognize_image(True))
         self.place_btn.pack(side="left",padx=5)
+        self.place_prompt_btn=ttk.Button(vision_row,text="Промпт…",command=self.edit_place_prompt)
+        self.place_prompt_btn.pack(side="left",padx=(0,5))
         self.vision_source=None
         self.auto_topic_btn=ttk.Checkbutton(right,text="Тема автоматически из названия + description",variable=self.auto_topic,command=self.refresh_topic)
         self.auto_topic_btn.pack(anchor="w")
@@ -472,10 +476,53 @@ class App(tk.Tk):
     def set_busy(self,value):
         self.busy=value
         state="disabled" if value else "normal"
-        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.vision_btn,self.vision_settings_btn,self.place_btn,self.length_entry,self.batch_btn,self.batch_save_btn,self.auto_topic_btn,self.autosave_btn,self.select_all_btn,self.select_none_btn):
+        for w in (self.gen_btn,self.save_btn,self.next_btn,self.open_btn,self.name_entry,self.depth_btn,self.vision_btn,self.vision_settings_btn,self.place_btn,self.place_prompt_btn,self.length_entry,self.batch_btn,self.batch_save_btn,self.auto_topic_btn,self.autosave_btn,self.select_all_btn,self.select_none_btn):
             w.configure(state=state)
         self.desc.configure(state=state)
         self.topic.configure(state="disabled" if value or self.auto_topic.get() else "normal")
+
+    def edit_place_prompt(self):
+        if self.busy:return
+        from vision import PLACE_PROMPT
+        dialog=tk.Toplevel(self)
+        dialog.title("Промпт — определение места по фото")
+        dialog.geometry("800x500")
+        dialog.minsize(460,300)
+        dialog.transient(self)
+        dialog.grab_set()
+        ttk.Label(dialog,text="Инструкция для определения места по фото. Результаты обратного поиска добавляются автоматически. Ответ должен содержать JSON с title и description.",wraplength=700,padding=10).pack(fill="x")
+        frame=ttk.Frame(dialog,padding=8)
+        frame.pack(fill="both",expand=True)
+        prompt=tk.Text(frame,wrap="word",undo=True,font=("Segoe UI",11))
+        scroll=ttk.Scrollbar(frame,command=prompt.yview)
+        prompt.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y")
+        prompt.pack(fill="both",expand=True)
+        prompt.insert("1.0",self.place_prompt)
+        def reset():
+            prompt.delete("1.0","end")
+            prompt.insert("1.0",PLACE_PROMPT)
+        def apply():
+            value=prompt.get("1.0","end-1c").strip()
+            if not value:
+                messagebox.showwarning("Промпт","Введите инструкцию.",parent=dialog)
+                return
+            try:
+                save_settings(place_prompt=value)
+            except (OSError,ValueError) as e:
+                messagebox.showerror("Настройки",f"Не удалось сохранить промпт: {e}",parent=dialog)
+                return
+            self.place_prompt=value
+            self.status.set("Промпт определения места сохранён")
+            dialog.destroy()
+        buttons=ttk.Frame(dialog,padding=8)
+        buttons.pack(fill="x")
+        ttk.Button(buttons,text="Восстановить исходный",command=reset).pack(side="left")
+        ttk.Button(buttons,text="Отмена",command=dialog.destroy).pack(side="right",padx=4)
+        ttk.Button(buttons,text="Сохранить",command=apply).pack(side="right")
+        dialog.bind("<Escape>",lambda _:dialog.destroy())
+        dialog.bind("<Control-Return>",lambda _:apply())
+        prompt.focus_set()
 
     def edit_vision_settings(self):
         if self.busy:return
@@ -549,6 +596,7 @@ class App(tk.Tk):
         base=self.base
         self.set_busy(True)
         self.status.set("Yandex: распознавание миниатюры…")
+        custom_prompt=self.place_prompt if with_search else None
         def task():
             try:
                 jpeg=load_panorama_jpeg(base,row)
@@ -557,7 +605,7 @@ class App(tk.Tk):
                     self.events.put(("status","Yandex Search: поиск похожих изображений…"))
                     matches=search_similar(jpeg,search_key,search_folder,context=f"ID {row['id']}: {row['title']}")
                     self.events.put(("status",f"Найдено источников: {len(matches)}. Определение места…"))
-                self.events.put(("vision_result",(row["id"],recognize(jpeg,key,folder,matches,context=f"ID {row['id']}: {row['title']}"),matches)))
+                self.events.put(("vision_result",(row["id"],recognize(jpeg,key,folder,matches,context=f"ID {row['id']}: {row['title']}",custom_prompt=custom_prompt),matches)))
             except Exception as e:
                 self.events.put(("vision_error",str(e)))
         threading.Thread(target=task,daemon=True).start()
