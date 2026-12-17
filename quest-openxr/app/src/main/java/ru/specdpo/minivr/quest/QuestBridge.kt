@@ -841,7 +841,7 @@ object QuestBridge {
         cache(context)
         activity.runOnUiThread{
             val entries=offlineTours.entries()
-            val labels=entries.map{it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
+            val labels=entries.map{(if(it.categoryTitle.isBlank())"" else it.categoryTitle+" · ")+it.title+" · "+it.scenes+" сцен · %.1f МБ".format(it.bytes/1048576.0)+if(it.complete)"" else " · неполная"}
             android.app.AlertDialog.Builder(activity).setTitle("Скачанные экскурсии")
                 .setItems(labels.toTypedArray()){_,i->
                     val entry=entries[i]
@@ -853,7 +853,7 @@ object QuestBridge {
                         }.setNegativeButton("Назад"){_,_->showOfflineLibrary(activity)}.show()
                 }.setPositiveButton("Скачать"){_,_->
                     val rows=rowsForOnlineTours()
-                    android.app.AlertDialog.Builder(activity).setTitle("Выберите экскурсию").setItems(rows.map{it.optString("title")}.toTypedArray()){_,i->saveOffline(activity,rows[i].optInt("id"))}.setNegativeButton("Отмена",null).show()
+                    android.app.AlertDialog.Builder(activity).setTitle("Выберите экскурсию") .setItems(rows.map{(if(it.optString("category_title").isBlank())"" else it.optString("category_title")+" · ")+it.optString("title")}.toTypedArray()){_,i->saveOffline(activity,rows[i].optInt("id"))}.setNegativeButton("Отмена",null).show()
                 }.setNegativeButton("Закрыть",null).show()
         }
     }
