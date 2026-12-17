@@ -24,6 +24,7 @@ function taInsert(PDO $db,string $table,array $row,array $extra=[]):int{
     $q->execute(array_values($row));return (int)$db->lastInsertId();
 }
 function taEnsureTables(PDO $db):void{
+    tourCategoryEnsureSchema($db);
     if($db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')return;
     $db->exec("CREATE TABLE IF NOT EXISTS panorama_3d_objects(id INTEGER PRIMARY KEY AUTOINCREMENT,panorama_id INTEGER NOT NULL,name TEXT NOT NULL,file_url TEXT NOT NULL,format TEXT NOT NULL,settings TEXT NOT NULL DEFAULT '{}',sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
     $db->exec("CREATE TABLE IF NOT EXISTS music_tracks(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,artist TEXT NOT NULL DEFAULT '',file_path TEXT NOT NULL,sort_order INTEGER NOT NULL DEFAULT 0,is_active INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
