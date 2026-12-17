@@ -10,9 +10,10 @@ function checkMysql(bool $ok,string $message):void{if(!$ok)throw new RuntimeExce
 $path=tempnam(sys_get_temp_dir(),'minivr-sqlite-');
 try{
     $s=new PDO('sqlite:'.$path,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
-    dbInitializeSqlite($s);lessonSchema($s);voiceSchema($s);
+    dbInitializeSqlite($s);tourCategoryEnsureSchema($s);lessonSchema($s);voiceSchema($s);
     $s->exec("INSERT INTO panoramas(id,title,slug,image) VALUES(17,'ЮПИТЕР','jupiter','/uploads/jupiter.jpg')");
-    $s->exec("INSERT INTO tours(id,title,slug) VALUES(21,'Космос','space')");
+    $s->exec("INSERT INTO tour_categories(id,title,slug,description) VALUES(5,'Астрономия','astronomy','Космос и планеты')");
+    $s->exec("INSERT INTO tours(id,title,slug,category_id) VALUES(21,'Космос','space',5)");
     $s->exec("INSERT INTO tour_scenes(id,tour_id,panorama_id,duration_seconds) VALUES(31,21,17,10)");
     $s->exec("INSERT INTO panorama_tags(id,name) VALUES(9,'Космос')");
     $s->exec("INSERT INTO panorama_tag_map VALUES(17,9)");
@@ -51,7 +52,7 @@ try{
     $s=null;$before=hash_file('sha256',$path);
     $config=['host'=>getenv('MYSQL_HOST')?:'127.0.0.1','database'=>getenv('MYSQL_DATABASE')?:'minivr','user'=>getenv('MYSQL_USER')?:'minivr','password'=>getenv('MYSQL_PASSWORD')?:'test-password'];
     $db=dbMysqlConnect($config,false);$counts=migrateSqliteToMysql($path,$db);
-    checkMysql($counts['panoramas']===1&&$counts['users']===2&&$counts['classroom_voice']===1,'Row counts');
+    checkMysql($counts['panoramas']===1&&$counts['users']===2&&$counts['classroom_voice']===1&&$counts['tour_categories']===1,'Row counts include categories');
     checkMysql(hash_file('sha256',$path)===$before,'Source SQLite unchanged');
     $db=dbMysqlConnect($config);
     checkMysql(isset(appDownloads($db)['android-tv']),'Migrated TV APK metadata');
@@ -67,6 +68,7 @@ try{
     $db->exec("INSERT INTO app_downloads(platform,filename,bytes) VALUES('android-tv','tv-new.apk',789)");
     checkMysql(count(appDownloads($db))===2,'Existing MySQL platform constraint upgrade');
     checkMysql($counts['tour_scenes']===2&&$counts['hotspots']===1,'All source rows accounted for');
+     checkMysql((int)$db->query('SELECT category_id FROM tours WHERE id=21')->fetchColumn()===5,'Tour direction relation preserved');
     checkMysql((int)$db->query('SELECT COUNT(*) FROM tour_scenes')->fetchColumn()===1,'Only valid scenes active');
     checkMysql((int)$db->query('SELECT COUNT(*) FROM hotspots')->fetchColumn()===0,'Orphan descendants archived');
     checkMysql((int)$db->query('SELECT COUNT(*) FROM migration_orphans')->fetchColumn()===2,'Two archived rows');
