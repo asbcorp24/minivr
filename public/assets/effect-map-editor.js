@@ -1,3 +1,4 @@
+import {atmosphereMask,atmospherePoints} from '/assets/planet-atmosphere-mask.js?v=1';
 (()=>{'use strict';
 const canvas=document.getElementById('effect-map'),form=canvas?.closest('form');if(!canvas||!form)return;
 const ctx=canvas.getContext('2d'),mode=document.getElementById('effect-map-mode'),hint=document.getElementById('effect-map-hint');
@@ -10,7 +11,7 @@ let image=new Image(),loaded=false,dragging=false,anchor=null,previewArrow=null,
 const arrowsField=field('effectFlowArrows');let flowArrows={river:[],waterfall:[]};try{const saved=JSON.parse(arrowsField?.value||'{}');for(const kind of ['river','waterfall'])if(Array.isArray(saved[kind]))flowArrows[kind]=saved[kind]}catch(_){}
 const saveArrows=()=>{if(arrowsField)arrowsField.value=JSON.stringify(flowArrows)};
 const masksField=field('effectMasks'),lampsField=field('effectLamps');
-let masks={river:[],waterfall:[],water:[],sky:[],light:[],vegetation:[],bubbles:[],steam:[],floating:[]},lamps=[];try{Object.assign(masks,JSON.parse(masksField?.value||'{}'));lamps=JSON.parse(lampsField?.value||'[]')}catch(_){}
+let masks={river:[],waterfall:[],water:[],sky:[],light:[],vegetation:[],bubbles:[],steam:[],floating:[],planet:[]},lamps=[];try{Object.assign(masks,JSON.parse(masksField?.value||'{}'));lamps=JSON.parse(lampsField?.value||'[]')}catch(_){}
 const saveLayers=()=>{if(masksField)masksField.value=JSON.stringify(masks);if(lampsField)lampsField.value=JSON.stringify(lamps)};
 const current=()=>mode.value.startsWith('mask-')?masks[mode.value.slice(5)]:mode.value==='lamp'?lamps:polygon;
 const polygonField=field('waterPolygon');let polygon=[];try{const parsed=JSON.parse(polygonField?.value||'[]');if(Array.isArray(parsed))polygon=parsed.filter(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)).slice(0,80)}catch(_){}
@@ -26,34 +27,10 @@ const marker=(yaw,pitch,color,label,radius=0,innerRadius=0)=>{
  if(radius>0){const ry=radius/180*canvas.height,rx=radius/360*canvas.width;ctx.setLineDash([7,5]);ctx.strokeStyle=color;ctx.lineWidth=2;for(const offset of [-canvas.width,0,canvas.width]){ctx.beginPath();ctx.ellipse(p.x+offset,p.y,rx,ry,0,0,Math.PI*2);ctx.stroke()}if(innerRadius>0){const iry=innerRadius/180*canvas.height,irx=innerRadius/360*canvas.width;ctx.setLineDash([2,4]);ctx.lineWidth=1.5;for(const offset of [-canvas.width,0,canvas.width]){ctx.beginPath();ctx.ellipse(p.x+offset,p.y,irx,iry,0,0,Math.PI*2);ctx.stroke()}}ctx.setLineDash([])}
 };
 function drawPlanetAtmospherePreview(){
- if(!field('planetAtmosphere')?.checked)return;
- const yaw=number('planetAtmosphereYaw'),pitch=number('planetAtmospherePitch');
- const bodyRadius=Math.max(.5,Math.min(45,number('planetAtmosphereRadius')||8));
- const hazeWidth=Math.max(.2,Math.min(18,number('planetAtmosphereThickness')||3));
- const opacity=Math.max(0,Math.min(100,Number(field('planetAtmosphereOpacity')?.value??75)))/100;
- const intensity=Math.max(0,Math.min(100,Number(field('planetAtmosphereIntensity')?.value??65)))/100;
- const type=field('planetAtmosphereType')?.value||'earth';
- const colours={earth:[85,191,255],mars:[255,116,72],venus:[244,195,109],jupiter:[217,154,101],saturn:[228,194,126],uranus:[117,223,229],neptune:[84,139,255],star:[255,189,99]};
- const [red,green,blue]=colours[type]||colours.earth;
- const centre=normalize(yaw,pitch);
- const outer=bodyRadius+hazeWidth;
- const rx=Math.max(2,outer/360*canvas.width),ry=Math.max(2,outer/180*canvas.height);
- const inner=Math.max(0,Math.min(.97,bodyRadius/outer));
- const alpha=opacity*intensity;
- if(alpha<=.001)return;
- ctx.save();ctx.globalCompositeOperation='screen';
- for(const offset of [-canvas.width,0,canvas.width]){
-  ctx.save();ctx.translate(centre.x+offset,centre.y);ctx.scale(rx,ry);
-  const gradient=ctx.createRadialGradient(0,0,0,0,0,1);
-  gradient.addColorStop(0,'rgba('+red+','+green+','+blue+',0)');
-  gradient.addColorStop(Math.max(0,inner-.035),'rgba('+red+','+green+','+blue+',0)');
-  gradient.addColorStop(Math.min(.99,inner+.04),'rgba('+red+','+green+','+blue+','+(alpha*.48)+')');
-  gradient.addColorStop(Math.min(.995,inner+.32*(1-inner)),'rgba('+red+','+green+','+blue+','+(alpha*.28)+')');
-  gradient.addColorStop(1,'rgba('+red+','+green+','+blue+',0)');
-  ctx.fillStyle=gradient;ctx.beginPath();ctx.arc(0,0,1,0,Math.PI*2);ctx.fill();
-  ctx.restore();
- }
- ctx.restore();
+ if(!field('planetAtmosphere')?.checked||masks.planet.length<3)return;
+ const settings={};
+ for(const name of ['Type','Thickness','Opacity','Intensity','Glow','Surface'])settings['planetAtmosphere'+name]=field('planetAtmosphere'+name)?.value;
+ ctx.drawImage(atmosphereMask(masks.planet,settings,canvas.width,canvas.height),0,0);
 }
 function draw(){
  ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#14232b';ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -66,6 +43,7 @@ function draw(){
  if(polygon.length){ctx.save();ctx.beginPath();polygon.forEach((p,i)=>{const xy=normalize(p[0],p[1]);if(i===0)ctx.moveTo(xy.x,xy.y);else ctx.lineTo(xy.x,xy.y)});if(polygon.length>=3){ctx.closePath();ctx.fillStyle='rgba(64,190,255,.25)';ctx.fill()}ctx.strokeStyle='#36caff';ctx.lineWidth=3;ctx.stroke();for(const p of polygon){const xy=normalize(p[0],p[1]);ctx.beginPath();ctx.arc(xy.x,xy.y,4,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill()}ctx.restore()}
  for(const [name,points] of Object.entries(masks)){
   if(!Array.isArray(points)||!points.length)continue;
+  if(name==='planet'){if(mode.value!=='mask-planet')continue;const p=atmospherePoints(points);ctx.save();ctx.strokeStyle='#75dfff';ctx.fillStyle='#fff';ctx.lineWidth=2;for(const shift of [-canvas.width,0,canvas.width]){ctx.beginPath();p.forEach(([x,y],i)=>{const q=normalize(x,y);i?ctx.lineTo(q.x+shift,q.y):ctx.moveTo(q.x+shift,q.y)});if(p.length>=3)ctx.closePath();ctx.stroke();}for(const [x,y] of points){const q=normalize(x,y);ctx.beginPath();ctx.arc(q.x,q.y,4,0,Math.PI*2);ctx.fill()}ctx.restore();continue;}
   const colors={river:'#50e0e6',waterfall:'#d4faff',water:'#4cc9ff',sky:'#a6d2ff',light:'#ffd178',vegetation:'#8ce3a1',bubbles:'#9be7fa',steam:'#e3e7ee',floating:'#e6b46a'};
   ctx.save();ctx.beginPath();points.forEach((p,i)=>{const xy=normalize(p[0],p[1]);if(i)ctx.lineTo(xy.x,xy.y);else ctx.moveTo(xy.x,xy.y)});
   if(points.length>=3){ctx.closePath();ctx.fillStyle=({river:'rgba(80,224,230,.24)',waterfall:'rgba(212,250,255,.25)',water:'rgba(76,201,255,.22)',sky:'rgba(166,210,255,.18)',light:'rgba(255,209,120,.22)',vegetation:'rgba(140,227,161,.20)',bubbles:'rgba(155,231,250,.20)',steam:'rgba(227,231,238,.20)',floating:'rgba(230,180,106,.20)'})[name];ctx.fill()}
@@ -76,7 +54,7 @@ function draw(){
  for(const [yaw,pitch] of lamps)marker(yaw,pitch,'#ffca76','✦ Фонарь');
  marker(number('moonYaw'),number('moonPitch'),'#d5e5ff','☾ Луна');
  marker(number('sunYaw'),number('sunPitch'),'#ffd66a','☀ Солнце');
- if(field('planetAtmosphere')?.checked){const r=number('planetAtmosphereRadius'),t=number('planetAtmosphereThickness');marker(number('planetAtmosphereYaw'),number('planetAtmospherePitch'),'#75dfff','🪐 Планета',r+t,r)}
+
 
 }
 function apply(e){
@@ -90,9 +68,10 @@ if(mode.value.startsWith('direction-')){const kind=mode.value.slice(10),rect=can
 canvas.setPointerCapture(e.pointerId);const [yaw,pitch]=names[mode.value]||[];if(yaw&&pitch){set(yaw,anchor.yaw);set(pitch,anchor.pitch)}draw()});
 canvas.addEventListener('pointermove',e=>{if(dragging&&mode.value.startsWith('direction-')){const p=read(e);if(editingArrow>=0){const kind=mode.value.slice(10),a=flowArrows[kind][editingArrow];a[editingEnd*2]=Math.round(p.yaw*10)/10;a[editingEnd*2+1]=Math.round(p.pitch*10)/10;saveArrows()}else previewArrow=[anchor.yaw,anchor.pitch,p.yaw,p.pitch];draw()}else if(dragging&&names[mode.value])apply(e)});
 const finish=()=>{if(dragging&&previewArrow&&mode.value.startsWith('direction-')){const kind=mode.value.slice(10),a=previewArrow;if(flowArrows[kind].length<40&&Math.hypot(a[2]-a[0],a[3]-a[1])>.5){flowArrows[kind].push(a.map(v=>Math.round(v*10)/10));saveArrows()}}previewArrow=null;editingArrow=-1;editingEnd=-1;dragging=false;anchor=null;draw()};canvas.addEventListener('pointerup',finish);canvas.addEventListener('pointercancel',finish);
-form.addEventListener('input',e=>{if(['sunYaw','sunPitch','moonYaw','moonPitch','planetAtmosphereYaw','planetAtmospherePitch','planetAtmosphereRadius','planetAtmosphereThickness','planetAtmosphereType','planetAtmosphereOpacity','planetAtmosphereIntensity','planetAtmosphereGlow','planetAtmosphere','riverDirection','waterfallDirection'].includes(e.target.name))draw()});
+form.addEventListener('input',e=>{if(['sunYaw','sunPitch','moonYaw','moonPitch','planetAtmosphereYaw','planetAtmospherePitch','planetAtmosphereRadius','planetAtmosphereThickness','planetAtmosphereType','planetAtmosphereOpacity','planetAtmosphereSurface','planetAtmosphereIntensity','planetAtmosphereGlow','planetAtmosphere','riverDirection','waterfallDirection'].includes(e.target.name))draw()});
 document.getElementById('effect-map-file')?.addEventListener('change',e=>{const file=e.target.files?.[0];if(!file)return;const url=URL.createObjectURL(file);image.onload=()=>{loaded=true;draw();URL.revokeObjectURL(url)};image.src=url});
 if(canvas.dataset.src){image.onload=()=>{loaded=true;draw()};image.onerror=()=>{hint.textContent='Предпросмотр недоступен: выберите изображение для отображения.'};image.src=canvas.dataset.src}
 hint.textContent='Для сложного течения нарисуйте несколько стрелок в разных частях маски (до 40). Перетаскивайте круглые концы стрелок, чтобы исправить направление; Отмена удаляет последнюю стрелку, очистка — все стрелки выбранного эффекта. Выберите слой: контуры рисуются точками (от 3 вершин), фонари добавляются одиночными точками. Отмена и очистка работают с выбранным слоем.';
+mode.addEventListener('change',draw);
 draw();
 })();
