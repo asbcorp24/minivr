@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__.'/../src/db.php';require_once __DIR__.'/../src/tour-categories.php';
 $id=(int)($_GET['id']??0);$db=db();tourCategoryEnsureSchema($db);
-$q=$db->prepare("SELECT * FROM tours WHERE id=? AND published=1");$q->execute([$id]);$tour=$q->fetch();
+$q=$db->prepare("SELECT t.* FROM tours t LEFT JOIN tour_categories c ON c.id=t.category_id WHERE t.id=? AND t.published=1 AND (t.category_id IS NULL OR c.published=1)");$q->execute([$id]);$tour=$q->fetch();
 if(!$tour){http_response_code(404);exit('Tour not found');}
 $q=$db->prepare("SELECT s.*,p.title panorama_title,p.description,p.image,p.preview,p.projection,p.stereo FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? AND p.published=1 ORDER BY s.sort_order,s.id");$q->execute([$id]);$scenes=$q->fetchAll();
 if(!$scenes){http_response_code(404);exit('Tour has no scenes');}
