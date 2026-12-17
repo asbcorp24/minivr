@@ -61,7 +61,7 @@ function sceneObjects(PDO $db,int $panoramaId):array {
 }
 if($action==='catalog'){
  $panoramas=$db->query('SELECT id,title,preview,projection,stereo FROM panoramas WHERE published=1 ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC);
- $tours=$db->query('SELECT t.id,t.title,t.description,t.cover,t.category_id,c.title AS category_title FROM tours t LEFT JOIN tour_categories c ON c.id=t.category_id AND c.published=1 WHERE t.published=1 ORDER BY t.id DESC')->fetchAll(PDO::FETCH_ASSOC);
+ $tours=$db->query('SELECT t.id,t.title,t.description,t.cover,t.category_id,c.title AS category_title FROM tours t LEFT JOIN tour_categories c ON c.id=t.category_id AND c.published=1 WHERE t.published=1 AND (t.category_id IS NULL OR c.id IS NOT NULL) ORDER BY t.id DESC')->fetchAll(PDO::FETCH_ASSOC);
  $categories=tourCategoryRows($db,true);
  foreach($panoramas as &$p)$p['preview']=versionedMedia($p['preview']);unset($p);
  foreach($tours as &$t)$t['cover']=publicUrl($t['cover']);unset($t);
@@ -84,7 +84,7 @@ if($action==='panorama'&&$id){
  output(['version'=>1,'panorama'=>$p]);
 }
 if($action==='tour'&&$id){
- $q=$db->prepare('SELECT t.id,t.title,t.description,t.cover,t.start_scene_id,t.category_id,c.title AS category_title FROM tours t LEFT JOIN tour_categories c ON c.id=t.category_id AND c.published=1 WHERE t.id=? AND t.published=1');$q->execute([$id]);$tour=$q->fetch(PDO::FETCH_ASSOC);
+ $q=$db->prepare('SELECT t.id,t.title,t.description,t.cover,t.start_scene_id,t.category_id,c.title AS category_title FROM tours t LEFT JOIN tour_categories c ON c.id=t.category_id AND c.published=1 WHERE t.id=? AND t.published=1 AND (t.category_id IS NULL OR c.id IS NOT NULL)');$q->execute([$id]);$tour=$q->fetch(PDO::FETCH_ASSOC);
  if(!$tour){http_response_code(404);output(['error'=>'not_found']);}
  $tour['cover']=publicUrl($tour['cover']);
  $q=$db->prepare('SELECT s.id,s.panorama_id,COALESCE(NULLIF(s.title,\'\'),p.title) title,p.description,s.duration_seconds,s.guided_points,s.scene_audio,s.camera_keyframes,s.geo_lat,s.geo_lng,s.start_yaw,s.start_pitch,s.start_fov,p.image,p.preview,p.projection,p.stereo,p.effects FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? AND p.published=1 ORDER BY s.sort_order,s.id');
