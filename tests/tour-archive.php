@@ -10,8 +10,9 @@ try{
  file_put_contents($root.'/uploads/source.png',$png);file_put_contents($root.'/uploads/depth/map.png',$png);
  $db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
  dbInitializeSqlite($db);taEnsureTables($db);
+ $db->exec("INSERT INTO tour_categories(id,title,slug,description) VALUES(7,'Педиатрия','pediatriya','Детская медицина')");
  $db->prepare("INSERT INTO panoramas(id,title,slug,image,effects) VALUES(10,'Панорама','source','/uploads/source.png',?)")->execute([taJson(['parallaxDepth'=>'/uploads/depth/map.png','rotation'=>true])]);
- $db->exec("INSERT INTO tours(id,title,slug,start_scene_id) VALUES(20,'Тур','tour',32)");
+ $db->exec("INSERT INTO tours(id,title,slug,start_scene_id,category_id) VALUES(20,'Тур','tour',32,7)");
  $db->exec("INSERT INTO tour_scenes(id,tour_id,panorama_id,title,sort_order) VALUES(31,20,10,'Первая',10),(32,20,10,'Вторая',20)");
  $db->exec("INSERT INTO hotspots(scene_id,target_scene_id,label) VALUES(31,32,'Вперёд')");
  $db->exec("INSERT INTO panorama_tags(name) VALUES('Тест')");
@@ -22,6 +23,7 @@ try{
  $scenes=taRows($db,'SELECT * FROM tour_scenes WHERE tour_id=? ORDER BY sort_order',[$new]);
  taAssert(count($scenes)===2&&$scenes[0]['panorama_id']===$scenes[1]['panorama_id']&&(int)$scenes[0]['panorama_id']!==10,'Shared panorama remapping');
  $tour=taRows($db,'SELECT * FROM tours WHERE id=?',[$new])[0];
+ taAssert((int)$tour['category_id']===7,'Tour category preserved on archive roundtrip');
  taAssert((int)$tour['start_scene_id']===(int)$scenes[1]['id']&&(int)$tour['published']===0,'Start and draft');
  $hot=taRows($db,'SELECT * FROM hotspots WHERE scene_id=?',[$scenes[0]['id']])[0];
  taAssert((int)$hot['target_scene_id']===(int)$scenes[1]['id'],'Hotspot remapping');
