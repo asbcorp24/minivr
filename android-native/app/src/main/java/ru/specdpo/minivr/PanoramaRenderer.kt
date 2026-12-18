@@ -297,7 +297,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         }
         cardboardHasDepth=hasDepth&&format.projection=="360"&&format.stereo=="mono"
         val stereoFrame=cardboard
-        val useRay=rayDepthEnabled&&cardboardRaySupported&&cardboardHasDepth
+        val useRay=stereoFrame&&rayDepthEnabled&&cardboardRaySupported&&cardboardHasDepth
         val profile=cardboardProfile
         val optical=stereoFrame&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&hasTexture&&optics.begin(width,height)
         val renderFov=if(stereoFrame&&profile.name!="Без коррекции")profile.fov else fieldOfView
@@ -332,10 +332,10 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(location("seamTexel"), 0.5f / sourceImageWidth)
         val clock = (SystemClock.uptimeMillis() % 3_600_000L) / 1000f
         GLES20.glUniform1f(location("clockTime"), clock)
-        val autoX = if (!gyroTracking && !stereoFrame && fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed) * fx.depthAuto * .25f else 0f
-        val autoY = if (!gyroTracking && !stereoFrame && fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed * .6f) * fx.depthAuto * .12f else 0f
-        GLES20.glUniform2f(location("parallaxOffset"), ((if (gyroTracking || stereoFrame) 0f else motionX) * fx.depthMotionGain + autoX * fx.depthRotationGain) * fx.depthStrength * 2.5f,
-            ((if (gyroTracking || stereoFrame) 0f else motionY) * fx.depthMotionGain + autoY * fx.depthRotationGain) * fx.depthStrength * 2.5f)
+        val autoX = if (!stereoFrame && fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed) * fx.depthAuto * .25f else 0f
+        val autoY = if (!stereoFrame && fx.depthAuto > 0f) kotlin.math.sin(clock * fx.depthAutoSpeed * .6f) * fx.depthAuto * .12f else 0f
+        GLES20.glUniform2f(location("parallaxOffset"), ((if (stereoFrame) 0f else motionX) * fx.depthMotionGain + autoX * fx.depthRotationGain) * fx.depthStrength * 2.5f,
+            ((if (stereoFrame) 0f else motionY) * fx.depthMotionGain + autoY * fx.depthRotationGain) * fx.depthStrength * 2.5f)
         GLES20.glUniform3f(location("depthParams"), fx.depthNonlinear, depthTexelX, depthTexelY)
         GLES20.glUniform4f(location("waterParams"), if (effectsEnabled) fx.waterStrength else 0f, fx.waterSpeed, 0f,
             Math.toRadians(fx.waterRadius.toDouble()).toFloat())
