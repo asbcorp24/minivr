@@ -106,7 +106,7 @@ class NativeTileStreamer(
                 var last: Region? = null
                 var contextRevision = renderer.contextRevision
                 while (active && !Thread.currentThread().isInterrupted) {
-                    if (paused) { Thread.sleep(240L); continue }
+                    if (paused || renderer.quality < 2) { last=null; Thread.sleep(400L); continue }
                     if(contextRevision!=renderer.contextRevision){contextRevision=renderer.contextRevision;last=null}
                     val next = region()
                     if (next != last && next.level != manifest.levels.minByOrNull { it.width }) {
@@ -123,7 +123,7 @@ class NativeTileStreamer(
                                     (y * manifest.tileSize).toFloat(), paint)
                                 loaded++
                             }
-                            if (active && loaded > 0) {
+                            if (active && renderer.quality==2 && loaded > 0) {
                                 val info = TileAtlasInfo(
                                     next.x * manifest.tileSize.toFloat() / next.level.width,
                                     next.y * manifest.tileSize.toFloat() / next.level.height,
