@@ -184,7 +184,7 @@ class MainActivity : Activity(), SensorEventListener {
                         pollBusy=false
                         if(!foreground)return@runOnUiThread
                         result.onSuccess{applyLesson(it)}.onFailure{
-                            stopVoice(false);audio.pause();classroomCover.visibility=View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
+                            stopVoice(false);audio.pause();classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
                             if(it is StudentSession.Failure&&it.sessionInvalid){
                                 leaveClassroom();classroomCover.visibility=View.GONE;signedIn=false;student.forget();if(student.localMode)connectLocal() else notifyUser("Сессия завершена. Войдите через Группы.")
                             }else if(it is StudentSession.Failure&&it.code==403){
@@ -576,7 +576,7 @@ class MainActivity : Activity(), SensorEventListener {
         api.offlinePlayback=false
         prefetchEpoch.incrementAndGet();prefetchKey="";preparedTour=null;api.pinMedia(emptyList())
         groupEpoch++;groupId=0;pollBusy=false;ui.removeCallbacks(classroomPoll);generation.incrementAndGet()
-        cardboardRequested=false;lessonKey="";lessonState=null;requestedScene=0;loadedLessonTour=0;classroomLoading=false;viewMotion=null;viewStamp="";inkSignature=""
+        cardboardRequested=null;lessonKey="";lessonState=null;requestedScene=0;loadedLessonTour=0;classroomLoading=false;viewMotion=null;viewStamp="";inkSignature=""
         renderer.classroomInk.setStrokes(null);stopVoice(true);audio.stop();music.stop()
         tour=null;current=null;index=-1;rotationReady=false;tileStreamer?.stop();tileStreamer=null;overlay.hotspots=emptyList()
         if(renderer.cardboard)setCardboard(false)
@@ -588,21 +588,21 @@ class MainActivity : Activity(), SensorEventListener {
         if(s!=null&&s.optString("status") in listOf("ready","running","paused"))prepareTour(s.optInt("tour"),s.optString("lesson"),s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0)
         if(s==null||s.optString("status") !in listOf("running","paused")){
             if(requestedScene!=0||classroomLoading){generation.incrementAndGet();classroomLoading=false;requestedScene=0;rotationReady=false;audio.stop();music.stop();tileStreamer?.stop();tileStreamer=null;renderer.classroomInk.setStrokes(null)}
-            lessonState=s;stopVoice(true);cardboardRequested=false;lessonKey="";loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature=""
-            if(renderer.cardboard)setCardboard(false)
-            classroomCover.visibility=View.VISIBLE;classroomLabel.text=if(s?.optString("status")=="finished")"Экскурсия завершена" else "Ожидание начала экскурсии…"
+            lessonState=s;stopVoice(true);cardboardRequested=null;lessonKey="";loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature=""
+            // Keep the last stereo panorama visible while waiting for the next lesson.
+            classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE;classroomLabel.text=if(s?.optString("status")=="finished")"Экскурсия завершена" else "Ожидание начала экскурсии…"
             return
         }
         lessonState=s
-        val key=s.optString("lesson")
-        if(key!=lessonKey){lessonKey=key;requestedScene=0;loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature="";stopVoice(true);generation.incrementAndGet();classroomLoading=false}
+        val key=s.optString("lesson")+":"+s.optInt("tour")
+        if(key!=lessonKey){lessonKey=key;cardboardRequested=null;requestedScene=0;loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature="";stopVoice(true);generation.incrementAndGet();classroomLoading=false}
         val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?:return
         val sceneId=scene.optInt("id");val tourId=s.optInt("tour")
         if(sceneId!=requestedScene&&!classroomLoading){
             requestedScene=sceneId;rotationReady=false;audio.stop();viewStamp="";viewMotion=null;inkSignature="";renderer.classroomInk.setStrokes(null);classroomLoading=true
             val epoch=groupEpoch;val token=generation.incrementAndGet()
             val cached=tour?.takeIf{loadedLessonTour==tourId}?:preparedTour?.takeIf{it.id==tourId}
-            classroomCover.visibility=View.VISIBLE;classroomLabel.text="Загрузка панорамы…"
+            classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE;classroomLabel.text="Загрузка панорамы…"
             thread(name="MiniVR-classroom-scene"){
                 val result=runCatching{cached?:api.tour(tourId)}
                 runOnUiThread{
@@ -625,7 +625,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         pumpVoice()
     }
-    private var cardboardRequested=false
+    private var cardboardRequested:Boolean?=null
     private fun applyClassroomSettings(){
         val s=lessonState?:return
         if(s.optString("status") !in listOf("running","paused"))return
@@ -635,7 +635,11 @@ class MainActivity : Activity(), SensorEventListener {
         syncViewerInterface()
         audio.setPaused(!s.optBoolean("audio")||s.optString("status")!="running"||teacherSpeaking)
         val vr=s.optBoolean("cardboard")
-        if(vr!=cardboardRequested){cardboardRequested=vr;if(vr&&!renderer.cardboard)setCardboard(true);if(!vr&&renderer.cardboard)setCardboard(false)}
+        val previousVr=cardboardRequested
+        cardboardRequested=vr
+        // A new lesson's default false is not an instruction to leave an existing headset session.
+        if(vr && previousVr!=true && !renderer.cardboard)setCardboard(true)
+        if(!vr && previousVr==true && renderer.cardboard)setCardboard(false)
         val ink=s.optJSONObject("ink")?.optJSONArray(current!!.id.toString())
         val sig=ink?.toString().orEmpty()
         if(sig!=inkSignature){inkSignature=sig;renderer.classroomInk.setStrokes(ink)}
@@ -935,7 +939,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun showLoadError(token: Int, error: Exception) {
-        if(groupId!=0&&token==generation.get())runOnUiThread{if(token==generation.get()){requestedScene=0;rotationReady=false;classroomLabel.text="Ошибка загрузки панорамы: "+error.message;classroomCover.visibility=View.VISIBLE}}
+        if(groupId!=0&&token==generation.get())runOnUiThread{if(token==generation.get()){requestedScene=0;rotationReady=false;classroomLabel.text="Ошибка загрузки панорамы: "+error.message;classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE}}
         runOnUiThread {
             if (token == generation.get()) notifyUser("Ошибка: ${error.message}")
         }
@@ -1364,6 +1368,10 @@ class MainActivity : Activity(), SensorEventListener {
         val a=dm.widthPixels/xdpi*25.4f;val b=dm.heightPixels/ydpi*25.4f
         renderer.screenWidthMm=maxOf(a,b);renderer.screenHeightMm=minOf(a,b)
         renderer.cardboard = active
+        if(groupId!=0){
+            val waiting=lessonState?.optString("status") !in listOf("running","paused") || !rotationReady || classroomLoading
+            classroomCover.visibility=if(!active&&waiting)View.VISIBLE else View.GONE
+        }
         touchingPanorama=false
         if(active){renderer.motionX=0f;renderer.motionY=0f}
         window.decorView.systemUiVisibility=if(active)
