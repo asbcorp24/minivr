@@ -184,7 +184,7 @@ class MainActivity : Activity(), SensorEventListener {
                         pollBusy=false
                         if(!foreground)return@runOnUiThread
                         result.onSuccess{applyLesson(it)}.onFailure{
-                            stopVoice(false);audio.pause();classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
+                            stopVoice(false);audio.pause();renderer.classroomWaiting=true;classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE;classroomLabel.text="Связь потеряна. Повторное подключение…"
                             if(it is StudentSession.Failure&&it.sessionInvalid){
                                 leaveClassroom();classroomCover.visibility=View.GONE;signedIn=false;student.forget();if(student.localMode)connectLocal() else notifyUser("Сессия завершена. Войдите через Группы.")
                             }else if(it is StudentSession.Failure&&it.code==403){
@@ -575,7 +575,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun leaveClassroom(){
         api.offlinePlayback=false
         prefetchEpoch.incrementAndGet();prefetchKey="";preparedTour=null;api.pinMedia(emptyList())
-        groupEpoch++;groupId=0;pollBusy=false;ui.removeCallbacks(classroomPoll);generation.incrementAndGet()
+        groupEpoch++;groupId=0;renderer.classroomWaiting=false;pollBusy=false;ui.removeCallbacks(classroomPoll);generation.incrementAndGet()
         cardboardRequested=null;lessonKey="";lessonState=null;requestedScene=0;loadedLessonTour=0;classroomLoading=false;viewMotion=null;viewStamp="";inkSignature=""
         renderer.classroomInk.setStrokes(null);stopVoice(true);audio.stop();music.stop()
         tour=null;current=null;index=-1;rotationReady=false;tileStreamer?.stop();tileStreamer=null;overlay.hotspots=emptyList()
@@ -589,7 +589,8 @@ class MainActivity : Activity(), SensorEventListener {
         if(s==null||s.optString("status") !in listOf("running","paused")){
             if(requestedScene!=0||classroomLoading){generation.incrementAndGet();classroomLoading=false;requestedScene=0;rotationReady=false;audio.stop();music.stop();tileStreamer?.stop();tileStreamer=null;renderer.classroomInk.setStrokes(null)}
             lessonState=s;stopVoice(true);cardboardRequested=null;lessonKey="";loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature=""
-            // Keep the last stereo panorama visible while waiting for the next lesson.
+            // Show a stereo clock while waiting for the next lesson.
+            renderer.classroomWaiting=true
             classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE;classroomLabel.text=if(s?.optString("status")=="finished")"Экскурсия завершена" else "Ожидание начала экскурсии…"
             return
         }
@@ -599,6 +600,7 @@ class MainActivity : Activity(), SensorEventListener {
         val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?:return
         val sceneId=scene.optInt("id");val tourId=s.optInt("tour")
         if(sceneId!=requestedScene&&!classroomLoading){
+            renderer.classroomWaiting=true
             requestedScene=sceneId;rotationReady=false;audio.stop();viewStamp="";viewMotion=null;inkSignature="";renderer.classroomInk.setStrokes(null);classroomLoading=true
             val epoch=groupEpoch;val token=generation.incrementAndGet()
             val cached=tour?.takeIf{loadedLessonTour==tourId}?:preparedTour?.takeIf{it.id==tourId}
@@ -631,6 +633,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(s.optString("status") !in listOf("running","paused"))return
         val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?:return
         if(current?.id!=scene.optInt("id")||!rotationReady)return
+        renderer.classroomWaiting=false
         classroomCover.visibility=View.GONE
         syncViewerInterface()
         audio.setPaused(!s.optBoolean("audio")||s.optString("status")!="running"||teacherSpeaking)
@@ -1370,6 +1373,7 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.cardboard = active
         if(groupId!=0){
             val waiting=lessonState?.optString("status") !in listOf("running","paused") || !rotationReady || classroomLoading
+            renderer.classroomWaiting=waiting
             classroomCover.visibility=if(!active&&waiting)View.VISIBLE else View.GONE
         }
         touchingPanorama=false

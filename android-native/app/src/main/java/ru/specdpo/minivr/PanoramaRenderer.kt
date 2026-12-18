@@ -31,6 +31,8 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     @Volatile var screenWidthMm=0f
     @Volatile var screenHeightMm=0f
     private val optics=CardboardOptics()
+    private val waitingClock=NativeWaitingClock()
+    @Volatile var classroomWaiting=false
     @Volatile var depthEnabled = true
     @Volatile var rayDepthEnabled=true
     @Volatile var cardboardRaySteps=12
@@ -151,6 +153,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         val restoring=contextRevision>0
         contextRevision++
         optics.resetContext()
+        waitingClock.resetContext()
         native3DObjects.onSurfaceCreated()
         classroomInk.initialize()
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -302,10 +305,15 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         val stereoFrame=cardboard
         val useRay=stereoFrame&&rayDepthEnabled&&cardboardRaySupported&&cardboardHasDepth
         val profile=cardboardProfile
-        val optical=stereoFrame&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&hasTexture&&optics.begin(width,height)
+        val optical=stereoFrame&&(profile.physical||profile.k1!=0f||profile.k2!=0f||profile.scale!=1f||profile.shiftX!=0f||profile.shiftY!=0f)&&(hasTexture||classroomWaiting)&&optics.begin(width,height)
         val renderFov=if(stereoFrame&&profile.name!="Без коррекции")profile.fov else fieldOfView
         GLES20.glViewport(0, 0, width, height)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        if(stereoFrame&&classroomWaiting){
+            waitingClock.draw(width,height)
+            if(optical)optics.end(profile,screenWidthMm,screenHeightMm)
+            return
+        }
         if (!hasTexture) return
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
