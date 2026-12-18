@@ -339,6 +339,12 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform4f(location("atlasCoords"), atlasInfo.originU, atlasInfo.originV,
             atlasInfo.scaleU, atlasInfo.scaleV)
         val fx = sceneEffects
+        fun red(c:Int)=((c shr 16) and 255)/255f
+        fun green(c:Int)=((c shr 8) and 255)/255f
+        fun blue(c:Int)=(c and 255)/255f
+        GLES20.glUniform4f(location("chromaKey"),red(fx.chromaColor),green(fx.chromaColor),blue(fx.chromaColor),if(stereoFrame&&fx.chromaEnabled)1f else 0f)
+        GLES20.glUniform4f(location("chromaParams"),fx.chromaTolerance,fx.chromaSoftness,fx.chromaBackground.toFloat(),0f)
+        GLES20.glUniform3f(location("chromaBackdrop"),red(fx.chromaBackgroundColor),green(fx.chromaBackgroundColor),blue(fx.chromaBackgroundColor))
         GLES20.glUniform1f(location("seamBlur"), fx.seamBlur)
         GLES20.glUniform1f(location("seamTexel"), 0.5f / sourceImageWidth)
         val clock = (SystemClock.uptimeMillis() % 3_600_000L) / 1000f
