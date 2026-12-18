@@ -43,6 +43,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var musicButton: Button
     private lateinit var exitVr: Button
     private lateinit var vrOpticsButton: Button
+    private val qualityPrefs by lazy { getSharedPreferences("graphics_quality",MODE_PRIVATE) }
     private val stereoPrefs by lazy{getSharedPreferences("cardboard_depth",MODE_PRIVATE)}
     private lateinit var interfaceToggle: Button
     private var interfaceHidden=false
@@ -311,6 +312,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        renderer.quality=qualityPrefs.getInt("level",2).coerceIn(0,2)
         renderer.depthEnabled=stereoPrefs.getBoolean("enabled",true)
         renderer.cardboardRaySteps=stereoPrefs.getInt("steps",12).coerceIn(8,32)
         renderer.cardboardStereoStrength=stereoPrefs.getFloat("strength",1f).coerceIn(0f,1.5f)
@@ -358,6 +360,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
+        surface.addOnLayoutChangeListener { _,l,t,r,b,ol,ot,or,ob -> if(r-l!=or-ol || b-t!=ob-ot) applyRenderResolution() }
         overlay = HotspotOverlay(this, renderer) { onHotspot(it) }
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
 
@@ -961,6 +964,7 @@ class MainActivity : Activity(), SensorEventListener {
                     .setMessage(sensorInfo() + "\n\nАктивный режим: " + (if (gyro) orientationSource else "выключен"))
                     .setPositiveButton("OK", null).show()
             },
+            option("Качество графики",qualityLabel(),"HD","Просмотр",close=true){showGraphicsQuality()},
             option("Карта глубины (Ray Marching)",cardboardDepthLabel(),"3D","Просмотр",close=true){showCardboardDepth()},
             option("Графические эффекты", "Вода, частицы, освещение", "FX", "Просмотр",
                 active = { renderer.effectsEnabled }, toggle = true) {
@@ -1145,6 +1149,30 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.yaw = 0f; renderer.pitch = 0f
         renderer.motionX = 0f; renderer.motionY = 0f
         baseline = null
+    }
+
+    private fun qualityLabel()=arrayOf("Низкое","Среднее","Высокое")[renderer.quality.coerceIn(0,2)]
+
+    private fun applyRenderResolution(){
+        if(!::surface.isInitialized)return
+        val scale=when(renderer.quality){0->.55f;1->.75f;else->1f}
+        if(scale==1f){surface.holder.setSizeFromLayout();return}
+        if(surface.width>0&&surface.height>0)surface.holder.setFixedSize(
+            (surface.width*scale).toInt().coerceAtLeast(1),
+            (surface.height*scale).toInt().coerceAtLeast(1))
+    }
+
+    private fun showGraphicsQuality(){
+        val labels=arrayOf("Низкое — старые телефоны (55% разрешения, без тяжёлых эффектов)","Среднее — 75% разрешения, эффекты и параллакс","Высокое — исходное качество, все эффекты и HD-тайлы")
+        android.app.AlertDialog.Builder(this).setTitle("Качество графики")
+            .setSingleChoiceItems(labels,renderer.quality){dialog,which->
+                renderer.quality=which
+                qualityPrefs.edit().putInt("level",which).apply()
+                applyRenderResolution()
+                surface.requestRender()
+                dialog.dismiss()
+                Toast.makeText(this,"Качество: "+qualityLabel(),Toast.LENGTH_SHORT).show()
+            }.setNegativeButton("Отмена",null).show()
     }
 
     private fun cardboardDepthLabel()=if(renderer.depthEnabled)"Включено · Ray Marching" else "Выключено"
