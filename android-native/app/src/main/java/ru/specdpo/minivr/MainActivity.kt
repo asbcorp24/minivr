@@ -1399,6 +1399,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         // Rotation vectors are already fused by Android. Do not add camera inertia.
         val direction = sample
+        val previous = latestGyro
         latestGyro = direction
         val first = baseline
         if (first == null) {
@@ -1408,7 +1409,12 @@ class MainActivity : Activity(), SensorEventListener {
             val delta = NativeViewOrientation.relativeView(first, direction)
             if (!tiltOnly) renderer.yaw = baselineView.first + delta.yaw
             renderer.pitch = (baselineView.second + delta.pitch).coerceIn(-89f, 89f)
-            // Head rotation is orientation, not camera translation. Keep stereo depth intact.
+            // Small artistic depth offset in ordinary viewing only; never filter orientation.
+            if (!renderer.cardboard && previous != null) {
+                val step = NativeViewOrientation.relativeView(previous, direction)
+                if (!tiltOnly) renderer.motionX = (renderer.motionX - step.yaw * .012f).coerceIn(-.45f, .45f)
+                renderer.motionY = (renderer.motionY + step.pitch * .012f).coerceIn(-.45f, .45f)
+            }
         }
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
