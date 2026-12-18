@@ -40,6 +40,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     @Volatile var cardboardHasDepth=false
         private set
     @Volatile var effectsEnabled = true
+    @Volatile var quality = 2 // 0 economy, 1 balanced, 2 original quality
     @Volatile var advancedSupported = true
         private set
     @Volatile var environmentSupported = false
@@ -296,6 +297,8 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             hasEnvironment = loadedA && loadedB && loadedC && loadedD
         }
         cardboardHasDepth=hasDepth&&format.projection=="360"&&format.stereo=="mono"
+        val qualityLevel=quality
+        val renderEffects=effectsEnabled&&qualityLevel>0
         val stereoFrame=cardboard
         val useRay=stereoFrame&&rayDepthEnabled&&cardboardRaySupported&&cardboardHasDepth
         val profile=cardboardProfile
@@ -320,9 +323,9 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1i(location("shellMap"),5)
         GLES20.glUniform1fv(location("shellCenters[0]"),12,shellCenters,0)
         GLES20.glUniform1i(location("shellCount"),shellCount)
-        GLES20.glUniform1i(location("depthFill"),if(sceneEffects.depthFill)1 else 0)
+        GLES20.glUniform1i(location("depthFill"),if(sceneEffects.depthFill&&qualityLevel>0)1 else 0)
         GLES20.glUniform1i(location("hasDepth"), if (hasDepth && depthEnabled && sceneEffects.depthStrength > 0f && format.stereo=="mono") 1 else 0)
-        GLES20.glUniform1i(location("hasAtlas"), if (hasAtlas) 1 else 0)
+        GLES20.glUniform1i(location("hasAtlas"), if (hasAtlas && qualityLevel==2) 1 else 0)
         GLES20.glUniform1i(location("hasWaterMask"), if (hasWater) 1 else 0)
         GLES20.glUniform1i(location("hasFoliageMask"), if (hasFoliage) 1 else 0)
         GLES20.glUniform4f(location("atlasCoords"), atlasInfo.originU, atlasInfo.originV,
@@ -337,26 +340,26 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform2f(location("parallaxOffset"), ((if (stereoFrame) 0f else motionX) * fx.depthMotionGain + autoX * fx.depthRotationGain) * fx.depthStrength * 2.5f,
             ((if (stereoFrame) 0f else motionY) * fx.depthMotionGain + autoY * fx.depthRotationGain) * fx.depthStrength * 2.5f)
         GLES20.glUniform3f(location("depthParams"), fx.depthNonlinear, depthTexelX, depthTexelY)
-        GLES20.glUniform4f(location("waterParams"), if (effectsEnabled) fx.waterStrength else 0f, fx.waterSpeed, 0f,
+        GLES20.glUniform4f(location("waterParams"), if (renderEffects) fx.waterStrength else 0f, fx.waterSpeed, 0f,
             Math.toRadians(fx.waterRadius.toDouble()).toFloat())
         GLES20.glUniform2f(location("waterCenter"), Math.toRadians(fx.waterYaw.toDouble()).toFloat(),
             Math.toRadians(fx.waterPitch.toDouble()).toFloat())
-        GLES20.glUniform2f(location("foliageParams"), if (effectsEnabled) fx.foliageStrength else 0f, fx.foliageSpeed)
+        GLES20.glUniform2f(location("foliageParams"), if (renderEffects) fx.foliageStrength else 0f, fx.foliageSpeed)
         GLES20.glUniform1i(location("particleKind"),
-            if (effectsEnabled && !particles.supported) fx.particles else 0)
+            if (renderEffects && !particles.supported) fx.particles else 0)
         GLES20.glUniform4f(location("particleParams"), fx.particleDensity, fx.particleSpeed,
             fx.wind, 0f)
-        GLES20.glUniform4f(location("atmosphereParams"), if (effectsEnabled) fx.fog else 0f,
-            if (effectsEnabled) fx.storm else 0f, fx.fogHeight, 0f)
-        GLES20.glUniform3f(location("sunParams"), if (effectsEnabled) fx.sun else 0f,
+        GLES20.glUniform4f(location("atmosphereParams"), if (renderEffects) fx.fog else 0f,
+            if (renderEffects) fx.storm else 0f, fx.fogHeight, 0f)
+        GLES20.glUniform3f(location("sunParams"), if (renderEffects) fx.sun else 0f,
             Math.toRadians(fx.sunYaw.toDouble()).toFloat(),
             Math.toRadians(fx.sunPitch.toDouble()).toFloat())
-        GLES20.glUniform3f(location("moonParams"), if (effectsEnabled) fx.moon else 0f,
+        GLES20.glUniform3f(location("moonParams"), if (renderEffects) fx.moon else 0f,
             Math.toRadians(fx.moonYaw.toDouble()).toFloat(),
             Math.toRadians(fx.moonPitch.toDouble()).toFloat())
         val richSky = hasEnvironment && environmentProgram != 0
-        GLES20.glUniform2f(location("skyParams"), if (effectsEnabled && !richSky) fx.clouds else 0f,
-            if (effectsEnabled && !richSky) fx.stars else 0f)
+        GLES20.glUniform2f(location("skyParams"), if (renderEffects && !richSky) fx.clouds else 0f,
+            if (renderEffects && !richSky) fx.stars else 0f)
         for (unit in 1..5) {
             val id = when (unit) {
                 1 -> depthTexture; 2 -> atlasTexture; 3 -> waterTexture; 4 -> foliageTexture; else -> shellTexture
@@ -373,7 +376,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(location("imageAspect"), format.imageAspect)
         GLES20.glUniform1i(location("mirrorImage"), if (format.mirror) 1 else 0)
         GLES20.glUniform1i(location("stereoDepthMode"),if(useRay)2 else 1)
-        GLES20.glUniform1i(location("raySteps"),cardboardRaySteps.coerceIn(8,32))
+        GLES20.glUniform1i(location("raySteps"),cardboardRaySteps.coerceIn(8,if(qualityLevel==0)8 else if(qualityLevel==1)12 else 32))
         GLES20.glUniform1f(location("stereoStrength"),(cardboardStereoStrength*fx.depthStrength).coerceIn(0f,1.5f))
         val eyes = if (stereoFrame) 2 else 1
         for (eye in 0 until eyes) {
@@ -386,7 +389,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             GLES20.glUniform1f(location("eyeOffset"),if(useRay&&stereoFrame)(if(eye==0)-0.032f else 0.032f) else 0f)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
         }
-        if (effectsEnabled && hasEnvironment && environmentProgram != 0 &&
+        if (renderEffects && hasEnvironment && environmentProgram != 0 &&
             format.projection == "360" && format.stereo == "mono") {
             GLES20.glUseProgram(environmentProgram)
             fun env(name: String) = environmentLocations.getOrPut(name) {
@@ -433,7 +436,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
             }
             GLES20.glDisable(GLES20.GL_BLEND)
         }
-        if (effectsEnabled) {
+        if (renderEffects) {
             particles.draw(if(fx.unifiedParticles && emitters.supported) fx.copy(particles=0,particleDensity=0f) else fx, clock, width, height, yaw, pitch, renderFov, eyes)
             emitters.draw(fx.emitters, clock, width, height, yaw, pitch, renderFov, eyes)
         }
