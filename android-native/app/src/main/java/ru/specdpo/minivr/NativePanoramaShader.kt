@@ -7,6 +7,26 @@ object NativePanoramaShader {
         precision highp float;
         varying vec2 screenPoint;
         uniform sampler2D panorama;
+
+        uniform vec4 chromaKey;
+        uniform vec4 chromaParams;
+        uniform vec3 chromaBackdrop;
+        vec3 keyedBackground(vec3 source,vec3 ray){
+            if(chromaKey.w<0.5)return source;
+            vec3 delta=abs(source-chromaKey.rgb);
+            float distanceToKey=max(max(delta.r,delta.g),delta.b);
+            float keep=smoothstep(chromaParams.x,chromaParams.x+max(.0001,chromaParams.y),distanceToKey);
+            vec3 bg=chromaParams.z>1.5?chromaBackdrop:vec3(0.);
+            if(chromaParams.z>.5&&chromaParams.z<1.5){
+                vec3 p=normalize(ray)*180.;
+                vec3 cell=floor(p);
+                float h=fract(sin(dot(cell,vec3(12.9898,78.233,37.719)))*43758.5453);
+                float star=(1.-smoothstep(.12,.36,length(fract(p)-.5)))*step(.94,h);
+                bg=vec3(.72,.83,1.)*star;
+            }
+            return mix(bg,source,keep);
+        }
+
         uniform float yaw;
         uniform float pitch;
         uniform float tangent;
@@ -57,7 +77,7 @@ object NativePanoramaShader {
                                 1.0 - smoothstep(0.0, radius, max(0.0, edge)));
                 }
             }
-            gl_FragColor = color;
+            gl_FragColor = vec4(keyedBackground(color.rgb,ray),1.0);
         }
     """.trimIndent()
 
@@ -65,6 +85,26 @@ object NativePanoramaShader {
         precision highp float;
         varying vec2 screenPoint;
         uniform sampler2D panorama;
+
+        uniform vec4 chromaKey;
+        uniform vec4 chromaParams;
+        uniform vec3 chromaBackdrop;
+        vec3 keyedBackground(vec3 source,vec3 ray){
+            if(chromaKey.w<0.5)return source;
+            vec3 delta=abs(source-chromaKey.rgb);
+            float distanceToKey=max(max(delta.r,delta.g),delta.b);
+            float keep=smoothstep(chromaParams.x,chromaParams.x+max(.0001,chromaParams.y),distanceToKey);
+            vec3 bg=chromaParams.z>1.5?chromaBackdrop:vec3(0.);
+            if(chromaParams.z>.5&&chromaParams.z<1.5){
+                vec3 p=normalize(ray)*180.;
+                vec3 cell=floor(p);
+                float h=fract(sin(dot(cell,vec3(12.9898,78.233,37.719)))*43758.5453);
+                float star=(1.-smoothstep(.12,.36,length(fract(p)-.5)))*step(.94,h);
+                bg=vec3(.72,.83,1.)*star;
+            }
+            return mix(bg,source,keep);
+        }
+
         uniform sampler2D depthMap;
         uniform sampler2D shellMap;
         uniform float shellCenters[12];
@@ -259,7 +299,7 @@ object NativePanoramaShader {
                 }
             }
 
-            vec3 color = seamPanoramaPixel(uv).rgb;
+            vec3 color = keyedBackground(seamPanoramaPixel(uv).rgb,ray);
             if (projection == 0) {
                 float fog = atmosphereParams.x;
                 if (fog > 0.0) {
