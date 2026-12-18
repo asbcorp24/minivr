@@ -58,6 +58,7 @@ struct App {
     GLuint panoramaTexture{0};
     GLuint motionTextures[4]{};
     std::array<float,12> motionParams{};
+    std::array<float,10> chromaParams{};
     int motionMasks[4]{};
     float motionTime{0.f};
     GLuint panoramaVbo{0};
@@ -320,6 +321,20 @@ static bool initPanoramaRenderer(App& a) {
         precision highp float;
         in vec2 screenUv;
         out vec4 color;
+        uniform vec4 chromaKey;
+        uniform vec3 chromaParams, chromaBackdrop;
+        vec3 keyedBackground(vec3 source,vec3 ray){
+            if(chromaKey.w<.5)return source;
+            vec3 delta=abs(source-chromaKey.rgb);
+            float keep=smoothstep(chromaParams.x,chromaParams.x+max(.0001,chromaParams.y),max(max(delta.r,delta.g),delta.b));
+            vec3 bg=chromaParams.z>1.5?chromaBackdrop:vec3(0.);
+            if(chromaParams.z>.5&&chromaParams.z<1.5){
+                vec3 p=normalize(ray)*180.;
+                float h=fract(sin(dot(floor(p),vec3(12.9898,78.233,37.719)))*43758.5453);
+                bg=vec3(.72,.83,1.)*(1.-smoothstep(.12,.36,length(fract(p)-.5)))*step(.94,h);
+            }
+            return mix(bg,source,keep);
+        }
         uniform int parallaxIterations;
         uniform int depthRenderMode;
         uniform sampler2D panorama,depthMap;
@@ -421,6 +436,7 @@ static bool initPanoramaRenderer(App& a) {
                 uv.y+=fall*motionC.z*.003*sin(base.y*180.-t*motionC.w*8.+base.x*30.);
             }
             color=texture(panorama,vec2(fract(uv.x),clamp(uv.y,0.,1.)));
+            color=vec4(keyedBackground(color.rgb,ray),1.);
             if(editorBrush!=0){
                 vec2 ll=vec2((base.x-.5)*6.28318530718,(.5-base.y)*3.14159265359);
                 vec2 cc=vec2((editorCenter.x-.5)*6.28318530718,(.5-editorCenter.y)*3.14159265359);
@@ -710,11 +726,16 @@ static void audioState(App& a,int state){
 }
 static void loadMotionEffects(App& a,int index){
     a.motionParams.fill(0.f);
+    a.chromaParams.fill(0.f);
     std::fill_n(a.motionMasks,4,0);
     JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
     if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
     jclass bridge=bridgeClass(a,env);
     if(bridge){
+        auto key=env->GetStaticMethodID(bridge,"chromaParams","(IIZ)[F");
+        auto keyValues=key?(jfloatArray)env->CallStaticObjectMethod(bridge,key,(jint)index,(jint)a.tourSceneIndex,(jboolean)a.browsingTours):nullptr;
+        if(env->ExceptionCheck())env->ExceptionClear();
+        if(keyValues){if(env->GetArrayLength(keyValues)==10)env->GetFloatArrayRegion(keyValues,0,10,a.chromaParams.data());env->DeleteLocalRef(keyValues);}
         auto p=env->GetStaticMethodID(bridge,"motionParams","(IIZ)[F");
         auto values=p?(jfloatArray)env->CallStaticObjectMethod(bridge,p,(jint)index,(jint)a.tourSceneIndex,(jboolean)a.browsingTours):nullptr;
         if(env->ExceptionCheck())env->ExceptionClear();
@@ -1033,6 +1054,9 @@ static void drawPanorama(App& a, const XrView& view, const XrVector3f& headOffse
     if (!a.hasPanorama) { glClearColor(0.008f,0.018f,0.04f,1.f); glClear(GL_COLOR_BUFFER_BIT); return; }
     const GLuint program=a.panoramaProgram;
     glUseProgram(program);
+    glUniform4f(glGetUniformLocation(program,"chromaKey"),a.chromaParams[0],a.chromaParams[1],a.chromaParams[2],a.editor?0.f:a.chromaParams[3]);
+    glUniform3fv(glGetUniformLocation(program,"chromaParams"),1,a.chromaParams.data()+4);
+    glUniform3fv(glGetUniformLocation(program,"chromaBackdrop"),1,a.chromaParams.data()+7);
     glUniform1i(glGetUniformLocation(program,"parallaxIterations"),a.parallaxIterations);
     glUniform1i(glGetUniformLocation(program,"depthRenderMode"),a.editor?0:a.depthRenderMode);
     glUniform1i(glGetUniformLocation(program,"editorBrush"),a.editor&&a.editorBrushVisible?a.editorMode:0);

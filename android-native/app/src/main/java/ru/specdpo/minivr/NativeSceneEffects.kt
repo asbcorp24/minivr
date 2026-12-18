@@ -59,7 +59,13 @@ data class NativeSceneEffects(
     val fogHeight: Float = -3f,
     val rotationSpeed: Float = 0f,
     val emitters: List<NativeEmitter> = emptyList(),
-    val unifiedParticles: Boolean = false
+    val unifiedParticles: Boolean = false,
+    val chromaEnabled: Boolean = false,
+    val chromaColor: Int = Color.BLACK,
+    val chromaTolerance: Float = .08f,
+    val chromaSoftness: Float = .05f,
+    val chromaBackground: Int = 0,
+    val chromaBackgroundColor: Int = Color.BLACK
 ) {
     companion object {
         fun from(settings: JSONObject): NativeSceneEffects {
@@ -86,7 +92,11 @@ data class NativeSceneEffects(
                     lampAngles.add(Math.toRadians(lat).toFloat())
                 }
             }
+            fun rgb(key: String)=runCatching { Color.parseColor(settings.optString(key,"#000000")) }.getOrDefault(Color.BLACK)
             return NativeSceneEffects(
+                chromaEnabled=settings.optBoolean("chromaEnabled"),
+                chromaColor=rgb("chromaColor"),chromaTolerance=amount("chromaTolerance",8.0),chromaSoftness=amount("chromaSoftness",5.0),
+                chromaBackground=when(settings.optString("chromaBackground")){"stars"->1;"color"->2;else->0},chromaBackgroundColor=rgb("chromaBackgroundColor"),
                 depthMotionGain = (settings.optDouble("parallaxMotionStrength",100.0)/100.0).toFloat().coerceIn(0f,2f),
                 depthRotationGain = (settings.optDouble("parallaxRotationStrength",100.0)/100.0).toFloat().coerceIn(0f,2f),
                 depthGroups = settings.optInt("parallaxGroups",12).coerceIn(2,12),

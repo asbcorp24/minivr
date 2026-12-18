@@ -571,6 +571,15 @@ object QuestBridge {
     }.getOrDefault(FloatArray(0))
     private fun motionSettings(index:Int,scene:Int,tour:Boolean):JSONObject =
         (if(tour)tourScene(index,scene)?.second else panoramaDetailForIndex(index))?.optJSONObject("effects")?:JSONObject()
+    @JvmStatic fun chromaParams(index:Int,scene:Int,tour:Boolean):FloatArray {
+        val fx=motionSettings(index,scene,tour)
+        fun rgb(key:String):FloatArray {
+            val v=fx.optString(key).removePrefix("#").toIntOrNull(16)?.takeIf{it in 0..0xffffff}?:0
+            return floatArrayOf(((v shr 16) and 255)/255f,((v shr 8) and 255)/255f,(v and 255)/255f)
+        }
+        fun amount(key:String,d:Double)=fx.optDouble(key,d).toFloat().let{if(it.isFinite())it.coerceIn(0f,100f)/100f else d.toFloat()/100f}
+        return rgb("chromaColor")+floatArrayOf(if(fx.optBoolean("chromaEnabled"))1f else 0f,amount("chromaTolerance",8.0),amount("chromaSoftness",5.0),when(fx.optString("chromaBackground")){"stars"->1f;"color"->2f;else->0f})+rgb("chromaBackgroundColor")
+    }
     @JvmStatic fun motionParams(index:Int,scene:Int,tour:Boolean):FloatArray {
         val fx=motionSettings(index,scene,tour)
         fun amount(key:String,d:Double)=fx.optDouble(key,d).toFloat().coerceIn(0f,100f)/100f
