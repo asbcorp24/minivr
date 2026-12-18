@@ -341,6 +341,7 @@ class MainActivity : Activity(), SensorEventListener {
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
             setOnTouchListener { _, event ->
+                if (renderer.cardboard) return@setOnTouchListener true
                 scale.onTouchEvent(event)
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> { touchingPanorama = true; lastTouchX = event.x; lastTouchY = event.y }
@@ -449,12 +450,31 @@ class MainActivity : Activity(), SensorEventListener {
             rightMargin = dp(9)
             bottomMargin = dp(10)
         })
-        exitVr = button("✕ ВЫЙТИ ИЗ VR") { setCardboard(false) }.apply { visibility = View.GONE }
+        exitVr = button("✕ УДЕРЖИВАТЬ ДЛЯ ВЫХОДА") {
+            Toast.makeText(this,"Для выхода из VR удерживайте кнопку",Toast.LENGTH_SHORT).show()
+        }.apply {
+            visibility = View.GONE
+            contentDescription="Выход из VR: удерживайте кнопку"
+            setOnLongClickListener {
+                if(renderer.cardboard && !isFinishing){
+                    android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Выйти из Cardboard?")
+                        .setMessage("Вернуться к обычному просмотру панорамы?")
+                        .setNegativeButton("Остаться в VR",null)
+                        .setPositiveButton("Выйти"){_,_->setCardboard(false)}
+                        .show()
+                }
+                true
+            }
+        }
         root.addView(exitVr, FrameLayout.LayoutParams(-2, dp(50), Gravity.TOP or Gravity.RIGHT).apply {
             topMargin = dp(10)
             rightMargin = dp(10)
         })
-        vrOpticsButton=button("⚙ VR"){showCardboardControls()}.apply{visibility=View.GONE}
+        vrOpticsButton=button("⚙ VR"){Toast.makeText(this,"Удерживайте для настроек VR",Toast.LENGTH_SHORT).show()}.apply{
+            visibility=View.GONE
+            setOnLongClickListener{if(renderer.cardboard&&groupId==0)showCardboardControls();true}
+        }
         root.addView(vrOpticsButton,FrameLayout.LayoutParams(-2,dp(42),Gravity.TOP or Gravity.LEFT).apply{topMargin=dp(10);leftMargin=dp(10)})
         interfaceToggle=button("−"){interfaceHidden=!interfaceHidden;syncViewerInterface()}.apply{textSize=18f;setPadding(0,0,0,0);alpha=.78f;contentDescription="Скрыть интерфейс"}
         root.addView(interfaceToggle,FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER_VERTICAL or Gravity.LEFT).apply{leftMargin=dp(6)})
@@ -1325,9 +1345,9 @@ class MainActivity : Activity(), SensorEventListener {
         val hide=if(classroom)lessonState?.optBoolean("hide")==true else interfaceHidden
         topBar.visibility=if(vr||hide)View.GONE else View.VISIBLE
         bottomBar.visibility=if(vr||hide)View.GONE else View.VISIBLE
-        exitVr.visibility=if(vr&&(!hide||classroom))View.VISIBLE else View.GONE
+        exitVr.visibility=if(vr)View.VISIBLE else View.GONE
         vrOpticsButton.visibility=if(vr&&!hide&&!classroom)View.VISIBLE else View.GONE
-        interfaceToggle.visibility=if(classroom)View.GONE else View.VISIBLE
+        interfaceToggle.visibility=if(classroom||vr)View.GONE else View.VISIBLE
         interfaceToggle.text=if(interfaceHidden)"☰" else "−"
         interfaceToggle.contentDescription=if(interfaceHidden)"Показать интерфейс" else "Скрыть интерфейс"
     }
@@ -1344,6 +1364,8 @@ class MainActivity : Activity(), SensorEventListener {
         val a=dm.widthPixels/xdpi*25.4f;val b=dm.heightPixels/ydpi*25.4f
         renderer.screenWidthMm=maxOf(a,b);renderer.screenHeightMm=minOf(a,b)
         renderer.cardboard = active
+        touchingPanorama=false
+        if(active){renderer.motionX=0f;renderer.motionY=0f}
         window.decorView.systemUiVisibility=if(active)
             (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
             else 0
@@ -1488,7 +1510,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     @Deprecated("Use system Back navigation")
     override fun onBackPressed() {
-        if (renderer.cardboard) setCardboard(false)
+        if (renderer.cardboard) return // Accidental system Back must not exit VR.
         else if (interfaceHidden&&groupId==0){interfaceHidden=false;syncViewerInterface()}
         else if (groupId!=0) { leaveClassroom();classroomCover.visibility=View.GONE;openCatalog() }
         else if (tour != null) { tour = null; index = -1; updateNavigationButtons(); openCatalog() }
