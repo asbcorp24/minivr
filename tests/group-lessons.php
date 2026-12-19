@@ -89,4 +89,12 @@ try{
  check(lessonRead($db,1,202000)['status']==='finished','Manual mode lesson reaches finished');
  $manualState=$manualCommand('quiz-start',[],202000);
  check($manualState['quiz_started']===true,'Teacher starts manual final quiz');
+ $manual2=lessonCommand($db,$teacher,1,['action'=>'assign','tour'=>1],300000);
+ $manual2Lesson=$manual2['lesson'];
+ $manual2Command=fn($action,$data=[],$now=300000)=>lessonCommand($db,$teacher,1,['action'=>$action,'lesson'=>$manual2Lesson]+$data,$now);
+ $manual2Command('durations',['durations'=>[0,0]],300000);
+ $manual2Command('start',[],300000);
+ check(lessonRead($db,1,300000)['status']==='running','Manual-duration tour stays running until teacher action');
+ $manual2State=$manual2Command('quiz-start',[],300001);
+ check($manual2State['status']==='finished'&&$manual2State['quiz_started'],'Teacher can finish manual-duration tour and start quiz');
 echo "Group lessons OK\n";
