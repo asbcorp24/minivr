@@ -65,10 +65,10 @@ function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
                 case 'stop':
                     $s['status']='ready';$s['index']=0;$s['deadline']=0;$s['remaining']=0;$s['view']=null;$s['quiz_started']=false;break;
                 case 'quiz-start':
-                    if($s['status']!=='finished')throw new RuntimeException('Сначала завершите экскурсию.');
+                    if(!in_array($s['status'],['running','paused','finished'],true))throw new RuntimeException('Сначала начните экскурсию.');
                     if(($s['test_mode']??'auto')!=='manual')throw new RuntimeException('Для этой экскурсии выбран автоматический запуск теста.');
                     if(empty($s['has_final_quiz']))throw new RuntimeException('В итоговом тесте пока нет вопросов.');
-                    $s['quiz_started']=true;break;
+                    $s['status']='finished';$s['deadline']=0;$s['remaining']=0;$s['view']=null;$s['quiz_started']=true;break;
                 case 'scene':
                     $index=filter_var($in['index']??null,FILTER_VALIDATE_INT);
                     if($index===false||!isset($s['scenes'][$index]))throw new InvalidArgumentException('Неверная панорама.');
