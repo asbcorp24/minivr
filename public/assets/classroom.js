@@ -59,7 +59,7 @@ function renderControls(){
  $('scene-position').textContent=(state.index+1)+' / '+state.scenes.length+' · '+state.scenes[state.index].title;
  $('scene-position').title=state.scenes[state.index].title;
  document.querySelectorAll('[data-command]').forEach(b=>{b.setAttribute('aria-pressed',String((b.dataset.command==='start'&&state.status==='running')||(b.dataset.command==='pause'&&state.status==='paused')));});
- const quizButton=$('quiz-start');quizButton.disabled=!(state.status==='finished'&&state.test_mode==='manual'&&state.has_final_quiz&&!state.quiz_started);quizButton.textContent=state.quiz_started?'Тест запущен':'Запустить тест';
+ const quizButton=$('quiz-start');quizButton.disabled=!(['running','paused','finished'].includes(state.status)&&state.test_mode==='manual'&&state.has_final_quiz&&!state.quiz_started);quizButton.textContent=state.quiz_started?'Тест запущен':state.status==='finished'?'Запустить тест':'Завершить и запустить тест';
  $('prev').disabled=state.index===0;$('next').disabled=state.index>=state.scenes.length-1;
  const sig=JSON.stringify([state.lesson,state.scenes.map(s=>s.duration)]);
  if(signature!==sig){
