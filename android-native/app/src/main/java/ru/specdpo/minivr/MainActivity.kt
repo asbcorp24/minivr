@@ -782,7 +782,7 @@ class MainActivity : Activity(), SensorEventListener {
         setSceneEducationPage(NativeEducationRenderer.Page("Проверяем попадание…",subtitle="Сохраняем результат задания"))
         val requestToken=sceneEducationViewToken
         thread(name="MiniVR-find-answer"){
-            val response=runCatching{student.educationFindAnswer(group,tourId,lesson,item.optInt("id"),yaw,pitch)}
+            val response=runCatching{student.educationFindAnswer(group,tourId,lesson,item.optInt("id"),((yaw%360f+540f)%360f)-180f,pitch.coerceIn(-90f,90f))}
             runOnUiThread{
                 if(!sceneEducationValid(epoch,group,tourId,sceneId,lesson)||requestToken!=sceneEducationViewToken)return@runOnUiThread
                 sceneEducationBusy=false
