@@ -43,6 +43,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var musicButton: Button
     private lateinit var exitVr: Button
     private lateinit var vrOpticsButton: Button
+    private lateinit var educationButton: Button
     private val qualityPrefs by lazy { getSharedPreferences("graphics_quality",MODE_PRIVATE) }
     private val stereoPrefs by lazy{getSharedPreferences("cardboard_depth",MODE_PRIVATE)}
     private lateinit var interfaceToggle: Button
@@ -486,6 +487,13 @@ class MainActivity : Activity(), SensorEventListener {
         classroomCover.addView(button("Скачанные экскурсии") { showOfflineTours() })
         classroomCover.addView(button("Выйти из аккаунта") { logoutStudent() })
         root.addView(classroomCover,FrameLayout.LayoutParams(-1,-1))
+        educationButton=button("◎ ЗАДАНИЯ"){showSceneEducationMenu()}.apply{
+            visibility=View.GONE
+            textSize=12f
+            setPadding(dp(14),0,dp(14),0)
+            contentDescription="Открыть нативные учебные задания"
+        }
+        root.addView(educationButton,FrameLayout.LayoutParams(-2,dp(44),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply{bottomMargin=dp(18)})
         setContentView(root)
         signedIn=student.hasLogin()
         classroomCover.visibility=View.GONE
@@ -576,7 +584,313 @@ class MainActivity : Activity(), SensorEventListener {
     private var educationRun=0
     private var educationDialog:android.app.AlertDialog?=null
     private var soloQuizCompletedTour=0
+    private var sceneEducationEpoch=0
+    private var sceneEducationViewToken=0
+    private var sceneEducationKey=""
+    private var sceneEducationShownKey=""
+    private var sceneEducationItems:List<JSONObject> = emptyList()
+    private var sceneEducationLesson=""
+    private var sceneEducationTour=0
+    private var sceneEducationScene=0
+    private var sceneEducationIndex=0
+    private var sceneEducationMenuPage=0
+    private var sceneEducationPoints=0
+    private var sceneEducationCorrect=0
+    private var sceneEducationActive=false
+    private var sceneEducationBusy=false
+    private var sceneEducationCurrentItem:JSONObject?=null
+    private val sceneEducationCompleted=mutableSetOf<Int>()
+
+    private fun sceneEducationValid(epoch:Int,group:Int,tourId:Int,sceneId:Int,lesson:String):Boolean{
+        if(epoch!=sceneEducationEpoch||groupId!=group||tour?.id!=tourId||current?.id!=sceneId)return false
+        return group==0||lessonState?.optString("lesson")==lesson
+    }
+    private fun syncSceneEducationButton(){
+        if(!::educationButton.isInitialized)return
+        val page=renderer.education.page
+        val show=renderer.cardboard&&sceneEducationItems.isNotEmpty()&&educationKey.isEmpty()&&(page==null||page.overlay)
+        educationButton.visibility=if(show)View.VISIBLE else View.GONE
+        educationButton.text=if(page?.overlay==true)"← ЗАДАНИЯ" else "◎ ЗАДАНИЯ"
+    }
+    private fun setSceneEducationPage(page:NativeEducationRenderer.Page){
+        sceneEducationViewToken++
+        renderer.education.page=page
+        surface.requestRender()
+        syncSceneEducationButton()
+    }
+    private fun dismissSceneEducation(){
+        sceneEducationViewToken++
+        sceneEducationActive=false
+        sceneEducationBusy=false
+        sceneEducationCurrentItem=null
+        audio.playPoint(null)
+        renderer.education.page=null
+        surface.requestRender()
+        syncSceneEducationButton()
+    }
+    private fun clearSceneEducation(){
+        sceneEducationEpoch++
+        sceneEducationViewToken++
+        sceneEducationKey=""
+        sceneEducationItems=emptyList()
+        sceneEducationLesson=""
+        sceneEducationTour=0
+        sceneEducationScene=0
+        sceneEducationIndex=0
+        sceneEducationMenuPage=0
+        sceneEducationPoints=0
+        sceneEducationCorrect=0
+        sceneEducationActive=false
+        sceneEducationBusy=false
+        sceneEducationCurrentItem=null
+        sceneEducationCompleted.clear()
+        audio.playPoint(null)
+        if(renderer.education.page?.overlay==true)renderer.education.page=null
+        surface.requestRender()
+        syncSceneEducationButton()
+    }
+    private fun loadSceneEducation(scene:SceneEntry,tourId:Int){
+        clearSceneEducation()
+        if(tourId<=0||api.offlinePlayback)return
+        val epoch=sceneEducationEpoch
+        val group=groupId
+        val sceneId=scene.id
+        thread(name="MiniVR-scene-education"){
+            val result=runCatching{student.educationItems(group,tourId)}
+            runOnUiThread{
+                if(epoch!=sceneEducationEpoch||groupId!=group||tour?.id!=tourId||current?.id!=sceneId)return@runOnUiThread
+                val payload=result.getOrNull()
+                if(payload==null){syncSceneEducationButton();return@runOnUiThread}
+                val lesson=payload.optString("lesson")
+                if(group>0&&lesson.isBlank())return@runOnUiThread
+                val raw=payload.optJSONArray("items")
+                sceneEducationItems=(0 until (raw?.length()?:0)).mapNotNull{raw?.optJSONObject(it)}
+                    .filter{it.optInt("scene_id")==sceneId&&it.optString("kind") in listOf("find","quiz","label")}
+                sceneEducationLesson=lesson
+                sceneEducationTour=tourId
+                sceneEducationScene=sceneId
+                sceneEducationKey="$group:$tourId:$lesson:$sceneId"
+                sceneEducationIndex=0
+                sceneEducationMenuPage=0
+                sceneEducationPoints=0
+                sceneEducationCorrect=0
+                sceneEducationCompleted.clear()
+                syncSceneEducationButton()
+                if(renderer.cardboard&&sceneEducationItems.isNotEmpty()&&sceneEducationShownKey!=sceneEducationKey){
+                    sceneEducationShownKey=sceneEducationKey
+                    showSceneEducationMenu()
+                }
+            }
+        }
+    }
+    private fun showSceneEducationMenu(){
+        if(!renderer.cardboard||sceneEducationItems.isEmpty())return
+        sceneEducationActive=true
+        sceneEducationBusy=false
+        sceneEducationCurrentItem=null
+        val pageSize=5
+        val pages=(sceneEducationItems.size+pageSize-1)/pageSize
+        sceneEducationMenuPage=sceneEducationMenuPage.coerceIn(0,(pages-1).coerceAtLeast(0))
+        val start=sceneEducationMenuPage*pageSize
+        val end=minOf(start+pageSize,sceneEducationItems.size)
+        val options=mutableListOf<String>()
+        val actions=mutableListOf<()->Unit>()
+        for(i in start until end){
+            val item=sceneEducationItems[i]
+            val kind=when(item.optString("kind")){"find"->"◎";"quiz"->"?";else->"ⓘ"}
+            val mark=if(sceneEducationCompleted.contains(item.optInt("id")))" ✓" else ""
+            options.add("$kind ${i+1}. ${item.optString("prompt")}$mark")
+            actions.add{openSceneEducationTask(i)}
+        }
+        if(sceneEducationMenuPage>0){options.add("← Назад");actions.add{sceneEducationMenuPage--;showSceneEducationMenu()}}
+        if(end<sceneEducationItems.size){options.add("Далее →");actions.add{sceneEducationMenuPage++;showSceneEducationMenu()}}
+        options.add("Закрыть")
+        actions.add{dismissSceneEducation()}
+        setSceneEducationPage(NativeEducationRenderer.Page(
+            title="Учебные задания",
+            options=options,
+            subtitle="Заданий: ${sceneEducationItems.size} · Страница ${sceneEducationMenuPage+1}/$pages · Баллы: $sceneEducationPoints",
+            select={choice->runOnUiThread{if(sceneEducationActive)actions.getOrNull(choice)?.invoke()}}
+        ))
+    }
+    private fun openSceneEducationTask(index:Int){
+        if(index !in sceneEducationItems.indices||!renderer.cardboard)return
+        sceneEducationActive=true
+        sceneEducationBusy=false
+        sceneEducationIndex=index
+        val item=sceneEducationItems[index]
+        sceneEducationCurrentItem=item
+        val voice=item.optString("audio").takeIf{it.isNotBlank()&&it!="null"}
+        if(voice!=null)audio.playPoint(voice)
+        val replay:(()->Unit)?=if(voice==null)null else {runOnUiThread{if(sceneEducationActive)audio.playPoint(voice)}}
+        val prompt=item.optString("prompt")
+        when(item.optString("kind")){
+            "find"->setSceneEducationPage(NativeEducationRenderer.Page(
+                title=prompt,
+                options=listOf("Начать поиск","Назад к заданиям"),
+                subtitle="Прочитайте задание, затем найдите объект в панораме.",
+                select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)startSceneFind(item)else showSceneEducationMenu()}}},
+                replay=replay
+            ))
+            "quiz"->{
+                val values=item.optJSONArray("options")
+                val choices=(0 until (values?.length()?:0)).map{values?.optString(it).orEmpty()}
+                if(choices.size !in 2..8){showSceneEducationMenu();return}
+                setSceneEducationPage(NativeEducationRenderer.Page(
+                    title="Вопрос ${index+1} из ${sceneEducationItems.size}\n\n$prompt",
+                    options=choices,
+                    subtitle="Удерживайте взгляд на выбранном ответе 2 секунды.",
+                    select={answer->runOnUiThread{submitSceneQuiz(item,answer)}},
+                    replay=replay
+                ))
+            }
+            else->{
+                val description=item.optString("description").takeIf{it.isNotBlank()}
+                val title=if(description==null)prompt else "$prompt\n\n$description"
+                setSceneEducationPage(NativeEducationRenderer.Page(
+                    title=title,
+                    options=listOf("Продолжить","Назад к заданиям"),
+                    subtitle="Информационное задание",
+                    select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)advanceSceneEducation()else showSceneEducationMenu()}}},
+                    replay=replay
+                ))
+            }
+        }
+    }
+    private fun startSceneFind(item:JSONObject){
+        if(!renderer.cardboard||!sceneEducationActive)return
+        sceneEducationBusy=false
+        val voice=item.optString("audio").takeIf{it.isNotBlank()&&it!="null"}
+        val replay:(()->Unit)?=if(voice==null)null else {runOnUiThread{if(sceneEducationActive)audio.playPoint(voice)}}
+        setSceneEducationPage(NativeEducationRenderer.Page(
+            title=item.optString("prompt"),
+            subtitle="Наведите прицел на объект и удерживайте взгляд 2 секунды.",
+            replay=replay,
+            overlay=true,
+            gaze={yaw,pitch->runOnUiThread{submitSceneFind(item,yaw,pitch)}}
+        ))
+    }
+    private fun submitSceneFind(item:JSONObject,yaw:Float,pitch:Float){
+        if(sceneEducationBusy||!sceneEducationActive)return
+        val epoch=sceneEducationEpoch
+        val group=groupId
+        val tourId=sceneEducationTour
+        val sceneId=sceneEducationScene
+        val lesson=sceneEducationLesson
+        sceneEducationBusy=true
+        setSceneEducationPage(NativeEducationRenderer.Page("Проверяем попадание…",subtitle="Сохраняем результат задания"))
+        val requestToken=sceneEducationViewToken
+        thread(name="MiniVR-find-answer"){
+            val response=runCatching{student.educationFindAnswer(group,tourId,lesson,item.optInt("id"),yaw,pitch)}
+            runOnUiThread{
+                if(!sceneEducationValid(epoch,group,tourId,sceneId,lesson)||requestToken!=sceneEducationViewToken)return@runOnUiThread
+                sceneEducationBusy=false
+                val data=response.getOrNull()
+                if(data==null){
+                    setSceneEducationPage(NativeEducationRenderer.Page(
+                        "Не удалось проверить ответ",
+                        options=listOf("Повторить поиск","К заданиям"),
+                        subtitle=response.exceptionOrNull()?.message?:"Проверьте соединение с сервером.",
+                        color=0xffffcc66.toInt(),
+                        select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)startSceneFind(item)else showSceneEducationMenu()}}}
+                    ))
+                    return@runOnUiThread
+                }
+                if(data.optBoolean("correct")){
+                    val itemId=item.optInt("id")
+                    if(sceneEducationCompleted.add(itemId)){
+                        sceneEducationCorrect++
+                        sceneEducationPoints+=data.optInt("points")
+                    }
+                    setSceneEducationPage(NativeEducationRenderer.Page(
+                        "Правильно!",
+                        subtitle="+${data.optInt("points")} балл. Всего: $sceneEducationPoints · Верно: $sceneEducationCorrect",
+                        color=0xff65ebbb.toInt(),
+                        progress=1f
+                    ))
+                    val feedbackToken=sceneEducationViewToken
+                    ui.postDelayed({if(sceneEducationValid(epoch,group,tourId,sceneId,lesson)&&sceneEducationViewToken==feedbackToken)advanceSceneEducation()},1400)
+                }else{
+                    setSceneEducationPage(NativeEducationRenderer.Page(
+                        "Попробуй ещё",
+                        subtitle="Объект не попал в отмеченную область. Наведите прицел точнее.",
+                        color=0xffffcc77.toInt()
+                    ))
+                    val feedbackToken=sceneEducationViewToken
+                    ui.postDelayed({if(sceneEducationValid(epoch,group,tourId,sceneId,lesson)&&sceneEducationViewToken==feedbackToken)startSceneFind(item)},1400)
+                }
+            }
+        }
+    }
+    private fun submitSceneQuiz(item:JSONObject,answer:Int){
+        if(sceneEducationBusy||!sceneEducationActive)return
+        val epoch=sceneEducationEpoch
+        val group=groupId
+        val tourId=sceneEducationTour
+        val sceneId=sceneEducationScene
+        val lesson=sceneEducationLesson
+        sceneEducationBusy=true
+        audio.playPoint(null)
+        setSceneEducationPage(NativeEducationRenderer.Page("Проверяем ответ…",subtitle="Сохраняем результат задания"))
+        val requestToken=sceneEducationViewToken
+        thread(name="MiniVR-quiz-answer"){
+            val response=runCatching{student.educationAnswer(group,tourId,lesson,item.optInt("id"),answer)}
+            runOnUiThread{
+                if(!sceneEducationValid(epoch,group,tourId,sceneId,lesson)||requestToken!=sceneEducationViewToken)return@runOnUiThread
+                sceneEducationBusy=false
+                val data=response.getOrNull()
+                if(data==null){
+                    setSceneEducationPage(NativeEducationRenderer.Page(
+                        "Не удалось проверить ответ",
+                        options=listOf("Повторить","К заданиям"),
+                        subtitle=response.exceptionOrNull()?.message?:"Проверьте соединение с сервером.",
+                        color=0xffffcc66.toInt(),
+                        select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)openSceneEducationTask(sceneEducationIndex)else showSceneEducationMenu()}}}
+                    ))
+                    return@runOnUiThread
+                }
+                if(data.optBoolean("correct")){
+                    if(sceneEducationCompleted.add(item.optInt("id"))){
+                        sceneEducationCorrect++
+                        sceneEducationPoints+=data.optInt("points")
+                    }
+                    setSceneEducationPage(NativeEducationRenderer.Page(
+                        "Правильно!",
+                        subtitle="+${data.optInt("points")} балл. Всего: $sceneEducationPoints · Верно: $sceneEducationCorrect",
+                        color=0xff65ebbb.toInt(),
+                        progress=1f
+                    ))
+                    val feedbackToken=sceneEducationViewToken
+                    ui.postDelayed({if(sceneEducationValid(epoch,group,tourId,sceneId,lesson)&&sceneEducationViewToken==feedbackToken)advanceSceneEducation()},1400)
+                }else{
+                    setSceneEducationPage(NativeEducationRenderer.Page(
+                        "Попробуй ещё",
+                        subtitle="Выберите правильный ответ. Попытка сохранена.",
+                        color=0xffffcc77.toInt()
+                    ))
+                    val feedbackToken=sceneEducationViewToken
+                    ui.postDelayed({if(sceneEducationValid(epoch,group,tourId,sceneId,lesson)&&sceneEducationViewToken==feedbackToken)openSceneEducationTask(sceneEducationIndex)},1400)
+                }
+            }
+        }
+    }
+    private fun advanceSceneEducation(){
+        if(!sceneEducationActive)return
+        val next=sceneEducationIndex+1
+        if(next>=sceneEducationItems.size){
+            sceneEducationCurrentItem=null
+            setSceneEducationPage(NativeEducationRenderer.Page(
+                "Задания завершены!",
+                options=listOf("К заданиям","Закрыть"),
+                subtitle="Правильных: $sceneEducationCorrect · Набрано баллов: $sceneEducationPoints",
+                color=0xff65ebbb.toInt(),
+                select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)showSceneEducationMenu()else dismissSceneEducation()}}}
+            ))
+        }else openSceneEducationTask(next)
+    }
+
     private fun clearEducation(){
+        clearSceneEducation()
         educationRun++;educationKey=""
         educationDialog?.dismiss();educationDialog=null
         audio.playPoint(null)
@@ -597,6 +911,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun runEducationTest(tourId:Int,group:Int,lesson:String,key:String){
         if(educationKey==key)return
+        clearSceneEducation()
         educationKey=key
         autoplay=false;ui.removeCallbacks(nextScene)
         val run=++educationRun
@@ -783,6 +1098,7 @@ class MainActivity : Activity(), SensorEventListener {
         val s=data.optJSONObject("state")
         if(s!=null&&s.optString("status") in listOf("ready","running","paused"))prepareTour(s.optInt("tour"),s.optString("lesson"),s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0)
         if(s==null||s.optString("status") !in listOf("running","paused")){
+            clearSceneEducation()
             if(requestedScene!=0||classroomLoading){generation.incrementAndGet();classroomLoading=false;requestedScene=0;rotationReady=false;audio.stop();music.stop();tileStreamer?.stop();tileStreamer=null;renderer.classroomInk.setStrokes(null)}
             lessonState=s;stopVoice(true);cardboardRequested=null;lessonKey="";loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature=""
             if(s?.optString("status")=="finished"&&s.optBoolean("has_final_quiz",true)&&(s.optString("test_mode","auto")!="manual"||s.optBoolean("quiz_started")))finishEducation(s) else if(educationKey.isNotEmpty())clearEducation()
@@ -1026,6 +1342,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun displayScene(scene: SceneEntry, token: Int = generation.incrementAndGet()) {
+        clearSceneEducation()
         ui.removeCallbacks(nextScene)
         tileStreamer?.stop()
         tileStreamer = null
@@ -1092,6 +1409,7 @@ class MainActivity : Activity(), SensorEventListener {
                     audio.enterScene(scene.audio)
                     narrationPaused = false
                     if(groupId!=0){overlay.hotspots=emptyList();applyClassroomSettings()}
+                    loadSceneEducation(scene,tour?.id?:0)
                     val trackId = scene.effects.optInt("musicTrackId", 0)
                     if (trackId > 0) music.selectTrack(trackId)
                     updateMusicButton()
@@ -1563,6 +1881,7 @@ class MainActivity : Activity(), SensorEventListener {
         interfaceToggle.visibility=if(classroom||vr)View.GONE else View.VISIBLE
         interfaceToggle.text=if(interfaceHidden)"☰" else "−"
         interfaceToggle.contentDescription=if(interfaceHidden)"Показать интерфейс" else "Скрыть интерфейс"
+        syncSceneEducationButton()
     }
 
     private fun setCardboard(active: Boolean) {
@@ -1592,11 +1911,14 @@ class MainActivity : Activity(), SensorEventListener {
             else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         syncViewerInterface()
         if (active && !gyro) setGyro(true)
+        if(active&&sceneEducationItems.isNotEmpty()&&sceneEducationShownKey!=sceneEducationKey){sceneEducationShownKey=sceneEducationKey;showSceneEducationMenu()}
+        syncSceneEducationButton()
         overlay.visibility=if(active) View.GONE else View.VISIBLE
         overlay.invalidate()
         // If the user leaves Cardboard during a quiz, continue the same test
         // in the native touch UI instead of leaving an invisible OpenGL page.
-        if(!active&&renderer.education.page!=null){
+        if(!active&&sceneEducationActive&&educationKey.isEmpty())dismissSceneEducation()
+        if(!active&&renderer.education.page!=null&&educationKey.isNotEmpty()){
             val standalone=groupId==0
             val state=lessonState
             clearEducation()
@@ -1696,6 +2018,7 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     override fun onPause() {
         foreground=false;ui.removeCallbacks(classroomPoll);stopVoice(false)
+        renderer.education.resetDwell()
         ui.removeCallbacks(nextScene)
         ui.removeCallbacks(rotationTick)
         touchingPanorama = false
