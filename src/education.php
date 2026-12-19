@@ -31,6 +31,11 @@ function eduNumber($v,float $min,float $max):float{if(!is_numeric($v)||!is_finit
 function eduBody(array $in,string $kind):array{
  $prompt=trim((string)($in['prompt']??''));if($prompt===''||strlen($prompt)>2000)throw new InvalidArgumentException('Введите текст задания (до 2000 байт).');
  $b=['prompt'=>$prompt,'description'=>substr((string)($in['description']??''),0,4000),'points'=>(int)eduNumber($in['points']??1,1,100)];
+ $audio=trim((string)($in['audio']??''));
+ if($audio!==''){
+  if(!preg_match('~^/uploads/education-audio/[a-f0-9]{32}\\.(?:mp3|ogg|wav|m4a)$~D',$audio))throw new InvalidArgumentException('Загрузите аудио через поле задания.');
+  $b['audio']=$audio;
+ }
  if($kind==='quiz'){
   $options=$in['options']??[];if(!is_array($options)||count($options)<2||count($options)>8)throw new InvalidArgumentException('Введите 2–8 вариантов.');
   $b['options']=array_map(static function($x){$x=trim((string)$x);if($x===''||strlen($x)>500)throw new InvalidArgumentException('Неверный вариант.');return $x;},array_values($options));

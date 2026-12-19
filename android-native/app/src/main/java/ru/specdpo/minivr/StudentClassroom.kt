@@ -86,6 +86,7 @@ class StudentSession(baseUrl: String, private val context:Context) {
     fun poll(group:Int)=json("api/group-lesson.php?group=$group")
     fun educationItems(group:Int,tour:Int)=json("api/education.php?action=items&group=$group&tour=$tour")
     fun educationAnswer(group:Int,tour:Int,lesson:String,item:Int,answer:Int)=json("api/education.php?action=answer&group=$group&tour=$tour",JSONObject().put("lesson",lesson).put("item",item).put("answer",answer))
+    fun educationFindAnswer(group:Int,tour:Int,lesson:String,item:Int,yaw:Float,pitch:Float)=json("api/education.php?action=answer&group=$group&tour=$tour",JSONObject().put("lesson",lesson).put("item",item).put("yaw",yaw.toDouble()).put("pitch",pitch.toDouble()))
     fun logout(){try{json("api/student.php?action=logout",JSONObject())}finally{forget()}}
     fun downloadVoice(group:Int,id:Long,dir:File):File {
         val c=connect("api/classroom-voice.php?group=$group&id=$id")
