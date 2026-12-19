@@ -139,11 +139,11 @@ $tours=$db->query("SELECT t.*,c.title AS category_title FROM tours t LEFT JOIN t
 <?php else:?><div class="builder-head"><a href="/admin/tours.php">← Все экскурсии</a><span><?=count($scenes)?> сцен</span></div>
 <nav class="tour-builder-tabs" aria-label="Разделы конструктора">
 <a class="<?= $tab==='builder'?'active':''?>" href="?edit=<?=$edit?>&amp;tab=builder">Конструктор</a>
-<a class="<?= $tab==='testing'?'active':''?>" href="?edit=<?=$edit?>&amp;tab=testing">Тестирование <span><?=count($eduItems)?></span></a>
+<a class="<?= $tab==='testing'?'active':''?>" href="?edit=<?=$edit?>&amp;tab=testing">Итоговый тест <span><?=count($eduItems)?></span></a>
 </nav>
 <?php if($tab==='testing'):?>
 <section class="editor tour-testing" id="tour-testing">
- <div class="tour-testing-heading"><div><small>ОБУЧЕНИЕ / ИТОГОВАЯ ПРОВЕРКА</small><h2>Тестирование экскурсии</h2><p>Вопросы этой вкладки будут показаны после завершения экскурсии.</p></div><strong><?=count($eduItems)?> вопросов</strong></div>
+ <div class="tour-testing-heading"><div><small>ЭКСКУРСИЯ / ФИНАЛЬНАЯ ПРОВЕРКА</small><h2>Итоговый тест</h2><p>Вопросы открываются после завершения экскурсии. Поиск объектов и информационные метки настраиваются отдельно.</p></div><strong><?=count($eduItems)?> вопросов</strong></div>\n <p><a class="btn" href="/admin/education.php?tour=<?=$edit?>">◎ Настроить задания непосредственно в панорамах</a></p>
  <?php if(!empty($educationError)):?><p role="alert" class="tour-builder-error"><?=htmlspecialchars($educationError,ENT_QUOTES,'UTF-8')?></p><?php endif;?>
  <?php if(isset($_GET['settings_saved'])):?><p role="status">Настройки запуска сохранены.</p><?php endif;?><?php if(isset($_GET['question_added'])):?><p role="status">Вопрос добавлен.</p><?php endif;?>
  <form method="post" class="editor tour-test-mode">
