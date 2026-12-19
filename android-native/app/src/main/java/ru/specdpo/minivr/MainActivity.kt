@@ -572,7 +572,74 @@ class MainActivity : Activity(), SensorEventListener {
             runOnUiThread{if(groupId==id){music.setTracks(tracks);current?.effects?.optInt("musicTrackId",0)?.let{music.selectTrack(it)};updateMusicButton()}}
         }
     }
+    private var educationKey=""
+    private var educationRun=0
+    private fun clearEducation(){
+        educationRun++;educationKey="";renderer.education.page=null
+    }
+    private fun finishEducation(s:JSONObject){
+        if(!renderer.cardboard)return
+        val group=groupId;val tourId=s.optInt("tour");val lesson=s.optString("lesson")
+        if(group==0||tourId==0||lesson.isEmpty())return
+        val key="$group:$tourId:$lesson"
+        if(educationKey==key)return
+        educationKey=key
+        val run=++educationRun
+        fun valid()=run==educationRun&&groupId==group
+        val menu=renderer.education
+        menu.page=NativeEducationRenderer.Page("Загрузка итогового теста…")
+        thread(name="MiniVR-education"){
+            val result=runCatching{student.educationItems(group,tourId)}
+            runOnUiThread{
+                if(!valid())return@runOnUiThread
+                val items=result.getOrNull()?.optJSONArray("items")
+                if(items==null){
+                    menu.page=NativeEducationRenderer.Page("Тест недоступен")
+                    ui.postDelayed({if(valid())menu.page=null},3000)
+                    return@runOnUiThread
+                }
+                val questions=(0 until items.length()).mapNotNull{items.optJSONObject(it)}
+                    .filter{it.optInt("scene_id")==0&&it.optString("kind")=="quiz"&&(it.optJSONArray("options")?.length()?:0) in 2..8}
+                if(questions.isEmpty()){menu.page=null;return@runOnUiThread}
+                var correct=0;var points=0;var failed=0
+                fun show(i:Int){
+                    if(!valid())return
+                    if(i>=questions.size){
+                        menu.page=NativeEducationRenderer.Page("Итог: $correct из ${questions.size}. Баллы: $points. Не отправлено: $failed")
+                        ui.postDelayed({if(valid())menu.page=null},5000)
+                        return
+                    }
+                    val q=questions[i];val options=q.getJSONArray("options")
+                    menu.page=NativeEducationRenderer.Page("${i+1}/${questions.size}. "+q.optString("prompt"),
+                        (0 until options.length()).map{options.optString(it)},select={answer->
+                        runOnUiThread{
+                            if(valid()){
+                                menu.page=NativeEducationRenderer.Page("Проверка ответа…")
+                                thread(name="MiniVR-education-answer"){
+                                    val response=runCatching{student.educationAnswer(group,tourId,lesson,q.optInt("id"),answer)}
+                                    runOnUiThread{
+                                        if(valid()){
+                                            val data=response.getOrNull()
+                                            val ok=data?.optBoolean("correct")==true
+                                            if(ok)correct++
+                                            if(data==null)failed++ else points+=data.optInt("points")
+                                            menu.page=NativeEducationRenderer.Page(if(data==null)"Ответ не отправлен" else if(ok)"Правильно" else "Неправильно",
+                                                color=if(data==null)0xffffcc66.toInt() else if(ok)0xff65ebbb.toInt() else 0xffff7777.toInt())
+                                            ui.postDelayed({show(i+1)},1500)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    })
+                }
+                show(0)
+            }
+        }
+    }
     private fun leaveClassroom(){
+        clearEducation()
+
         api.offlinePlayback=false
         prefetchEpoch.incrementAndGet();prefetchKey="";preparedTour=null;api.pinMedia(emptyList())
         groupEpoch++;groupId=0;renderer.classroomWaiting=false;pollBusy=false;ui.removeCallbacks(classroomPoll);generation.incrementAndGet()
@@ -589,11 +656,13 @@ class MainActivity : Activity(), SensorEventListener {
         if(s==null||s.optString("status") !in listOf("running","paused")){
             if(requestedScene!=0||classroomLoading){generation.incrementAndGet();classroomLoading=false;requestedScene=0;rotationReady=false;audio.stop();music.stop();tileStreamer?.stop();tileStreamer=null;renderer.classroomInk.setStrokes(null)}
             lessonState=s;stopVoice(true);cardboardRequested=null;lessonKey="";loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature=""
+            if(s?.optString("status")=="finished")finishEducation(s) else if(educationKey.isNotEmpty())clearEducation()
             // Show a stereo clock while waiting for the next lesson.
             renderer.classroomWaiting=true
             classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE;classroomLabel.text=if(s?.optString("status")=="finished")"Экскурсия завершена" else "Ожидание начала экскурсии…"
             return
         }
+        if(educationKey.isNotEmpty())clearEducation()
         lessonState=s
         val key=s.optString("lesson")+":"+s.optInt("tour")
         if(key!=lessonKey){lessonKey=key;cardboardRequested=null;requestedScene=0;loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature="";stopVoice(true);generation.incrementAndGet();classroomLoading=false}
