@@ -77,6 +77,6 @@ function eduPolygonContains(array $points,float $yaw,float $pitch):bool{
  return $inside;
 }
 function eduReport(PDO $db,int $group=0,int $student=0):array{
- $where=[];$args=[];if($group){$where[]='a.group_id=?';$args[]=$group;}if($student){$where[]='a.student_id=?';$args[]=$student;}
+ $where=['a.group_id > 0'];$args=[];if($group){$where[]='a.group_id=?';$args[]=$group;}if($student){$where[]='a.student_id=?';$args[]=$student;}
  return groupQuery($db,'SELECT u.display_name,t.title,a.student_id,a.tour_id,a.group_id,a.lesson,SUM(a.attempts) attempts,SUM(a.correct) correct,SUM(a.points) points,MIN(a.first_at) first_at,MAX(a.last_at) last_at FROM (SELECT student_id,tour_id,group_id,lesson,item_id,COUNT(*) attempts,MAX(correct) correct,MAX(points) points,MIN(created_at) first_at,MAX(created_at) last_at FROM edu_attempts GROUP BY student_id,tour_id,group_id,lesson,item_id) a JOIN users u ON u.id=a.student_id JOIN tours t ON t.id=a.tour_id'.($where?' WHERE '.implode(' AND ',$where):'').' GROUP BY u.display_name,t.title,a.student_id,a.tour_id,a.group_id,a.lesson ORDER BY last_at DESC',$args)->fetchAll(PDO::FETCH_ASSOC);
 }
