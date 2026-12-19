@@ -35,7 +35,7 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode}
  }
  button.onclick=showList;
  async function refresh(){const current=Number(root.dataset.scene),seq=++revision;active=null;banner.hidden=true;if(panel.open)panel.close();clear();button.hidden=true;items=[];loadedScene=current;
-  try{const r=await fetch(endpoint,{cache:'no-store'});if(!r.ok)return;const next=await r.json();if(seq!==revision)return;data=next;items=data.items.filter(x=>x.scene_id===current||x.scene_id===0&&current===0);button.hidden=!items.length;labels()}catch{}
+  try{const r=await fetch(endpoint,{cache:'no-store'});if(!r.ok)return;const next=await r.json();if(seq!==revision)return;data=next;items=data.items.filter(x=>x.scene_id===current||x.scene_id===0&&(!group&&current===Number(JSON.parse(document.querySelector('#tour-data')?.textContent||'{}').scenes?.at(-1)?.id)));button.hidden=!items.length;labels()}catch{}
  }
  refresh();
  return {refresh,update(){if(Number(root.dataset.scene)!==loadedScene)refresh();}};
