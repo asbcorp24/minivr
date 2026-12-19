@@ -18,7 +18,7 @@ internal class NativeEducationRenderer {
     private var program=0
     private var texture=0
     private var second=-1L
-    data class Page(val title:String,val options:List<String> = emptyList(),val color:Int=0xffedf8ff.toInt(),val select:((Int)->Unit)?=null,val subtitle:String="",val progress:Float=-1f)
+    data class Page(val title:String,val options:List<String> = emptyList(),val color:Int=0xffedf8ff.toInt(),val select:((Int)->Unit)?=null,val subtitle:String="",val progress:Float=-1f,val replay:(()->Unit)?=null)
     @Volatile var page:Page?=null
     private var previous:Page?=null
     private var originYaw=0f;private var originPitch=0f
@@ -53,13 +53,17 @@ internal class NativeEducationRenderer {
         val dx=((yaw-originYaw+540f)%360f)-180f
         cursorX=(512f+dx*23f).coerceIn(0f,1024f)
         cursorY=(256f-(pitch-originPitch)*23f).coerceIn(0f,512f)
-        val hit=p.options.indices.firstOrNull { i ->
+        val replayHit=p.replay!=null&&cursorX in 800f..984f&&cursorY in 116f..152f
+        val hit=if(replayHit)-2 else p.options.indices.firstOrNull { i ->
             val x=if(i%2==0) 24f else 524f;val y=174f+(i/2)*76f
             cursorX in x..(x+476f)&&cursorY in y..(y+64f)
         }?:-1
-        if(hit!=focus){focus=hit;since=now}
-        progress=if(hit>=0&&!fired) ((now-since)/2000f).coerceIn(0f,1f) else 0f
-        if(hit>=0&&progress>=1f&&!fired){fired=true;p.select?.invoke(hit)}
+        if(hit!=focus){focus=hit;since=now;fired=false}
+        progress=if(hit!=-1&&!fired) ((now-since)/2000f).coerceIn(0f,1f) else 0f
+        if(hit!=-1&&progress>=1f&&!fired){
+            fired=true
+            if(hit==-2)p.replay?.invoke() else p.select?.invoke(hit)
+        }
         if(now/50==second)return
         second=now/50
         val bitmap=Bitmap.createBitmap(1024,512,Bitmap.Config.ARGB_8888)
@@ -73,7 +77,13 @@ internal class NativeEducationRenderer {
             c.save();c.translate(x-w/2,y+(h-layout.height)/2);layout.draw(c);c.restore()
         }
         label(p.title,512f,10f,970f,104f,30f,p.color)
-        if(p.subtitle.isNotBlank())label(p.subtitle,512f,116f,960f,35f,18f,0xffa8c5d5.toInt())
+        if(p.subtitle.isNotBlank())label(p.subtitle,480f,116f,760f,35f,18f,0xffa8c5d5.toInt())
+        if(p.replay!=null){
+            paint.color=if(focus==-2)0xff286c83.toInt() else 0xff183c50.toInt()
+            c.drawRoundRect(800f,116f,984f,152f,8f,8f,paint)
+            if(focus==-2){paint.color=0xff50eaff.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=2f;c.drawRoundRect(801f,117f,983f,151f,8f,8f,paint);paint.style=Paint.Style.FILL}
+            label("Повторить аудио",892f,117f,176f,34f,15f,0xffffffff.toInt())
+        }
         if(p.progress>=0f){
             paint.color=0xff244253.toInt();c.drawRoundRect(40f,157f,984f,164f,4f,4f,paint)
             paint.color=0xff50eaff.toInt();c.drawRoundRect(40f,157f,40f+944f*p.progress.coerceIn(0f,1f),164f,4f,4f,paint)
