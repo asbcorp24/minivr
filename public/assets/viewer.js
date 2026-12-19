@@ -1,4 +1,4 @@
-import {createEducationPlayer} from '/assets/education-player.js?v=1';
+import {createEducationPlayer} from '/assets/education-player.js?v=2';
 import {createClassroomInk} from '/assets/classroom-ink.js?v=2';
 import {imageQualityPolicy,configurePhotoTexture,installSharedPhoto} from '/assets/image-quality.js?v=1';
 import {layerOwners,fillLayer,cleanBackdrop} from '/assets/depth-occlusion-fill.js?v=1';
@@ -1873,7 +1873,7 @@ try{sessionStorage.removeItem(cardboardRestoreKey)}catch{}
 window.addEventListener('pagehide',()=>{panoramaObjectSystem?.dispose();bloomPipeline?.dispose();},{once:true});
 const educationPlayer=createEducationPlayer({THREE,scene,camera,renderer,root,getMode:getViewerMode});
 renderer.setAnimationLoop((time)=>{
- educationPlayer.update();
+
  const trackTime=classroomTarget||classroomInkActive?null:narration.sceneTime();
  if(trackTime!==null&&trackFrames.length&&getViewerMode()===ViewerMode.DESKTOP&&!orientation&&!guidedTarget){
   const frame=sampleCamera(trackFrames,trackTime,trackInitial);
@@ -2036,7 +2036,9 @@ renderer.setAnimationLoop((time)=>{
     }
    }catch(error){console.warn('Classroom XR recenter',error);classroomMotion=null;classroomStamp=classroomTarget.stamp;}
   }
-  syncXREyes();if(isPhoneXR()||classroomHidden){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);}else updateGaze();renderer.render(scene,camera);return}
+  const educationActive=educationPlayer.update();
+  syncXREyes();if(educationActive||isPhoneXR()||classroomHidden){hud.visible=false;cardboardMenu.visible=false;cardboardReticle.visible=false;gazeCursor.visible=false;if(guidedEnabled&&guidedIndex<0&&!tourPaused)guidedShow(0);}else updateGaze();renderer.render(scene,camera);return}
+ educationPlayer.update();
  if(mode===ViewerMode.CARDBOARD){cardboardMenu.visible=false;cardboardReticle.visible=false;hud.visible=false;if(legacyCardboard)legacyVREffect.render(scene,camera);else renderCardboard();return}
  if(bloomStrength>0&&mode===ViewerMode.DESKTOP&&!orientation)bloomPipeline?.render(scene,camera,bloomStrength);else renderer.render(scene,camera);
 });
