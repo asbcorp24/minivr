@@ -8,7 +8,7 @@ try{
  $bearer=str_starts_with(authBearerHeader(),'Bearer ');
  if($method==='POST'){
   if($group&&(!$u||$u['role']!=='student')){http_response_code(401);exit('{"error":"Для итогового теста занятия войдите как учащийся"}');}
-  if($bearer&&(!$u||$u['role']!=='student')){http_response_code(403);exit('{"error":"Недоступно"}');}
+  if($group>0&&$bearer&&(!$u||$u['role']!=='student')){http_response_code(403);exit('{"error":"Недоступно"}');}
   // Standalone public quizzes (group=0) do not mutate user state or write journal rows, so native guest clients need no browser CSRF session. Classroom answers remain protected by student bearer auth.\n  if($group>0&&!$bearer&&!hash_equals(authCsrf(),$_SERVER['HTTP_X_CSRF_TOKEN']??'')){http_response_code(403);exit('{"error":"Неверный токен"}');}
   $raw=file_get_contents('php://input',false,null,0,16385);if(strlen($raw)>16384)throw new InvalidArgumentException('Запрос слишком большой.');
   $in=json_decode($raw,true,512,JSON_THROW_ON_ERROR);if(!is_array($in))throw new InvalidArgumentException('Неверный запрос.');
