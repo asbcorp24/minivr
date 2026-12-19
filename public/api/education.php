@@ -5,14 +5,15 @@ header('Content-Type: application/json; charset=utf-8');header('Cache-Control: p
 try{
  $db=dbConnection();$u=authCurrent($db);$method=$_SERVER['REQUEST_METHOD'];$action=$_GET['action']??'items';
  $tour=(int)($_GET['tour']??0);$group=(int)($_GET['group']??0);
+ $bearer=str_starts_with(authBearerHeader(),'Bearer ');
  if($method==='POST'){
-  if(!$u){http_response_code(401);exit('{"error":"Войдите в систему"}');}
-  if(str_starts_with(authBearerHeader(),'Bearer ')&&$u['role']!=='student'){http_response_code(403);exit('{"error":"Недоступно"}');}
-  if(!str_starts_with(authBearerHeader(),'Bearer ')&&!hash_equals(authCsrf(),$_SERVER['HTTP_X_CSRF_TOKEN']??'')){http_response_code(403);exit('{"error":"Неверный токен"}');}
+  if($group&&(!$u||$u['role']!=='student')){http_response_code(401);exit('{"error":"Для итогового теста занятия войдите как учащийся"}');}
+  if($bearer&&(!$u||$u['role']!=='student')){http_response_code(403);exit('{"error":"Недоступно"}');}
+  if(!$bearer&&!hash_equals(authCsrf(),$_SERVER['HTTP_X_CSRF_TOKEN']??'')){http_response_code(403);exit('{"error":"Неверный токен"}');}
   $raw=file_get_contents('php://input',false,null,0,16385);if(strlen($raw)>16384)throw new InvalidArgumentException('Запрос слишком большой.');
   $in=json_decode($raw,true,512,JSON_THROW_ON_ERROR);if(!is_array($in))throw new InvalidArgumentException('Неверный запрос.');
  }
- $csrf=$u?authCsrf():null;if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+ $csrf=authCsrf();if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
  if(!dbTableExists($db,'edu_items')||!dbTableExists($db,'edu_attempts')||!dbTableExists($db,'edu_gaze')||!dbTableExists($db,'edu_tour_settings'))eduSchema($db);
  $state=null;$now=lessonNow();
  if($group){
@@ -26,14 +27,15 @@ try{
   $items=groupQuery($db,'SELECT e.* FROM edu_items e LEFT JOIN tour_scenes s ON s.id=e.scene_id LEFT JOIN panoramas p ON p.id=s.panorama_id WHERE e.tour_id=? AND (e.scene_id=0 OR (s.tour_id=e.tour_id AND p.published=1)) ORDER BY e.id',[$tour])->fetchAll(PDO::FETCH_ASSOC);
   $out=['items'=>array_map('eduPublic',$items),'csrf'=>$csrf,'student'=>($u['role']??'')==='student','lesson'=>$state['lesson']??''];
  }elseif($action==='answer'&&$method==='POST'){
-  if($u['role']!=='student')throw new RuntimeException('Ответы сохраняются только для учащихся.');
+  if($group&&(!$u||$u['role']!=='student'))throw new RuntimeException('Для итогового теста занятия войдите как учащийся.');
   eduTourAccess($db,$tour);
   $r=groupQuery($db,'SELECT e.* FROM edu_items e LEFT JOIN tour_scenes s ON s.id=e.scene_id LEFT JOIN panoramas p ON p.id=s.panorama_id WHERE e.id=? AND e.tour_id=? AND (e.scene_id=0 OR (s.tour_id=e.tour_id AND p.published=1))',[(int)($in['item']??0),$tour])->fetch(PDO::FETCH_ASSOC);
   if(!$r)throw new RuntimeException('Задание не найдено.');
   if($group&&(!$state||(int)$state['tour']!==$tour||($in['lesson']??'')!==$state['lesson']||((int)$r['scene_id']===0&&($state['status']!=='finished'||(($state['test_mode']??'auto')==='manual'&&empty($state['quiz_started']))))||((int)$r['scene_id']!==0&&(!in_array($state['status'],['running','paused'],true)||(int)$r['scene_id']!==(int)$state['scenes'][$state['index']]['id']))))throw new RuntimeException('Задание больше не активно.');
   $correct=eduScore($r,$in);$b=json_decode($r['body'],true);
   $points=$correct?(int)$b['points']:0;
-  groupQuery($db,'INSERT INTO edu_attempts(item_id,student_id,group_id,tour_id,lesson,correct,points,created_at) VALUES(?,?,?,?,?,?,?,?)',[$r['id'],$u['id'],$group,$tour,$state['lesson']??'',(int)$correct,$points,$now]);
+  // Public standalone quizzes accept guest answers but do not create anonymous journal rows.
+  if($u&&$u['role']==='student')groupQuery($db,'INSERT INTO edu_attempts(item_id,student_id,group_id,tour_id,lesson,correct,points,created_at) VALUES(?,?,?,?,?,?,?,?)',[$r['id'],$u['id'],$group,$tour,$state['lesson']??'',(int)$correct,$points,$now]);
   $out=['correct'=>$correct,'points'=>$points];
  }elseif($action==='report'&&$method==='GET'){
   if(!$u||(!$group&&$u['role']!=='student')||($group&&$u['role']==='student'))throw new RuntimeException('Отчёт недоступен.');

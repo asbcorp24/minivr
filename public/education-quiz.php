@@ -1,9 +1,9 @@
 <?php
 require_once __DIR__.'/../src/education.php';
-$u=authRequire(['student']);$db=db();$tour=(int)($_GET['tour']??0);$group=(int)($_GET['group']??0);
+$group=(int)($_GET['group']??0);$u=$group?authRequire(['student']):authCurrent();$db=db();$tour=(int)($_GET['tour']??0);
 try{eduTourAccess($db,$tour);if($group){lessonAccess($db,$u,$group);$s=lessonRead($db,$group,lessonNow());if(!$s||(int)$s['tour']!==$tour||$s['status']!=='finished')throw new RuntimeException('Итоговый тест доступен после завершения занятия.');}}catch(RuntimeException $e){http_response_code(403);exit(authEscape($e->getMessage()));}
 header('Cache-Control: private, no-store');
-?><!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/assets/admin.css"><title>Итоговый тест</title></head><body><main><h1>Итоговый тест</h1><p><a href="<?=$group?'/classroom.php?group='.$group:'/tour.php?id='.$tour?>">← Назад</a> · <a href="/education-results.php">Мои результаты</a></p><section id="quiz" aria-live="polite">Загрузка…</section></main>
+?><!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/assets/admin.css"><title>Итоговый тест</title></head><body><main><h1>Итоговый тест</h1><p><a href="<?=$group?'/classroom.php?group='.$group:'/tour.php?id='.$tour?>">← Назад</a><?php if($u&&$u['role']==='student'):?> · <a href="/education-results.php">Мои результаты</a><?php elseif(!$group):?> · <span>Можно пройти без входа; результат будет показан только на экране.</span><?php endif;?></p><section id="quiz" aria-live="polite">Загрузка…</section></main>
 <script type="module">
 const endpoint='/api/education.php?tour=<?=$tour?>&group=<?=$group?>',box=document.getElementById('quiz');
 let data,items,index=0,score=0,busy=false;
