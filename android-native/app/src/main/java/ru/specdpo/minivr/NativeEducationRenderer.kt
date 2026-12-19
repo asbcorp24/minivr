@@ -1,0 +1,118 @@
+package ru.specdpo.minivr
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.opengl.GLES20 as G
+import android.opengl.GLUtils
+import android.os.SystemClock
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Independent stereo standby screen; never replaces the loaded panorama texture. */
+internal class NativeEducationRenderer {
+    private var program=0
+    private var texture=0
+    private var second=-1L
+    data class Page(val title:String,val options:List<String> = emptyList(),val color:Int=0xffedf8ff.toInt(),val select:((Int)->Unit)?=null)
+    @Volatile var page:Page?=null
+    private var previous:Page?=null
+    private var originYaw=0f;private var originPitch=0f
+    private var focus=-1;private var since=0L;private var fired=false
+    private var cursorX=512f;private var cursorY=256f;private var progress=0f
+    private val quad=ByteBuffer.allocateDirect(48).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+        put(floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,-1f,1f,1f,-1f,1f,1f));position(0)
+    }
+    fun resetContext(){program=0;texture=0;second=-1L;previous=null}
+    private fun shader(type:Int,source:String):Int {
+        val id=G.glCreateShader(type)
+        G.glShaderSource(id,source);G.glCompileShader(id)
+        val ok=IntArray(1);G.glGetShaderiv(id,G.GL_COMPILE_STATUS,ok,0)
+        if(ok[0]==0){G.glDeleteShader(id);return 0}
+        return id
+    }
+    private fun init():Boolean {
+        if(program!=0)return true
+        val v=shader(G.GL_VERTEX_SHADER,"attribute vec2 position; varying vec2 uv; uniform vec2 size; uniform float angle; uniform float shift; void main(){uv=vec2(position.x*.5+.5,.5-position.y*.5);vec2 p=position*size; p.x*=cos(angle);float z=1.+position.x*sin(angle)*.16;gl_Position=vec4(p.x+shift,p.y,0.,z);}")
+        val f=shader(G.GL_FRAGMENT_SHADER,"precision mediump float;varying vec2 uv;uniform sampler2D image;void main(){gl_FragColor=texture2D(image,uv);}")
+        if(v==0||f==0){if(v!=0)G.glDeleteShader(v);if(f!=0)G.glDeleteShader(f);return false}
+        val p=G.glCreateProgram();G.glAttachShader(p,v);G.glAttachShader(p,f);G.glLinkProgram(p);G.glDeleteShader(v);G.glDeleteShader(f)
+        val ok=IntArray(1);G.glGetProgramiv(p,G.GL_LINK_STATUS,ok,0)
+        if(ok[0]==0){G.glDeleteProgram(p);return false}
+        program=p
+        val ids=IntArray(1);G.glGenTextures(1,ids,0);texture=ids[0]
+        return true
+    }
+    private fun refresh(p:Page,yaw:Float,pitch:Float){
+        val now=SystemClock.uptimeMillis()
+        if(previous!==p){previous=p;originYaw=yaw;originPitch=pitch;focus=-1;fired=false;second=-1}
+        val dx=((yaw-originYaw+540f)%360f)-180f
+        cursorX=(512f+dx*23f).coerceIn(0f,1024f)
+        cursorY=(256f-(pitch-originPitch)*23f).coerceIn(0f,512f)
+        val hit=p.options.indices.firstOrNull { i ->
+            val x=if(i%2==0) 24f else 524f;val y=150f+(i/2)*86f
+            cursorX in x..(x+476f)&&cursorY in y..(y+76f)
+        }?:-1
+        if(hit!=focus){focus=hit;since=now}
+        progress=if(hit>=0&&!fired) ((now-since)/2000f).coerceIn(0f,1f) else 0f
+        if(hit>=0&&progress>=1f&&!fired){fired=true;p.select?.invoke(hit)}
+        if(now/50==second)return
+        second=now/50
+        val bitmap=Bitmap.createBitmap(1024,512,Bitmap.Config.ARGB_8888)
+        val c=Canvas(bitmap);c.drawColor(0xff102435.toInt())
+        val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{ textAlign=Paint.Align.CENTER;typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)}
+        fun label(value:String,x:Float,y:Float,w:Float,h:Float,size:Float,color:Int){
+            val tp=android.text.TextPaint(paint).apply{textSize=size;this.color=color}
+            val layout=android.text.StaticLayout.Builder.obtain(value,0,value.length,tp,w.toInt())
+                .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setMaxLines((h/(size*1.2f)).toInt().coerceAtLeast(1))
+                .setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+            c.save();c.translate(x-w/2,y+(h-layout.height)/2);layout.draw(c);c.restore()
+        }
+        label(p.title,512f,8f,970f,132f,30f,p.color)
+        p.options.forEachIndexed{i,v->
+            val x=if(i%2==0)24f else 524f;val y=150f+(i/2)*86f
+            paint.color=if(i==focus)0xff326780.toInt() else 0xff23465d.toInt()
+            c.drawRoundRect(x,y,x+476f,y+76f,12f,12f,paint)
+            label(v,x+238f,y+2,454f,72f,24f,0xffffffff.toInt())
+        }
+        if(p.options.isNotEmpty()){
+            paint.color=0xffffffff.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=4f
+            c.drawCircle(cursorX,cursorY,15f,paint);paint.color=0xff65ebbb.toInt()
+            c.drawArc(cursorX-20,cursorY-20,cursorX+20,cursorY+20,-90f,360f*progress,false,paint)
+        }
+        G.glActiveTexture(G.GL_TEXTURE0);G.glBindTexture(G.GL_TEXTURE_2D,texture)
+        GLUtils.texImage2D(G.GL_TEXTURE_2D,0,bitmap,0);bitmap.recycle()
+        G.glTexParameteri(G.GL_TEXTURE_2D,G.GL_TEXTURE_MIN_FILTER,G.GL_LINEAR)
+        G.glTexParameteri(G.GL_TEXTURE_2D,G.GL_TEXTURE_MAG_FILTER,G.GL_LINEAR)
+        G.glTexParameteri(G.GL_TEXTURE_2D,G.GL_TEXTURE_WRAP_S,G.GL_CLAMP_TO_EDGE)
+        G.glTexParameteri(G.GL_TEXTURE_2D,G.GL_TEXTURE_WRAP_T,G.GL_CLAMP_TO_EDGE)
+    }
+    fun draw(width:Int,height:Int,yaw:Float,pitch:Float){
+        val p=page?:return
+        if(!init())return
+        refresh(p,yaw,pitch)
+        G.glDisable(G.GL_DEPTH_TEST);G.glDisable(G.GL_BLEND);G.glDisable(G.GL_SCISSOR_TEST)
+        G.glUseProgram(program);G.glActiveTexture(G.GL_TEXTURE0);G.glBindTexture(G.GL_TEXTURE_2D,texture)
+        G.glBindBuffer(G.GL_ARRAY_BUFFER,0)
+        val pos=G.glGetAttribLocation(program,"position");quad.position(0)
+        G.glVertexAttribPointer(pos,2,G.GL_FLOAT,false,0,quad);G.glEnableVertexAttribArray(pos)
+        fun u(n:String)=G.glGetUniformLocation(program,n)
+        G.glUniform1i(u("image"),0)
+        // Slow oscillating 3D turn, never spin the entire field of view.
+        val angle=0f
+        G.glUniform1f(u("angle"),angle)
+        for(eye in 0..1){
+            val x=eye*width/2;val ew=(eye+1)*width/2-x
+            G.glViewport(x,0,ew,height)
+            val sy=minOf(.8f,.9f*ew/height)
+            G.glUniform2f(u("size"),sy*2f*height/ew,sy)
+            G.glUniform1f(u("shift"),if(eye==0).012f else -.012f)
+            G.glDrawArrays(G.GL_TRIANGLES,0,6)
+        }
+        G.glDisableVertexAttribArray(pos)
+    }
+}
