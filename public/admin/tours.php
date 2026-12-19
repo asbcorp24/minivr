@@ -1,4 +1,4 @@
-<?php require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();require_once __DIR__.'/../../src/db.php';require_once __DIR__.'/../../src/upload.php';require_once __DIR__.'/../../src/guided-scene-points.php';require_once __DIR__.'/../../src/tour-builder.php';require_once __DIR__.'/../../src/tour-geo.php';require_once __DIR__.'/../../src/tour-categories.php';if(!($_SESSION['admin']??false)){header('Location:/admin/');exit;}$db=db();tourCategoryEnsureSchema($db);$categories=tourCategoryRows($db,false);$edit=(int)($_GET['edit']??$_POST['tour_id']??0);
+<?php require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();require_once __DIR__.'/../../src/db.php';require_once __DIR__.'/../../src/upload.php';require_once __DIR__.'/../../src/guided-scene-points.php';require_once __DIR__.'/../../src/tour-builder.php';require_once __DIR__.'/../../src/tour-geo.php';require_once __DIR__.'/../../src/tour-categories.php';require_once __DIR__.'/../../src/education.php';if(!($_SESSION['admin']??false)){header('Location:/admin/');exit;}$db=db();eduSchema($db);tourCategoryEnsureSchema($db);$categories=tourCategoryRows($db,false);$edit=(int)($_GET['edit']??$_POST['tour_id']??0);$tab=(string)($_GET['tab']??'builder');if(!in_array($tab,['builder','testing'],true))$tab='builder';
 if(!isset($_SESSION['tour_builder_csrf']))$_SESSION['tour_builder_csrf']=bin2hex(random_bytes(32));
 if($_SERVER['REQUEST_METHOD']==='POST'&&isset($_POST['sync_scene_titles'])){
  header('Content-Type: application/json; charset=utf-8');
@@ -23,6 +23,31 @@ if($_SERVER['REQUEST_METHOD']==='POST'&&isset($_POST['sync_scene_titles'])){
   echo json_encode(['ok'=>false,'error'=>$e instanceof RuntimeException&&!($e instanceof PDOException)?$e->getMessage():'Не удалось синхронизировать названия.'],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
  }
  exit;
+}
+if($_SERVER['REQUEST_METHOD']==='POST'&&isset($_POST['save_edu_settings'])&&$edit){
+ try{
+  if(!hash_equals($_SESSION['tour_builder_csrf'],(string)($_POST['csrf_token']??'')))throw new RuntimeException('Сессия устарела. Обновите страницу.');
+  eduSaveTourLaunchMode($db,$edit,(string)($_POST['launch_mode']??'auto'));
+  header('Location:?edit='.$edit.'&tab=testing&settings_saved=1#tour-testing');exit;
+ }catch(Throwable $error){$educationError=$error->getMessage();}
+}
+if($_SERVER['REQUEST_METHOD']==='POST'&&isset($_POST['add_edu_question'])&&$edit){
+ try{
+  if(!hash_equals($_SESSION['tour_builder_csrf'],(string)($_POST['csrf_token']??'')))throw new RuntimeException('Сессия устарела. Обновите страницу.');
+  $q=$db->prepare('SELECT 1 FROM tours WHERE id=?');$q->execute([$edit]);if(!$q->fetchColumn())throw new RuntimeException('Экскурсия не найдена.');
+  $body=eduQuizBodyFromForm($_POST);
+  $q=$db->prepare("INSERT INTO edu_items(tour_id,scene_id,kind,body) VALUES(?,0,'quiz',?)");
+  $q->execute([$edit,json_encode($body,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]);
+  header('Location:?edit='.$edit.'&tab=testing&question_added=1#edu-question-list');exit;
+ }catch(Throwable $error){$educationError=$error->getMessage();}
+}
+if($_SERVER['REQUEST_METHOD']==='POST'&&isset($_POST['delete_edu_question'])&&$edit){
+ try{
+  if(!hash_equals($_SESSION['tour_builder_csrf'],(string)($_POST['csrf_token']??'')))throw new RuntimeException('Сессия устарела. Обновите страницу.');
+  $q=$db->prepare("DELETE FROM edu_items WHERE id=? AND tour_id=? AND scene_id=0 AND kind='quiz'");
+  $q->execute([(int)$_POST['delete_edu_question'],$edit]);
+  header('Location:?edit='.$edit.'&tab=testing&question_deleted=1#edu-question-list');exit;
+ }catch(Throwable $error){$educationError=$error->getMessage();}
 }
 if($_SERVER['REQUEST_METHOD']==='POST'&&isset($_POST['toggle_publish'])){
  if(!hash_equals($_SESSION['tour_builder_csrf'],(string)($_POST['csrf_token']??''))){http_response_code(403);exit('Неверный защитный токен');}
@@ -64,7 +89,7 @@ $db->commit();header('Location:?edit='.$edit .'&added='.$added.'#tour-add-scene'
 }catch(Throwable $error){if($db->inTransaction())$db->rollBack();$addError=$error->getMessage();}
 }}
 
-$tours=$db->query("SELECT t.*,c.title AS category_title FROM tours t LEFT JOIN tour_categories c ON c.id=t.category_id ORDER BY t.id DESC")->fetchAll();$panos=[];$scenes=[];$tourRow=null;if($edit){$q=$db->prepare("SELECT * FROM tours WHERE id=?");$q->execute([$edit]);$tourRow=$q->fetch();$q=$db->prepare("SELECT s.*,p.image,p.preview,p.title panorama_title,p.projection,p.stereo,(SELECT COUNT(*) FROM hotspots h WHERE h.scene_id=s.id) hotspot_count FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? ORDER BY s.sort_order,s.id");$q->execute([$edit]);$scenes=$q->fetchAll();$q=$db->prepare("SELECT p.* FROM panoramas p WHERE NOT EXISTS (SELECT 1 FROM tour_scenes s WHERE s.tour_id=? AND s.panorama_id=p.id) ORDER BY p.title,p.id");$q->execute([$edit]);$panos=$q->fetchAll();}?>
+$tours=$db->query("SELECT t.*,c.title AS category_title FROM tours t LEFT JOIN tour_categories c ON c.id=t.category_id ORDER BY t.id DESC")->fetchAll();$panos=[];$scenes=[];$tourRow=null;$eduItems=[];$eduLaunchMode='auto';if($edit){$q=$db->prepare("SELECT * FROM tours WHERE id=?");$q->execute([$edit]);$tourRow=$q->fetch();$eduLaunchMode=eduTourLaunchMode($db,$edit);$q=$db->prepare("SELECT * FROM edu_items WHERE tour_id=? AND scene_id=0 AND kind='quiz' ORDER BY id");$q->execute([$edit]);$eduItems=$q->fetchAll(PDO::FETCH_ASSOC);$q=$db->prepare("SELECT s.*,p.image,p.preview,p.title panorama_title,p.projection,p.stereo,(SELECT COUNT(*) FROM hotspots h WHERE h.scene_id=s.id) hotspot_count FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? ORDER BY s.sort_order,s.id");$q->execute([$edit]);$scenes=$q->fetchAll();$q=$db->prepare("SELECT p.* FROM panoramas p WHERE NOT EXISTS (SELECT 1 FROM tour_scenes s WHERE s.tour_id=? AND s.panorama_id=p.id) ORDER BY p.title,p.id");$q->execute([$edit]);$panos=$q->fetchAll();}?>
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/assets/admin.css"><title>Экскурсии</title><?php if($edit):?><link rel="stylesheet" href="/assets/vendor/leaflet/leaflet.css?v=<?=filemtime(__DIR__.'/../assets/vendor/leaflet/leaflet.css')?>"><?php endif;?></head><body><aside><div class="logo">MINI<span>VR</span></div><a href="/admin/">◉ Материалы</a><a class="active">◇ Экскурсии</a><a href="/admin/tour-categories.php">▦ Направления</a><a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a><a href="/admin/quest-depth-editor.php">◈ Quest — редактор глубины</a></aside><main><header><div><small>TOUR BUILDER</small><h1><?=$tourRow?htmlspecialchars($tourRow['title']):'Экскурсии'?></h1></div><?php if($tourRow&&$scenes):?><a class="btn" target="_blank" href="/tour.php?id=<?=$edit?>">▶ ПРОСМОТРЕТЬ</a><?php endif;?></header>
 <section class="editor" style="margin:12px 0;padding:12px">
  <h3>Архив экскурсии ZIP</h3>
@@ -86,7 +111,61 @@ $tours=$db->query("SELECT t.*,c.title AS category_title FROM tours t LEFT JOIN t
 </section>
 <script src="/assets/tour-title-sync.js?v=<?=filemtime(__DIR__.'/../assets/tour-title-sync.js')?>" defer></script>
 <?php if(!$edit):?><div class="tour-admin-grid"><form class="editor" method="post"><input type="hidden" name="create" value="1"><label>Название<input name="title" required></label><label>Slug<input name="slug"></label><label>Направление<select name="category_id"><option value="">Без направления</option><?php foreach($categories as $category):?><option value="<?=(int)$category['id']?>"><?=htmlspecialchars($category['title'],ENT_QUOTES,'UTF-8')?></option><?php endforeach;?></select></label><label>Описание<textarea name="description"></textarea></label><button class="btn">＋ СОЗДАТЬ ЭКСКУРСИЮ</button></form><div class="tour-list"><?php foreach($tours as $t):?><div style="display:flex;align-items:center;gap:10px"><a class="tour-card" href="?edit=<?=$t['id']?>"><small>TOUR #<?=$t['id']?></small><b><?=htmlspecialchars($t['title'])?></b><span>/<?=htmlspecialchars($t['slug'])?> →</span><small><?=htmlspecialchars((string)($t['category_title']??'Без направления'),ENT_QUOTES,'UTF-8')?> · <?=$t['published']?'ОПУБЛИКОВАНА':'СКРЫТА'?></small></a><form method="post"><input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['tour_builder_csrf'],ENT_QUOTES)?>"><button name="toggle_publish" value="<?=(int)$t['id']?>" onclick="return confirm('Изменить видимость экскурсии в каталоге? iframe останутся доступны.')"><?=$t['published']?'УБРАТЬ С ПУБЛИКАЦИИ':'ОПУБЛИКОВАТЬ'?></button></form></div><?php endforeach;?></div></div>
-<?php else:?><div class="builder-head"><a href="/admin/tours.php">← Все экскурсии</a><span><?=count($scenes)?> сцен</span></div><form class="editor tour-settings" method="post" enctype="multipart/form-data"><input type="hidden" name="tour_id" value="<?=$edit?>"><input type="hidden" name="save_tour" value="1"><h3>Настройки экскурсии</h3><div class="form-columns"><label>Название<input name="title" required value="<?=htmlspecialchars($tourRow['title'])?>"></label><label>Slug<input name="slug" required value="<?=htmlspecialchars($tourRow['slug'])?>"></label><label>Направление<select name="category_id"><option value="">Без направления</option><?php foreach($categories as $category):?><option value="<?=(int)$category['id']?>" <?=((int)($tourRow['category_id']??0)===(int)$category['id'])?'selected':''?>><?=htmlspecialchars($category['title'],ENT_QUOTES,'UTF-8')?></option><?php endforeach;?></select></label></div><label>Обложка экскурсии<input type="file" name="cover_file" accept="image/jpeg,image/png,image/webp"><?php if(!empty($tourRow['cover'])):?><small>Текущая: <?=htmlspecialchars($tourRow['cover'])?></small><?php endif;?></label><label>Описание<textarea name="description" rows="3"><?=htmlspecialchars($tourRow['description'])?></textarea></label><div class="form-columns"><label>Стартовая сцена<select name="start_scene_id"><option value="">Первая по порядку</option><?php foreach($scenes as $ss):?><option value="<?=$ss['id']?>" <?=$tourRow['start_scene_id']==$ss['id']?'selected':''?>><?=htmlspecialchars($ss['title']?:$ss['panorama_title'])?></option><?php endforeach;?></select></label><label class="check"><input type="checkbox" name="published" <?=$tourRow['published']?'checked':''?>> Опубликована</label></div><button class="btn">СОХРАНИТЬ НАСТРОЙКИ</button></form><?php if($tourRow&&$scenes):?>
+<?php else:?><div class="builder-head"><a href="/admin/tours.php">← Все экскурсии</a><span><?=count($scenes)?> сцен</span></div>
+<nav class="tour-builder-tabs" aria-label="Разделы конструктора">
+<a class="<?= $tab==='builder'?'active':''?>" href="?edit=<?=$edit?>&amp;tab=builder">Конструктор</a>
+<a class="<?= $tab==='testing'?'active':''?>" href="?edit=<?=$edit?>&amp;tab=testing">Тестирование <span><?=count($eduItems)?></span></a>
+</nav>
+<?php if($tab==='testing'):?>
+<section class="editor tour-testing" id="tour-testing">
+ <div class="tour-testing-heading"><div><small>ОБУЧЕНИЕ / ИТОГОВАЯ ПРОВЕРКА</small><h2>Тестирование экскурсии</h2><p>Вопросы этой вкладки будут показаны после завершения экскурсии.</p></div><strong><?=count($eduItems)?> вопросов</strong></div>
+ <?php if(!empty($educationError)):?><p role="alert" class="tour-builder-error"><?=htmlspecialchars($educationError,ENT_QUOTES,'UTF-8')?></p><?php endif;?>
+ <?php if(isset($_GET['settings_saved'])):?><p role="status">Настройки запуска сохранены.</p><?php endif;?>
+ <form method="post" class="editor tour-test-mode">
+  <input type="hidden" name="tour_id" value="<?=$edit?>"><input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['tour_builder_csrf'],ENT_QUOTES,'UTF-8')?>"><input type="hidden" name="save_edu_settings" value="1">
+  <h3>Запуск итогового теста</h3>
+  <div class="tour-test-mode-options">
+   <label><input type="radio" name="launch_mode" value="auto" <?=$eduLaunchMode==='auto'?'checked':''?>><span><b>Автоматически</b><small>Тест откроется у учащихся сразу после завершения экскурсии.</small></span></label>
+   <label><input type="radio" name="launch_mode" value="manual" <?=$eduLaunchMode==='manual'?'checked':''?>><span><b>Вручную преподавателем</b><small>После экскурсии учащиеся будут ждать. Преподаватель запустит тест кнопкой в панели группы.</small></span></label>
+  </div>
+  <button class="btn" type="submit">СОХРАНИТЬ СПОСОБ ЗАПУСКА</button>
+ </form>
+ <form method="post" class="editor tour-question-form" id="tour-question-form">
+  <input type="hidden" name="tour_id" value="<?=$edit?>"><input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['tour_builder_csrf'],ENT_QUOTES,'UTF-8')?>"><input type="hidden" name="add_edu_question" value="1">
+  <h3>Добавить вопрос</h3>
+  <label>Текст вопроса<input name="prompt" maxlength="500" required placeholder="Например: Какой орган вырабатывает желчь?"></label>
+  <label>Баллы за правильный ответ<input type="number" name="points" value="1" min="1" max="100" required></label>
+  <div id="edu-option-list" class="edu-option-list">
+   <?php foreach(['','','',''] as $i=>$value):?><div class="edu-option-row"><label class="edu-option-text"><span>Вариант <?=($i+1)?></span><input name="options[]" value="<?=htmlspecialchars($value,ENT_QUOTES,'UTF-8')?>" maxlength="500" required placeholder="Текст варианта"></label><label class="edu-correct-check"><input type="checkbox" name="correct[]" value="<?=$i?>"> Правильный</label><button type="button" class="edu-option-remove" aria-label="Удалить вариант" title="Удалить вариант">×</button></div><?php endforeach;?>
+  </div>
+  <div class="edu-option-actions"><button type="button" id="edu-option-add">＋ Добавить вариант</button><small id="edu-option-count">4 из 8 вариантов</small></div>
+  <button class="btn" type="submit">＋ ДОБАВИТЬ ВОПРОС</button>
+  <small>Правильный ответ отмечается галочкой. Для каждого вопроса должен быть отмечен ровно один вариант.</small>
+ </form>
+ <section id="edu-question-list" class="editor">
+  <h3>Вопросы итогового теста</h3>
+  <?php if(!$eduItems):?><p>Пока нет вопросов. Добавьте первый вопрос выше.</p><?php endif;?>
+  <?php foreach($eduItems as $item):$body=json_decode($item['body'],true)?:[];$correct=(int)($body['answer']??-1);?>
+   <article class="edu-question-card"><div><b><?=htmlspecialchars((string)($body['prompt']??'Вопрос'),ENT_QUOTES,'UTF-8')?></b><small><?=count($body['options']??[])?> вариантов · <?= (int)($body['points']??1)?> балл(ов)</small><ol><?php foreach(($body['options']??[]) as $i=>$option):?><li class="<?=$i===$correct?'correct':''?>"><?=htmlspecialchars((string)$option,ENT_QUOTES,'UTF-8')?><?=$i===$correct?' ✓':''?></li><?php endforeach;?></ol></div>
+    <form method="post" onsubmit="return confirm('Удалить этот вопрос?')"><input type="hidden" name="tour_id" value="<?=$edit?>"><input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['tour_builder_csrf'],ENT_QUOTES,'UTF-8')?>"><button class="danger" name="delete_edu_question" value="<?=(int)$item['id']?>">Удалить</button></form>
+   </article>
+  <?php endforeach;?>
+ </section>
+</section>
+<script>
+(()=>{const list=document.getElementById('edu-option-list'),add=document.getElementById('edu-option-add'),count=document.getElementById('edu-option-count'),form=document.getElementById('tour-question-form');if(!list||!add)return;
+ const rows=()=>[...list.querySelectorAll('.edu-option-row')];
+ function refresh(){const all=rows();all.forEach((row,i)=>{row.querySelector('.edu-option-text span').textContent='Вариант '+(i+1);const check=row.querySelector('input[type=checkbox]');check.value=String(i);row.querySelector('.edu-option-remove').disabled=all.length<=2;});count.textContent=all.length+' из 8 вариантов';add.disabled=all.length>=8;}
+ function makeRow(){const row=document.createElement('div');row.className='edu-option-row';const label=document.createElement('label');label.className='edu-option-text';const span=document.createElement('span');span.textContent='Вариант';const input=document.createElement('input');input.name='options[]';input.maxLength=500;input.required=true;input.placeholder='Текст варианта';label.append(span,input);const checkLabel=document.createElement('label');checkLabel.className='edu-correct-check';const check=document.createElement('input');check.type='checkbox';check.name='correct[]';checkLabel.append(check,document.createTextNode(' Правильный'));const remove=document.createElement('button');remove.type='button';remove.className='edu-option-remove';remove.textContent='×';remove.setAttribute('aria-label','Удалить вариант');row.append(label,checkLabel,remove);return row;}
+ add.addEventListener('click',()=>{if(rows().length<8){list.append(makeRow());refresh();}});
+ list.addEventListener('click',e=>{const remove=e.target.closest('.edu-option-remove');if(remove&&rows().length>2){remove.closest('.edu-option-row').remove();refresh();}});
+ list.addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')&&e.target.checked)rows().forEach(row=>{const c=row.querySelector('input[type=checkbox]');if(c!==e.target)c.checked=false;});});
+ form?.addEventListener('submit',e=>{const selected=list.querySelectorAll('input[type=checkbox]:checked').length;if(selected!==1){e.preventDefault();alert('Отметьте галочкой ровно один правильный ответ.');}});
+ refresh();
+})();
+</script>
+<?php else:?>
+<form class="editor tour-settings" method="post" enctype="multipart/form-data"><input type="hidden" name="tour_id" value="<?=$edit?>"><input type="hidden" name="save_tour" value="1"><h3>Настройки экскурсии</h3><div class="form-columns"><label>Название<input name="title" required value="<?=htmlspecialchars($tourRow['title'])?>"></label><label>Slug<input name="slug" required value="<?=htmlspecialchars($tourRow['slug'])?>"></label><label>Направление<select name="category_id"><option value="">Без направления</option><?php foreach($categories as $category):?><option value="<?=(int)$category['id']?>" <?=((int)($tourRow['category_id']??0)===(int)$category['id'])?'selected':''?>><?=htmlspecialchars($category['title'],ENT_QUOTES,'UTF-8')?></option><?php endforeach;?></select></label></div><label>Обложка экскурсии<input type="file" name="cover_file" accept="image/jpeg,image/png,image/webp"><?php if(!empty($tourRow['cover'])):?><small>Текущая: <?=htmlspecialchars($tourRow['cover'])?></small><?php endif;?></label><label>Описание<textarea name="description" rows="3"><?=htmlspecialchars($tourRow['description'])?></textarea></label><div class="form-columns"><label>Стартовая сцена<select name="start_scene_id"><option value="">Первая по порядку</option><?php foreach($scenes as $ss):?><option value="<?=$ss['id']?>" <?=$tourRow['start_scene_id']==$ss['id']?'selected':''?>><?=htmlspecialchars($ss['title']?:$ss['panorama_title'])?></option><?php endforeach;?></select></label><label class="check"><input type="checkbox" name="published" <?=$tourRow['published']?'checked':''?>> Опубликована</label></div><button class="btn">СОХРАНИТЬ НАСТРОЙКИ</button></form><?php if($tourRow&&$scenes):?>
 <section class="editor" style="margin:18px 0;padding:20px;border:1px solid #3a6a7c;border-radius:16px">
 <h3>🔗 Ссылка для мгновенного запуска экскурсии</h3>
 <p style="opacity:.75">Открывает сразу первую выбранную сцену без страницы описания. На ПК просмотр занимает всё окно, а полноэкранный режим браузера включается по нажатию.</p>
@@ -190,7 +269,9 @@ document.getElementById('tour-copy-link')?.addEventListener('click',async()=>{
 <div class="tour-pano-picker" data-pano-picker style="max-height:420px;overflow:auto"><?php foreach($panos as $p):?>
 <label class="tour-pano-option" data-pano-id="<?=(int)$p['id']?>" data-pano-title="<?=htmlspecialchars((string)$p['title'],ENT_QUOTES,'UTF-8')?>" data-pano-date="<?=htmlspecialchars((string)($p['created_at']??''),ENT_QUOTES,'UTF-8')?>" style="cursor:pointer;position:relative"><input type="checkbox" name="panorama_ids[]" value="<?=(int)$p['id']?>" style="position:absolute;top:8px;left:8px;width:20px;height:20px;z-index:1"><img src="<?=htmlspecialchars((string)($p['preview']?:$p['image']),ENT_QUOTES,'UTF-8')?>" alt="" loading="lazy"><span><?=htmlspecialchars((string)$p['title'],ENT_QUOTES,'UTF-8')?></span></label>
 <?php endforeach;?></div><button class="btn" data-pano-add <?=$panos?'':'disabled'?>>＋ ДОБАВИТЬ ВЫБРАННЫЕ</button></form>
-<?php endif;?></main>
+<?php endif;?>
+<?php endif;?>
+</main>
 <?php if($edit):?>
 <section class="tour-geo-picker-overlay" id="tour-geo-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="tour-geo-picker-heading" hidden>
  <div class="tour-geo-picker-panel">
