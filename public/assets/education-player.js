@@ -29,7 +29,7 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode}
  }
  function showList(){stopTaskAudio();if(getMode()!=='desktop'){showVRList();return;}panel.replaceChildren(make('h2','Учебные задания'),btn('Закрыть',()=>panel.close()));for(const item of items){panel.append(btn((item.kind==='label'?'ⓘ ':item.kind==='find'?'◎ ':'? ')+item.prompt,()=>open(item)))}if(!panel.open)panel.showModal()}
  async function answer(item,body){
-  if(busy)return;busy=true;if(vrMode)stereo.show('Проверка ответа…',[],undefined,false);
+  if(busy)return;stopTaskAudio();busy=true;if(vrMode)stereo.show('Проверка ответа…',[],undefined,false);
   try{if(!data?.student&&group)throw Error('Для сохранения результатов занятия войдите как учащийся.');
    const r=await fetch(endpoint+'&action=answer',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':data.csrf},body:JSON.stringify({item:item.id,lesson:data.lesson,...body})});const result=await r.json();if(!r.ok)throw Error(result.error||'Ошибка');
    active=null;banner.hidden=true;labels();if(vrMode){if(finalMode){finalScore+=result.points;finalIndex++;}stereo.show((result.correct?'Верно!':'Неверно')+' · '+result.points+' балл.',[],result.correct?'#17613e':'#792b35',false);feedbackUntil=performance.now()+1500;feedbackNext=finalMode?showFinal:showVRList;return;}panel.replaceChildren(make('h2',result.correct?'Верно!':'Неверно'),make('p','Баллы за попытку: '+result.points),btn('К заданиям',showList),btn('Закрыть',()=>panel.close()));if(!panel.open)panel.showModal();
@@ -41,8 +41,17 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode}
   panel.append(btn('Назад',showList));if(!panel.open)panel.showModal();
  }
  function showVRList(){stopTaskAudio();vrMode=true;active=null;labels();const buttons=items.filter(i=>i.kind!=='label').slice(0,6).map(i=>({text:i.prompt,action:()=>openVR(i)}));if(!group&&data?.items.some(i=>i.scene_id===0&&i.kind==='quiz'))buttons.push({text:'Итоговый тест',action:()=>startFinal('self-'+Date.now())});buttons.push({text:'Закрыть',action:()=>{stereo.hide();vrMode=false;}});stereo.show('Учебные задания',buttons);}
- function openVR(item){vrMode=true;if(item.kind==='find'){active=item;labels();stereo.show(item.prompt,[{text:'Начать поиск',action:()=>{stereo.hide();findStart=performance.now()+1500;}},{text:'Назад',action:showVRList}]);return;}
- stereo.show(item.prompt,item.options.map((text,i)=>({text,action:()=>answer(item,{answer:i})})));
+ function openVR(item){
+  vrMode=true;playTaskAudio(item);
+  if(item.kind==='find'){
+   active=item;labels();
+   const actions=[{text:'Начать поиск',action:()=>{stereo.hide();findStart=performance.now()+1500;}}];
+   if(item.audio)actions.push({text:'Повторить озвучку',action:()=>playTaskAudio(item)});
+   actions.push({text:'Назад',action:showVRList});stereo.show(item.prompt,actions);return;
+  }
+  const actions=item.options.map((text,i)=>({text,action:()=>answer(item,{answer:i})}));
+  if(item.audio)actions.push({text:'Повторить озвучку',action:()=>playTaskAudio(item)});
+  stereo.show(item.prompt,actions);
  }
  const seenVR=new Set();
  let findStart=0,findDirection=null,findSince=0;
