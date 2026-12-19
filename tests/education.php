@@ -14,6 +14,13 @@ $q=['id'=>2,'scene_id'=>0,'kind'=>'quiz','body'=>json_encode(eduBody(['prompt'=>
 check(eduScore($q,['answer'=>1]),'quiz answer');
 check(!eduScore($q,['answer'=>0]),'wrong answer');
 check(!isset(eduPublic($q)['answer']),'answer secrecy');
+$audio='/uploads/education-audio/0123456789abcdef0123456789abcdef.mp3';
+$spoken=eduBody(['prompt'=>'Find the object','yaw'=>12,'pitch'=>4,'radius'=>8,'audio'=>$audio],'find');
+$spokenRow=['id'=>3,'scene_id'=>2,'kind'=>'find','body'=>json_encode($spoken)];
+check(($spokenRow['body']!=='')&&eduPublic($spokenRow)['audio']===$audio,'task audio is exposed to the player');
+$badAudio=false;try{eduBody(['prompt'=>'Find','yaw'=>0,'pitch'=>0,'audio'=>'https://evil.example/sound.mp3'],'find');}catch(InvalidArgumentException $e){$badAudio=true;}
+check($badAudio,'external audio URL is rejected');
+
 $formQuiz=eduQuizBodyFromForm(['prompt'=>'Where is bile produced?','options'=>['Stomach','Liver','Pancreas'],'correct'=>['1'],'points'=>2]);
 check($formQuiz['options']===['Stomach','Liver','Pancreas'],'form options order');
 check($formQuiz['answer']===1,'checkbox maps to answer index');
