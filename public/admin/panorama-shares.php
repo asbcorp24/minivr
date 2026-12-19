@@ -14,11 +14,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if(!is_array($ids))throw new InvalidArgumentException('Выберите панорамы.');
             $hours=filter_var($_POST['expires_hours']??null,FILTER_VALIDATE_INT);
             if($hours===false)throw new InvalidArgumentException('Укажите срок действия ссылки.');
-            $created=panoramaShareCreate($db,$ids,(int)$hours,(int)($user['id']??0)>0?(int)$user['id']:null);
             $host=(string)($_SERVER['HTTP_HOST']??'');
-            if(!preg_match('/^[a-z0-9.-]+(?::[0-9]{1,5})?$/iD',$host))throw new RuntimeException('Не удалось определить адрес сайта.');
+            if(!defined('APP_URL')&&!preg_match('/^[a-z0-9.-]+(?::[0-9]{1,5})?$/iD',$host))throw new RuntimeException('Не удалось определить адрес сайта.');
             $https=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off')||($_SERVER['HTTP_X_FORWARDED_PROTO']??'')==='https';
             $origin=defined('APP_URL')?rtrim((string)APP_URL,'/'):(($https?'https':'http').'://'.$host);
+            $created=panoramaShareCreate($db,$ids,(int)$hours,(int)($user['id']??0)>0?(int)$user['id']:null);
             $_SESSION['panorama_share_flash']=['url'=>$origin.'/panorama-share.php?token='.$created['token'],'expires_at'=>$created['expires_at'],'count'=>$created['count']];
             header('Location:/admin/panorama-shares.php?created=1');exit;
         }
