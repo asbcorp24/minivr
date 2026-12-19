@@ -78,7 +78,7 @@ internal class NativeEducationRenderer {
 
     private fun wrapYaw(value:Float):Float=((value+540f)%360f)-180f
 
-    private fun refresh(p:Page,yaw:Float,pitch:Float){
+    private fun refresh(p:Page,yaw:Float,pitch:Float):Boolean{
         val now=SystemClock.uptimeMillis()
         if(previous!==p){
             previous=p;originYaw=yaw;originPitch=pitch;gazeYaw=yaw;gazePitch=pitch
@@ -112,6 +112,9 @@ internal class NativeEducationRenderer {
             progress=if(hit>=0&&!fired)((now-since)/2000f).coerceIn(0f,1f) else 0f
             if(hit>=0&&progress>=1f&&!fired){fired=true;p.select?.invoke(hit)}
         }
+        if(now/50L==second)return false
+        second=now/50L
+        return true
     }
 
     private fun drawText(c:Canvas,paint:Paint,value:String,x:Float,y:Float,w:Float,h:Float,size:Float,color:Int){
@@ -211,8 +214,7 @@ internal class NativeEducationRenderer {
     fun draw(width:Int,height:Int,yaw:Float,pitch:Float){
         val p=page?:return
         if(!init())return
-        refresh(p,yaw,pitch)
-        renderBitmap(p)
+        if(refresh(p,yaw,pitch))renderBitmap(p)
         G.glDisable(G.GL_DEPTH_TEST)
         G.glDisable(G.GL_SCISSOR_TEST)
         if(p.overlay){
