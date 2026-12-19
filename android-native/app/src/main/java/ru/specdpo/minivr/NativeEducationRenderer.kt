@@ -92,10 +92,6 @@ internal class NativeEducationRenderer {
             paint.color=0xffffffff.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=4f
             c.drawCircle(cursorX,cursorY,15f,paint);paint.color=0xff65ebbb.toInt()
             c.drawArc(cursorX-20,cursorY-20,cursorX+20,cursorY+20,-90f,360f*progress,false,paint)
-        }else{
-            paint.color=0xff50eaff.toInt();paint.textSize=24f
-            c.drawRoundRect(250f,220f,774f,284f,14f,14f,paint)
-            paint.color=0xff071522.toInt();paint.textSize=22f;c.drawText("Ожидание",512f,260f,paint)
         }
         G.glActiveTexture(G.GL_TEXTURE0);G.glBindTexture(G.GL_TEXTURE_2D,texture)
         GLUtils.texImage2D(G.GL_TEXTURE_2D,0,bitmap,0);bitmap.recycle()
