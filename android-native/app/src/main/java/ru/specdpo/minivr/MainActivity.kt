@@ -620,8 +620,10 @@ class MainActivity : Activity(), SensorEventListener {
                     }else{
                         educationDialog?.dismiss()
                         educationDialog=android.app.AlertDialog.Builder(this).setTitle("Тест недоступен").setMessage(error)
-                            .setPositiveButton("Закрыть"){_,_->educationDialog=null}.setOnCancelListener{educationDialog=null}.show()
+                            .setPositiveButton("Закрыть"){_,_->educationDialog=null;if(group==0)educationKey=""}
+                            .setOnCancelListener{educationDialog=null;if(group==0)educationKey=""}.show()
                     }
+                    if(group==0)educationKey=""
                     return@runOnUiThread
                 }
                 val questions=(0 until items.length()).mapNotNull{items.optJSONObject(it)}
