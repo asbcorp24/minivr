@@ -76,7 +76,7 @@ internal class NativeEducationRenderer {
         return true
     }
 
-    private fun wrapYaw(value:Float):Float=((value+540f)%360f)-180f
+    private fun wrapYaw(value:Float):Float=((value%360f+540f)%360f)-180f
 
     private fun refresh(p:Page,yaw:Float,pitch:Float):Boolean{
         val now=SystemClock.uptimeMillis()
