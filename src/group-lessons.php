@@ -95,6 +95,11 @@ function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
                     }
                     if($strokes)$s['ink'][$scene]=$strokes;else unset($s['ink'][$scene]);
                     break;
+                case 'pointer':
+                    if((int)($in['scene']??0)!==$s['scenes'][$s['index']]['id'])throw new RuntimeException('Панорама уже переключилась.');
+                    if(empty($in['enabled'])){$s['pointer']=null;break;}
+                    foreach(['yaw','pitch'] as $k)if(!is_numeric($in[$k]??null)||!is_finite((float)$in[$k]))throw new InvalidArgumentException('Неверное направление.');
+                    $s['pointer']=['scene'=>(int)$in['scene'],'yaw'=>fmod((float)$in['yaw'],360),'pitch'=>max(-90,min(90,(float)$in['pitch'])),'expires'=>$now+1800];break;
                 case 'release':$s['view']=null;break;
                 default:throw new InvalidArgumentException('Неизвестная команда.');
             }
