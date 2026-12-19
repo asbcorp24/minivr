@@ -715,11 +715,14 @@ class MainActivity : Activity(), SensorEventListener {
                         }
                         val q=questions[i];val options=q.getJSONArray("options")
                         val choices=Array(options.length()){n->options.optString(n)}
+                        val voice=q.optString("audio").takeIf{it.isNotBlank()&&it!="null"}
+                        audio.playPoint(voice)
                         val message=q.optString("prompt")+(q.optString("description").takeIf{it.isNotBlank()}?.let{"\n\n$it"}?:"")
-                        val dialog=android.app.AlertDialog.Builder(this)
+                        val builder=android.app.AlertDialog.Builder(this)
                             .setTitle("Итоговый тест · Вопрос ${i+1} из ${questions.size}")
                             .setMessage(message)
                             .setItems(choices){_,answer->
+                                audio.playPoint(null)
                                 educationDialog=null
                                 val loading=android.app.AlertDialog.Builder(this).setTitle("Проверка ответа")
                                     .setMessage("Пожалуйста, подождите…").setCancelable(false).create()
@@ -752,9 +755,10 @@ class MainActivity : Activity(), SensorEventListener {
                                     }
                                 }
                             }
-                            .setNegativeButton("Завершить"){_,_->if(group==0)educationKey=""}
-                            .setOnCancelListener{if(group==0)educationKey=""}
-                            .create()
+                            .setNegativeButton("Завершить"){_,_->audio.playPoint(null);if(group==0)educationKey=""}
+                            .setOnCancelListener{audio.playPoint(null);if(group==0)educationKey=""}
+                        if(voice!=null)builder.setNeutralButton("🔊 Повторить озвучку"){_,_->audio.playPoint(voice)}
+                        val dialog=builder.create()
                         educationDialog=dialog;dialog.show()
                     }
                     showTouchQuestion(0)
