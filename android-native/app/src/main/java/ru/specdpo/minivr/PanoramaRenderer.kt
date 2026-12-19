@@ -310,8 +310,15 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         val renderFov=if(stereoFrame&&profile.name!="Без коррекции")profile.fov else fieldOfView
         GLES20.glViewport(0, 0, width, height)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        // The native education screen is drawn into the stereo framebuffer before
+        // Cardboard optical correction, both for standalone and teacher-led tests.
+        if(stereoFrame&&education.page!=null){
+            education.draw(width,height,yaw,pitch)
+            if(optical)optics.end(profile,screenWidthMm,screenHeightMm)
+            return
+        }
         if(stereoFrame&&classroomWaiting){
-            if(education.page!=null)education.draw(width,height,yaw,pitch) else waitingClock.draw(width,height)
+            waitingClock.draw(width,height)
             if(optical)optics.end(profile,screenWidthMm,screenHeightMm)
             return
         }

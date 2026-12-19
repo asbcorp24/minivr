@@ -574,66 +574,183 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private var educationKey=""
     private var educationRun=0
+    private var educationDialog:android.app.AlertDialog?=null
+    private var soloQuizCompletedTour=0
     private fun clearEducation(){
-        educationRun++;educationKey="";renderer.education.page=null
+        educationRun++;educationKey=""
+        educationDialog?.dismiss();educationDialog=null
+        renderer.education.page=null
+        surface.requestRender()
+    }
+    private fun startStandaloneEducation(force:Boolean=false){
+        if(groupId!=0)return
+        val activeTour=tour?:run{Toast.makeText(this,"Итоговый тест доступен в экскурсиях",Toast.LENGTH_SHORT).show();return}
+        if(api.offlinePlayback){Toast.makeText(this,"Для итогового теста подключитесь к серверу",Toast.LENGTH_LONG).show();return}
+        if(!force&&soloQuizCompletedTour==activeTour.id){Toast.makeText(this,"Тест уже пройден. Для повтора откройте его в меню.",Toast.LENGTH_SHORT).show();return}
+        runEducationTest(activeTour.id,0,"","solo:${activeTour.id}")
     }
     private fun finishEducation(s:JSONObject){
-        if(!renderer.cardboard)return
         val group=groupId;val tourId=s.optInt("tour");val lesson=s.optString("lesson")
         if(group==0||tourId==0||lesson.isEmpty())return
-        val key="$group:$tourId:$lesson"
+        runEducationTest(tourId,group,lesson,"$group:$tourId:$lesson")
+    }
+    private fun runEducationTest(tourId:Int,group:Int,lesson:String,key:String){
         if(educationKey==key)return
         educationKey=key
+        autoplay=false;ui.removeCallbacks(nextScene)
         val run=++educationRun
-        fun valid()=run==educationRun&&groupId==group
-        val menu=renderer.education
-        menu.page=NativeEducationRenderer.Page("Загрузка итогового теста…")
+        fun valid()=run==educationRun&&groupId==group&&(group>0||tour?.id==tourId)
+        val useGl=renderer.cardboard
+        if(useGl){
+            renderer.education.page=NativeEducationRenderer.Page("Загрузка итогового теста…",subtitle=if(group>0)"Занятие с преподавателем" else "Самостоятельная экскурсия")
+            surface.requestRender()
+        }else{
+            educationDialog=android.app.AlertDialog.Builder(this).setTitle("Итоговый тест").setMessage("Загрузка вопросов…").setCancelable(false).create().also{it.show()}
+        }
         thread(name="MiniVR-education"){
             val result=runCatching{student.educationItems(group,tourId)}
             runOnUiThread{
                 if(!valid())return@runOnUiThread
                 val items=result.getOrNull()?.optJSONArray("items")
                 if(items==null){
-                    menu.page=NativeEducationRenderer.Page("Тест недоступен")
-                    ui.postDelayed({if(valid())menu.page=null},3000)
+                    val error=result.exceptionOrNull()?.message?:"Тест недоступен"
+                    if(useGl){
+                        renderer.education.page=NativeEducationRenderer.Page("Тест недоступен",subtitle=error,color=0xffffcc66.toInt())
+                        ui.postDelayed({if(valid()){renderer.education.page=null;surface.requestRender()}},3500)
+                    }else{
+                        educationDialog?.dismiss()
+                        educationDialog=android.app.AlertDialog.Builder(this).setTitle("Тест недоступен").setMessage(error)
+                            .setPositiveButton("Закрыть"){_,_->educationDialog=null;if(group==0)educationKey=""}
+                            .setOnCancelListener{educationDialog=null;if(group==0)educationKey=""}.show()
+                    }
+                    if(group==0)educationKey=""
                     return@runOnUiThread
                 }
                 val questions=(0 until items.length()).mapNotNull{items.optJSONObject(it)}
                     .filter{it.optInt("scene_id")==0&&it.optString("kind")=="quiz"&&(it.optJSONArray("options")?.length()?:0) in 2..8}
-                if(questions.isEmpty()){menu.page=null;return@runOnUiThread}
-                var correct=0;var points=0;var failed=0
-                fun show(i:Int){
-                    if(!valid())return
-                    if(i>=questions.size){
-                        menu.page=NativeEducationRenderer.Page("Итог: $correct из ${questions.size}. Баллы: $points. Не отправлено: $failed")
-                        ui.postDelayed({if(valid())menu.page=null},5000)
-                        return
+                if(questions.isEmpty()){
+                    if(useGl){
+                        renderer.education.page=NativeEducationRenderer.Page("Тест не создан",subtitle="Добавьте вопросы в конструкторе экскурсии",color=0xffffcc66.toInt())
+                        ui.postDelayed({if(valid()){renderer.education.page=null;surface.requestRender()}},3500)
+                    }else{
+                        educationDialog?.dismiss()
+                        educationDialog=android.app.AlertDialog.Builder(this).setTitle("Нет итоговых вопросов")
+                            .setMessage("Добавьте вопросы во вкладке «Тестирование» конструктора экскурсии.")
+                            .setPositiveButton("Понятно"){_,_->educationDialog=null}.show()
                     }
-                    val q=questions[i];val options=q.getJSONArray("options")
-                    menu.page=NativeEducationRenderer.Page("${i+1}/${questions.size}. "+q.optString("prompt"),
-                        (0 until options.length()).map{options.optString(it)},select={answer->
-                        runOnUiThread{
-                            if(valid()){
-                                menu.page=NativeEducationRenderer.Page("Проверка ответа…")
+                    if(group==0)educationKey=""
+                    return@runOnUiThread
+                }
+                var correct=0;var points=0;var failed=0
+                fun finishResult(){
+                    if(group==0){soloQuizCompletedTour=tourId;educationKey=""}
+                }
+                if(useGl){
+                    fun show(i:Int){
+                        if(!valid())return
+                        if(i>=questions.size){
+                            finishResult()
+                            renderer.education.page=NativeEducationRenderer.Page("Тест завершён",
+                                subtitle="Правильных ответов: $correct из ${questions.size} · Баллы: $points"+if(failed>0)" · Не отправлено: $failed" else "",
+                                progress=1f)
+                            ui.postDelayed({if(valid()){renderer.education.page=null;surface.requestRender()}},5000)
+                            return
+                        }
+                        val q=questions[i];val options=q.getJSONArray("options")
+                        val title=q.optString("prompt")+(q.optString("description").takeIf{it.isNotBlank()}?.let{"\n\n$it"}?:"")
+                        renderer.education.page=NativeEducationRenderer.Page(title,
+                            (0 until options.length()).map{options.optString(it)},
+                            select={answer->
+                                runOnUiThread{
+                                    if(valid()){
+                                        renderer.education.page=NativeEducationRenderer.Page("Проверка ответа…",subtitle="Пожалуйста, подождите",progress=i.toFloat()/questions.size)
+                                        surface.requestRender()
+                                        thread(name="MiniVR-education-answer"){
+                                            val response=runCatching{student.educationAnswer(group,tourId,lesson,q.optInt("id"),answer)}
+                                            runOnUiThread{
+                                                if(valid()){
+                                                    val data=response.getOrNull()
+                                                    val ok=data?.optBoolean("correct")==true
+                                                    if(ok)correct++
+                                                    if(data==null)failed++ else points+=data.optInt("points")
+                                                    renderer.education.page=NativeEducationRenderer.Page(
+                                                        if(data==null)"Ответ не отправлен" else if(ok)"Правильно" else "Неправильно",
+                                                        color=if(data==null)0xffffcc66.toInt() else if(ok)0xff65ebbb.toInt() else 0xffff7777.toInt(),
+                                                        subtitle=if(data==null)(response.exceptionOrNull()?.message?:"Проверьте подключение") else "Баллы: $points · Правильных: $correct",
+                                                        progress=(i+1).toFloat()/questions.size)
+                                                    surface.requestRender()
+                                                    ui.postDelayed({show(i+1)},1500)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            subtitle="Вопрос ${i+1} из ${questions.size} · Баллы: $points",
+                            progress=i.toFloat()/questions.size)
+                        surface.requestRender()
+                    }
+                    show(0)
+                }else{
+                    educationDialog?.dismiss();educationDialog=null
+                    fun showTouchQuestion(i:Int){
+                        if(!valid())return
+                        if(i>=questions.size){
+                            finishResult()
+                            educationDialog=android.app.AlertDialog.Builder(this)
+                                .setTitle("Тест завершён")
+                                .setMessage("Правильных ответов: $correct из ${questions.size} ( ${(correct*100/questions.size)}% )\nНабрано баллов: $points"+if(failed>0)"\nНе отправлено ответов: $failed" else "")
+                                .setCancelable(false)
+                                .setPositiveButton("Готово"){_,_->educationDialog=null}
+                                .show()
+                            return
+                        }
+                        val q=questions[i];val options=q.getJSONArray("options")
+                        val choices=Array(options.length()){n->options.optString(n)}
+                        val message=q.optString("prompt")+(q.optString("description").takeIf{it.isNotBlank()}?.let{"\n\n$it"}?:"")
+                        val dialog=android.app.AlertDialog.Builder(this)
+                            .setTitle("Итоговый тест · Вопрос ${i+1} из ${questions.size}")
+                            .setMessage(message)
+                            .setItems(choices){_,answer->
+                                educationDialog=null
+                                val loading=android.app.AlertDialog.Builder(this).setTitle("Проверка ответа")
+                                    .setMessage("Пожалуйста, подождите…").setCancelable(false).create()
+                                educationDialog=loading;loading.show()
                                 thread(name="MiniVR-education-answer"){
                                     val response=runCatching{student.educationAnswer(group,tourId,lesson,q.optInt("id"),answer)}
                                     runOnUiThread{
-                                        if(valid()){
-                                            val data=response.getOrNull()
-                                            val ok=data?.optBoolean("correct")==true
+                                        if(!valid()){loading.dismiss();return@runOnUiThread}
+                                        loading.dismiss();if(educationDialog===loading)educationDialog=null
+                                        val data=response.getOrNull()
+                                        if(data==null){
+                                            val retry=android.app.AlertDialog.Builder(this).setTitle("Не удалось проверить ответ")
+                                                .setMessage(response.exceptionOrNull()?.message?:"Проверьте подключение к серверу.")
+                                                .setPositiveButton("Повторить"){_,_->showTouchQuestion(i)}
+                                                .setNegativeButton("Завершить"){_,_->if(group==0)educationKey=""}
+                                                .setOnCancelListener{if(group==0)educationKey=""}.show()
+                                            educationDialog=retry
+                                        }else{
+                                            val ok=data.optBoolean("correct")
                                             if(ok)correct++
-                                            if(data==null)failed++ else points+=data.optInt("points")
-                                            menu.page=NativeEducationRenderer.Page(if(data==null)"Ответ не отправлен" else if(ok)"Правильно" else "Неправильно",
-                                                color=if(data==null)0xffffcc66.toInt() else if(ok)0xff65ebbb.toInt() else 0xffff7777.toInt())
-                                            ui.postDelayed({show(i+1)},1500)
+                                            points+=data.optInt("points")
+                                            val feedback=android.app.AlertDialog.Builder(this)
+                                                .setTitle(if(ok)"Правильно" else "Неправильно")
+                                                .setMessage((if(ok)"Ответ верный." else "Ответ неверный.")+"\nБаллы: $points · Правильных: $correct")
+                                                .setPositiveButton(if(i+1==questions.size)"Результат" else "Далее"){_,_->showTouchQuestion(i+1)}
+                                                .setNegativeButton("Завершить"){_,_->if(group==0)educationKey=""}
+                                                .setOnCancelListener{if(group==0)educationKey=""}.show()
+                                            educationDialog=feedback
                                         }
                                     }
                                 }
                             }
-                        }
-                    })
+                            .setNegativeButton("Завершить"){_,_->if(group==0)educationKey=""}
+                            .setOnCancelListener{if(group==0)educationKey=""}
+                            .create()
+                        educationDialog=dialog;dialog.show()
+                    }
+                    showTouchQuestion(0)
                 }
-                show(0)
             }
         }
     }
@@ -1111,6 +1228,10 @@ class MainActivity : Activity(), SensorEventListener {
                 enabled = { current != null }, close = true) {
                 showDescription()
             },
+            option("Итоговый тест", "Пройти вопросы по экскурсии", "✓", "Обучение",
+                enabled = { groupId==0 && tour!=null && !api.offlinePlayback }, close = true) {
+                startStandaloneEducation(force=true)
+            },
             option("Автомаршрут", "Автоматическая смена сцен", "↻", "Экскурсия",
                 enabled = { groupId==0 && tour != null }, active = { autoplay }, toggle = true) {
                 autoplay = !autoplay
@@ -1123,7 +1244,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun scheduleNext(scene: SceneEntry) {
         if(groupId!=0)return
         val seconds = (scene.durationSeconds ?: scene.effects.optInt("tourDuration", 30))
-        if (seconds > 0 && tour != null && index < (tour?.scenes?.lastIndex ?: 0))
+        if (seconds > 0 && tour != null)
             ui.postDelayed(nextScene, seconds.coerceIn(1, 3600) * 1000L)
     }
 
@@ -1134,7 +1255,9 @@ class MainActivity : Activity(), SensorEventListener {
         if (next in scenes.indices) {
             index = next
             displayScene(scenes[next])
-        } else Toast.makeText(this, "Конец маршрута", Toast.LENGTH_SHORT).show()
+        } else if(direction>0&&tour!=null) {
+            if(soloQuizCompletedTour!=tour!!.id)startStandaloneEducation() else Toast.makeText(this,"Конец маршрута · тест уже пройден",Toast.LENGTH_SHORT).show()
+        } else Toast.makeText(this, "Начало маршрута", Toast.LENGTH_SHORT).show()
     }
 
     private fun openScenes() {
@@ -1273,9 +1396,11 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun cardboardDepthLabel()=if(renderer.depthEnabled)"Включено · Ray Marching" else "Выключено"
     private fun showCardboardControls(){
+        val entries=mutableListOf("Объём: "+cardboardDepthLabel(),"Оптика: "+headsetProfiles.active().name)
+        if(groupId==0&&tour!=null&&!api.offlinePlayback)entries.add("Итоговый тест")
         android.app.AlertDialog.Builder(this).setTitle("Cardboard VR")
-            .setItems(arrayOf("Объём: "+cardboardDepthLabel(),"Оптика: "+headsetProfiles.active().name)){_,i->
-                if(i==0)showCardboardDepth() else showHeadsetProfiles()
+            .setItems(entries.toTypedArray()){_,i->
+                when(i){0->showCardboardDepth();1->showHeadsetProfiles();else->startStandaloneEducation(force=true)}
             }.setNegativeButton("Закрыть",null).show()
     }
     private fun showCardboardDepth(){
@@ -1457,6 +1582,14 @@ class MainActivity : Activity(), SensorEventListener {
         if (active && !gyro) setGyro(true)
         overlay.visibility=if(active) View.GONE else View.VISIBLE
         overlay.invalidate()
+        // If the user leaves Cardboard during a quiz, continue the same test
+        // in the native touch UI instead of leaving an invisible OpenGL page.
+        if(!active&&renderer.education.page!=null){
+            val standalone=groupId==0
+            val state=lessonState
+            clearEducation()
+            if(standalone)startStandaloneEducation(force=true) else state?.let{finishEducation(it)}
+        }
     }
 
     private fun setGyro(active: Boolean) {
