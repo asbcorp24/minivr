@@ -2,8 +2,10 @@
 declare(strict_types=1);
 define('CLASSROOM_VOICE_DIR',sys_get_temp_dir().'/minivr-voice-test-'.bin2hex(random_bytes(8)));
 require_once __DIR__.'/../src/classroom-voice.php';
+require_once __DIR__.'/../src/education.php';
 $db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 lessonSchema($db);
+eduSchema($db);
 $db->exec("CREATE TABLE tours(id INTEGER PRIMARY KEY,published INTEGER);
 CREATE TABLE panoramas(id INTEGER PRIMARY KEY,title TEXT,published INTEGER);
 CREATE TABLE tour_scenes(id INTEGER PRIMARY KEY,tour_id INTEGER,panorama_id INTEGER,title TEXT,duration_seconds INTEGER,sort_order INTEGER);
@@ -72,4 +74,27 @@ try{
     check(voiceList($db,1,lessonRead($db,1,701000),701000)===[],'Voice expired');
     check(count(glob(CLASSROOM_VOICE_DIR.'/*')?:[])===0,'Voice files cleaned');
 }finally{foreach(glob(CLASSROOM_VOICE_DIR.'/*')?:[] as $f)unlink($f);if(is_dir(CLASSROOM_VOICE_DIR))rmdir(CLASSROOM_VOICE_DIR);}
+
+ // Manual final quiz is opt-in after the lesson finishes.
+ eduSaveTourLaunchMode($db,1,'manual');
+ $quizBody=eduBody(['prompt'=>'Q','options'=>['A','B'],'answer'=>1,'points'=>1],'quiz');
+ groupQuery($db,"INSERT INTO edu_items(tour_id,scene_id,kind,body) VALUES(1,0,'quiz',?)",[json_encode($quizBody)]);
+ $manual=lessonCommand($db,$teacher,1,['action'=>'assign','tour'=>1],200000);
+ $manualLesson=$manual['lesson'];
+ check($manual['test_mode']==='manual'&&$manual['has_final_quiz']&&!$manual['quiz_started'],'Manual quiz settings carried into group lesson');
+ $manualCommand=fn($action,$data=[],$now=200000)=>lessonCommand($db,$teacher,1,['action'=>$action,'lesson'=>$manualLesson]+$data,$now);
+ $manualCommand('durations',['durations'=>[1,1]],200000);
+ rejected(fn()=>$manualCommand('quiz-start',[],200000));
+ $manualCommand('start',[],200000);
+ check(lessonRead($db,1,202000)['status']==='finished','Manual mode lesson reaches finished');
+ $manualState=$manualCommand('quiz-start',[],202000);
+ check($manualState['quiz_started']===true,'Teacher starts manual final quiz');
+ $manual2=lessonCommand($db,$teacher,1,['action'=>'assign','tour'=>1],300000);
+ $manual2Lesson=$manual2['lesson'];
+ $manual2Command=fn($action,$data=[],$now=300000)=>lessonCommand($db,$teacher,1,['action'=>$action,'lesson'=>$manual2Lesson]+$data,$now);
+ $manual2Command('durations',['durations'=>[0,0]],300000);
+ $manual2Command('start',[],300000);
+ check(lessonRead($db,1,300000)['status']==='running','Manual-duration tour stays running until teacher action');
+ $manual2State=$manual2Command('quiz-start',[],300001);
+ check($manual2State['status']==='finished'&&$manual2State['quiz_started'],'Teacher can finish manual-duration tour and start quiz');
 echo "Group lessons OK\n";

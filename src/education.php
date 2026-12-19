@@ -6,6 +6,26 @@ function eduSchema(PDO $db):void{
  $db->exec("CREATE TABLE IF NOT EXISTS edu_items(id $id,tour_id BIGINT NOT NULL,scene_id BIGINT NOT NULL,kind VARCHAR(16) NOT NULL,body TEXT NOT NULL)");
  $db->exec("CREATE TABLE IF NOT EXISTS edu_attempts(id $id,item_id BIGINT NOT NULL,student_id BIGINT NOT NULL,group_id BIGINT NOT NULL,tour_id BIGINT NOT NULL,lesson VARCHAR(64) NOT NULL,correct INTEGER NOT NULL,points INTEGER NOT NULL,created_at BIGINT NOT NULL)");
  $db->exec("CREATE TABLE IF NOT EXISTS edu_gaze(group_id BIGINT NOT NULL,student_id BIGINT NOT NULL,lesson VARCHAR(64) NOT NULL,scene_id BIGINT NOT NULL,yaw DOUBLE NOT NULL,pitch DOUBLE NOT NULL,seen BIGINT NOT NULL,PRIMARY KEY(group_id,student_id))");
+ $db->exec("CREATE TABLE IF NOT EXISTS edu_tour_settings(tour_id BIGINT PRIMARY KEY,launch_mode VARCHAR(16) NOT NULL DEFAULT 'auto')");
+}
+function eduTourLaunchMode(PDO $db,int $tour):string{
+ $q=groupQuery($db,'SELECT launch_mode FROM edu_tour_settings WHERE tour_id=?',[$tour]);
+ $mode=(string)($q->fetchColumn()?:'auto');
+ return in_array($mode,['auto','manual'],true)?$mode:'auto';
+}
+function eduSaveTourLaunchMode(PDO $db,int $tour,string $mode):void{
+ if($tour<1||!in_array($mode,['auto','manual'],true))throw new InvalidArgumentException('Выберите автоматический или ручной запуск.');
+ if(dbIsMysql($db))groupQuery($db,'INSERT INTO edu_tour_settings(tour_id,launch_mode) VALUES(?,?) ON DUPLICATE KEY UPDATE launch_mode=VALUES(launch_mode)',[$tour,$mode]);
+ else groupQuery($db,'INSERT INTO edu_tour_settings(tour_id,launch_mode) VALUES(?,?) ON CONFLICT(tour_id) DO UPDATE SET launch_mode=excluded.launch_mode',[$tour,$mode]);
+}
+function eduQuizBodyFromForm(array $in):array{
+ $options=$in['options']??[];$correct=$in['correct']??[];
+ if(!is_array($options)||!is_array($correct))throw new InvalidArgumentException('Заполните варианты ответа.');
+ $selected=[];
+ foreach($correct as $value){$index=filter_var($value,FILTER_VALIDATE_INT);if($index===false)throw new InvalidArgumentException('Неверный правильный ответ.');$selected[]=(int)$index;}
+ $selected=array_values(array_unique($selected));
+ if(count($selected)!==1)throw new InvalidArgumentException('Отметьте галочкой ровно один правильный ответ.');
+ return eduBody(['prompt'=>$in['prompt']??'','description'=>$in['description']??'','points'=>$in['points']??1,'options'=>array_values($options),'answer'=>$selected[0]],'quiz');
 }
 function eduNumber($v,float $min,float $max):float{if(!is_numeric($v)||!is_finite((float)$v)||(float)$v<$min||(float)$v>$max)throw new InvalidArgumentException('Неверные координаты или число.');return (float)$v;}
 function eduBody(array $in,string $kind):array{

@@ -14,4 +14,11 @@ $q=['id'=>2,'scene_id'=>0,'kind'=>'quiz','body'=>json_encode(eduBody(['prompt'=>
 check(eduScore($q,['answer'=>1]),'quiz answer');
 check(!eduScore($q,['answer'=>0]),'wrong answer');
 check(!isset(eduPublic($q)['answer']),'answer secrecy');
+$formQuiz=eduQuizBodyFromForm(['prompt'=>'Where is bile produced?','options'=>['Stomach','Liver','Pancreas'],'correct'=>['1'],'points'=>2]);
+check($formQuiz['options']===['Stomach','Liver','Pancreas'],'form options order');
+check($formQuiz['answer']===1,'checkbox maps to answer index');
+$missingCorrect=false;try{eduQuizBodyFromForm(['prompt'=>'Q','options'=>['A','B'],'correct'=>[]]);}catch(InvalidArgumentException $e){$missingCorrect=true;}
+check($missingCorrect,'one correct checkbox is required');
+$multipleCorrect=false;try{eduQuizBodyFromForm(['prompt'=>'Q','options'=>['A','B'],'correct'=>['0','1']]);}catch(InvalidArgumentException $e){$multipleCorrect=true;}
+check($multipleCorrect,'multiple correct checkboxes are rejected');
 echo "Education tests passed\n";

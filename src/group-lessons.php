@@ -46,13 +46,16 @@ function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
             $tour=(int)($in['tour']??0);$scenes=lessonScenes($db,$tour);
             if(!$scenes)throw new InvalidArgumentException('Экскурсия недоступна.');
             foreach($scenes as &$scene){$scene['id']=(int)$scene['id'];$scene['panorama_id']=(int)$scene['panorama_id'];$scene['duration']=lessonDuration($scene['duration']);}unset($scene);
-            $s=['tour'=>$tour,'scenes'=>$scenes,'index'=>0,'status'=>'ready','deadline'=>0,'remaining'=>0,'audio'=>true,'hide'=>false,'cardboard'=>false,'view'=>null,'revision'=>0,'lesson'=>bin2hex(random_bytes(12))];
+            $testMode='auto';$hasFinalQuiz=false;
+            if(dbTableExists($db,'edu_tour_settings'))$testMode=(string)(groupQuery($db,'SELECT launch_mode FROM edu_tour_settings WHERE tour_id=?',[$tour])->fetchColumn()?:'auto');if(!in_array($testMode,['auto','manual'],true))$testMode='auto';
+            if(dbTableExists($db,'edu_items'))$hasFinalQuiz=(int)groupQuery($db,"SELECT COUNT(*) FROM edu_items WHERE tour_id=? AND scene_id=0 AND kind='quiz'",[$tour])->fetchColumn()>0;
+            $s=['tour'=>$tour,'scenes'=>$scenes,'index'=>0,'status'=>'ready','deadline'=>0,'remaining'=>0,'audio'=>true,'hide'=>false,'cardboard'=>false,'view'=>null,'revision'=>0,'lesson'=>bin2hex(random_bytes(12)),'test_mode'=>$testMode,'has_final_quiz'=>$hasFinalQuiz,'quiz_started'=>false];
         }else{
             if(!$s)throw new RuntimeException('Сначала выберите экскурсию.');
             if(($in['lesson']??'')!==$s['lesson'])throw new RuntimeException('Экскурсия изменилась. Повторите команду.');
             switch($cmd){
                 case 'start':
-                    if($s['status']==='finished')$s['index']=0;
+                    if($s['status']==='finished'){$s['index']=0;$s['quiz_started']=false;}
                     if($s['status']!=='running'){
                         $duration=$s['status']==='paused'?$s['remaining']:$s['scenes'][$s['index']]['duration']*1000;
                         $s['deadline']=$duration>0?$now+$duration:0;$s['status']='running';
@@ -60,7 +63,12 @@ function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
                 case 'pause':
                     if($s['status']==='running'){$s['remaining']=max(0,$s['deadline']-$now);$s['deadline']=0;$s['status']='paused';}break;
                 case 'stop':
-                    $s['status']='ready';$s['index']=0;$s['deadline']=0;$s['remaining']=0;$s['view']=null;break;
+                    $s['status']='ready';$s['index']=0;$s['deadline']=0;$s['remaining']=0;$s['view']=null;$s['quiz_started']=false;break;
+                case 'quiz-start':
+                    if(!in_array($s['status'],['running','paused','finished'],true))throw new RuntimeException('Сначала начните экскурсию.');
+                    if(($s['test_mode']??'auto')!=='manual')throw new RuntimeException('Для этой экскурсии выбран автоматический запуск теста.');
+                    if(empty($s['has_final_quiz']))throw new RuntimeException('В итоговом тесте пока нет вопросов.');
+                    $s['status']='finished';$s['deadline']=0;$s['remaining']=0;$s['view']=null;$s['quiz_started']=true;break;
                 case 'scene':
                     $index=filter_var($in['index']??null,FILTER_VALIDATE_INT);
                     if($index===false||!isset($s['scenes'][$index]))throw new InvalidArgumentException('Неверная панорама.');

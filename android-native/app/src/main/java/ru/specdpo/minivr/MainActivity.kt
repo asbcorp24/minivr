@@ -656,7 +656,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(s==null||s.optString("status") !in listOf("running","paused")){
             if(requestedScene!=0||classroomLoading){generation.incrementAndGet();classroomLoading=false;requestedScene=0;rotationReady=false;audio.stop();music.stop();tileStreamer?.stop();tileStreamer=null;renderer.classroomInk.setStrokes(null)}
             lessonState=s;stopVoice(true);cardboardRequested=null;lessonKey="";loadedLessonTour=0;viewStamp="";viewMotion=null;inkSignature=""
-            if(s?.optString("status")=="finished")finishEducation(s) else if(educationKey.isNotEmpty())clearEducation()
+            if(s?.optString("status")=="finished"&&s.optBoolean("has_final_quiz",true)&&(s.optString("test_mode","auto")!="manual"||s.optBoolean("quiz_started")))finishEducation(s) else if(educationKey.isNotEmpty())clearEducation()
             // Show a stereo clock while waiting for the next lesson.
             renderer.classroomWaiting=true
             classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE;classroomLabel.text=if(s?.optString("status")=="finished")"Экскурсия завершена" else "Ожидание начала экскурсии…"
