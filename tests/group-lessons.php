@@ -2,8 +2,10 @@
 declare(strict_types=1);
 define('CLASSROOM_VOICE_DIR',sys_get_temp_dir().'/minivr-voice-test-'.bin2hex(random_bytes(8)));
 require_once __DIR__.'/../src/classroom-voice.php';
+require_once __DIR__.'/../src/education.php';
 $db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 lessonSchema($db);
+eduSchema($db);
 $db->exec("CREATE TABLE tours(id INTEGER PRIMARY KEY,published INTEGER);
 CREATE TABLE panoramas(id INTEGER PRIMARY KEY,title TEXT,published INTEGER);
 CREATE TABLE tour_scenes(id INTEGER PRIMARY KEY,tour_id INTEGER,panorama_id INTEGER,title TEXT,duration_seconds INTEGER,sort_order INTEGER);
