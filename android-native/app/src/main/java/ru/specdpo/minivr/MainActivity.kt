@@ -579,6 +579,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun clearEducation(){
         educationRun++;educationKey=""
         educationDialog?.dismiss();educationDialog=null
+        audio.playPoint(null)
         renderer.education.page=null
         surface.requestRender()
     }
@@ -649,6 +650,7 @@ class MainActivity : Activity(), SensorEventListener {
                     fun show(i:Int){
                         if(!valid())return
                         if(i>=questions.size){
+                            audio.playPoint(null)
                             finishResult()
                             renderer.education.page=NativeEducationRenderer.Page("Тест завершён",
                                 subtitle="Правильных ответов: $correct из ${questions.size} · Баллы: $points"+if(failed>0)" · Не отправлено: $failed" else "",
@@ -657,12 +659,16 @@ class MainActivity : Activity(), SensorEventListener {
                             return
                         }
                         val q=questions[i];val options=q.getJSONArray("options")
+                        val voice=q.optString("audio").takeIf{it.isNotBlank()&&it!="null"}
+                        val replay={audio.playPoint(voice)}
+                        audio.playPoint(voice)
                         val title=q.optString("prompt")+(q.optString("description").takeIf{it.isNotBlank()}?.let{"\n\n$it"}?:"")
                         renderer.education.page=NativeEducationRenderer.Page(title,
                             (0 until options.length()).map{options.optString(it)},
                             select={answer->
                                 runOnUiThread{
                                     if(valid()){
+                                        audio.playPoint(null)
                                         renderer.education.page=NativeEducationRenderer.Page("Проверка ответа…",subtitle="Пожалуйста, подождите",progress=i.toFloat()/questions.size)
                                         surface.requestRender()
                                         thread(name="MiniVR-education-answer"){
@@ -687,7 +693,8 @@ class MainActivity : Activity(), SensorEventListener {
                                 }
                             },
                             subtitle="Вопрос ${i+1} из ${questions.size} · Баллы: $points",
-                            progress=i.toFloat()/questions.size)
+                            progress=i.toFloat()/questions.size,
+                            replay=if(voice!=null)replay else null)
                         surface.requestRender()
                     }
                     show(0)
@@ -696,6 +703,7 @@ class MainActivity : Activity(), SensorEventListener {
                     fun showTouchQuestion(i:Int){
                         if(!valid())return
                         if(i>=questions.size){
+                            audio.playPoint(null)
                             finishResult()
                             educationDialog=android.app.AlertDialog.Builder(this)
                                 .setTitle("Тест завершён")
