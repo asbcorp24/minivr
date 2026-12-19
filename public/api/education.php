@@ -22,6 +22,7 @@ try{
  if($action==='items'&&$method==='GET'){
   eduTourAccess($db,$tour);
   if($group&&(!$state||(int)$state['tour']!==$tour))throw new RuntimeException('Экскурсия изменилась.');
+  if($group&&$state['status']==='finished'&&($state['test_mode']??'auto')==='manual'&&empty($state['quiz_started']))throw new RuntimeException('Ожидайте запуска итогового теста преподавателем.');
   $items=groupQuery($db,'SELECT e.* FROM edu_items e LEFT JOIN tour_scenes s ON s.id=e.scene_id LEFT JOIN panoramas p ON p.id=s.panorama_id WHERE e.tour_id=? AND (e.scene_id=0 OR (s.tour_id=e.tour_id AND p.published=1)) ORDER BY e.id',[$tour])->fetchAll(PDO::FETCH_ASSOC);
   $out=['items'=>array_map('eduPublic',$items),'csrf'=>$csrf,'student'=>($u['role']??'')==='student','lesson'=>$state['lesson']??''];
  }elseif($action==='answer'&&$method==='POST'){
@@ -29,7 +30,7 @@ try{
   eduTourAccess($db,$tour);
   $r=groupQuery($db,'SELECT e.* FROM edu_items e LEFT JOIN tour_scenes s ON s.id=e.scene_id LEFT JOIN panoramas p ON p.id=s.panorama_id WHERE e.id=? AND e.tour_id=? AND (e.scene_id=0 OR (s.tour_id=e.tour_id AND p.published=1))',[(int)($in['item']??0),$tour])->fetch(PDO::FETCH_ASSOC);
   if(!$r)throw new RuntimeException('Задание не найдено.');
-  if($group&&(!$state||(int)$state['tour']!==$tour||($in['lesson']??'')!==$state['lesson']||((int)$r['scene_id']===0&&$state['status']!=='finished')||((int)$r['scene_id']!==0&&(!in_array($state['status'],['running','paused'],true)||(int)$r['scene_id']!==(int)$state['scenes'][$state['index']]['id']))))throw new RuntimeException('Задание больше не активно.');
+  if($group&&(!$state||(int)$state['tour']!==$tour||($in['lesson']??'')!==$state['lesson']||((int)$r['scene_id']===0&&($state['status']!=='finished'||(($state['test_mode']??'auto')==='manual'&&empty($state['quiz_started']))))||((int)$r['scene_id']!==0&&(!in_array($state['status'],['running','paused'],true)||(int)$r['scene_id']!==(int)$state['scenes'][$state['index']]['id']))))throw new RuntimeException('Задание больше не активно.');
   $correct=eduScore($r,$in);$b=json_decode($r['body'],true);
   $points=$correct?(int)$b['points']:0;
   groupQuery($db,'INSERT INTO edu_attempts(item_id,student_id,group_id,tour_id,lesson,correct,points,created_at) VALUES(?,?,?,?,?,?,?,?)',[$r['id'],$u['id'],$group,$tour,$state['lesson']??'',(int)$correct,$points,$now]);
