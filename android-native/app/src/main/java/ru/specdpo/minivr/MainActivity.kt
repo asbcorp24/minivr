@@ -735,8 +735,8 @@ class MainActivity : Activity(), SensorEventListener {
                                                 .setTitle(if(ok)"Правильно" else "Неправильно")
                                                 .setMessage((if(ok)"Ответ верный." else "Ответ неверный.")+"\nБаллы: $points · Правильных: $correct")
                                                 .setPositiveButton(if(i+1==questions.size)"Результат" else "Далее"){_,_->showTouchQuestion(i+1)}
-                                                .setNegativeButton("Завершить"){_,_->if(group==0){soloQuizCompletedTour=tourId;educationKey=""}}
-                                                .setOnCancelListener{if(group==0){soloQuizCompletedTour=tourId;educationKey=""}}.show()
+                                                .setNegativeButton("Завершить"){_,_->if(group==0)educationKey=""}
+                                                .setOnCancelListener{if(group==0)educationKey=""}.show()
                                             educationDialog=feedback
                                         }
                                     }
