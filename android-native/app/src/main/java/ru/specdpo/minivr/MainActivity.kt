@@ -629,6 +629,7 @@ class MainActivity : Activity(), SensorEventListener {
         syncSceneEducationButton()
     }
     private fun clearSceneEducation(){
+        val clearPage=sceneEducationActive
         sceneEducationEpoch++
         sceneEducationViewToken++
         sceneEducationKey=""
@@ -645,7 +646,7 @@ class MainActivity : Activity(), SensorEventListener {
         sceneEducationCurrentItem=null
         sceneEducationCompleted.clear()
         audio.playPoint(null)
-        if(renderer.education.page?.overlay==true)renderer.education.page=null
+        if(clearPage&&educationKey.isEmpty())renderer.education.page=null
         surface.requestRender()
         syncSceneEducationButton()
     }
@@ -1923,6 +1924,10 @@ class MainActivity : Activity(), SensorEventListener {
             val state=lessonState
             clearEducation()
             if(standalone)startStandaloneEducation(force=true) else state?.let{finishEducation(it)}
+        }else if(!active&&renderer.education.page!=null&&educationKey.isEmpty()){
+            renderer.education.page=null
+            surface.requestRender()
+            syncSceneEducationButton()
         }
     }
 
