@@ -21,4 +21,12 @@ $missingCorrect=false;try{eduQuizBodyFromForm(['prompt'=>'Q','options'=>['A','B'
 check($missingCorrect,'one correct checkbox is required');
 $multipleCorrect=false;try{eduQuizBodyFromForm(['prompt'=>'Q','options'=>['A','B'],'correct'=>['0','1']]);}catch(InvalidArgumentException $e){$multipleCorrect=true;}
 check($multipleCorrect,'multiple correct checkboxes are rejected');
+$db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$db->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,display_name TEXT); CREATE TABLE tours(id INTEGER PRIMARY KEY,title TEXT)");
+$db->exec("INSERT INTO users VALUES(1,'Student'); INSERT INTO tours VALUES(1,'Tour')");
+eduSchema($db);
+$db->exec("INSERT INTO edu_attempts(item_id,student_id,group_id,tour_id,lesson,correct,points,created_at) VALUES(1,1,0,1,'',1,10,1000),(1,1,2,1,'lesson',1,2,2000)");
+$rows=eduReport($db,0,1);
+check(count($rows)===1&&(int)$rows[0]['group_id']===2&&(int)$rows[0]['points']===2,'Personal journal excludes old standalone attempts');
+check(count(eduReport($db,2,0))===1,'Group journal retains classroom attempts');
 echo "Education tests passed\n";
