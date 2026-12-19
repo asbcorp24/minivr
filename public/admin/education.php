@@ -31,7 +31,7 @@ $kind=(string)($editing['kind']??$formData['kind']??'find');if(!in_array($kind,[
 .edu-polygon-fullscreen{white-space:nowrap}
 .edu-polygon-box:fullscreen,.edu-polygon-box.edu-polygon-expanded{position:fixed!important;inset:0!important;z-index:10000!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;box-sizing:border-box!important;margin:0!important;padding:clamp(12px,2vw,28px)!important;border:0!important;border-radius:0!important;background:#071722!important;display:grid!important;grid-template-rows:auto minmax(0,1fr) auto!important;gap:14px!important;overflow:auto!important}
 .edu-polygon-box:fullscreen>div:first-child,.edu-polygon-box.edu-polygon-expanded>div:first-child{align-items:center}
-.edu-polygon-box:fullscreen canvas,.edu-polygon-box.edu-polygon-expanded canvas{width:100%!important;height:100%!important;max-height:none!important;min-height:0!important;aspect-ratio:auto!important;object-fit:contain!important;box-sizing:border-box}
+.edu-polygon-box:fullscreen canvas,.edu-polygon-box.edu-polygon-expanded canvas{width:100%!important;height:auto!important;max-width:100%!important;max-height:100%!important;min-height:0!important;aspect-ratio:2/1!important;object-fit:contain!important;box-sizing:border-box;align-self:center;justify-self:center}
 .edu-polygon-box:fullscreen .edu-polygon-actions,.edu-polygon-box.edu-polygon-expanded .edu-polygon-actions{padding-bottom:env(safe-area-inset-bottom)}
 .edu-polygon-box:fullscreen .edu-polygon-actions button,.edu-polygon-box.edu-polygon-expanded .edu-polygon-actions button{min-height:44px}
 .edu-polygon-box:fullscreen .edu-polygon-fullscreen,.edu-polygon-box.edu-polygon-expanded .edu-polygon-fullscreen{margin-left:auto}
