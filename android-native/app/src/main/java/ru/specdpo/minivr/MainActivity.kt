@@ -1225,6 +1225,10 @@ class MainActivity : Activity(), SensorEventListener {
                 enabled = { current != null }, close = true) {
                 showDescription()
             },
+            option("Итоговый тест", "Пройти вопросы по экскурсии", "✓", "Обучение",
+                enabled = { groupId==0 && tour!=null && !api.offlinePlayback }, close = true) {
+                startStandaloneEducation(force=true)
+            },
             option("Автомаршрут", "Автоматическая смена сцен", "↻", "Экскурсия",
                 enabled = { groupId==0 && tour != null }, active = { autoplay }, toggle = true) {
                 autoplay = !autoplay
@@ -1237,7 +1241,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun scheduleNext(scene: SceneEntry) {
         if(groupId!=0)return
         val seconds = (scene.durationSeconds ?: scene.effects.optInt("tourDuration", 30))
-        if (seconds > 0 && tour != null && index < (tour?.scenes?.lastIndex ?: 0))
+        if (seconds > 0 && tour != null)
             ui.postDelayed(nextScene, seconds.coerceIn(1, 3600) * 1000L)
     }
 
@@ -1248,7 +1252,9 @@ class MainActivity : Activity(), SensorEventListener {
         if (next in scenes.indices) {
             index = next
             displayScene(scenes[next])
-        } else Toast.makeText(this, "Конец маршрута", Toast.LENGTH_SHORT).show()
+        } else if(direction>0&&tour!=null) {
+            if(soloQuizCompletedTour!=tour!!.id)startStandaloneEducation() else Toast.makeText(this,"Конец маршрута · тест уже пройден",Toast.LENGTH_SHORT).show()
+        } else Toast.makeText(this, "Начало маршрута", Toast.LENGTH_SHORT).show()
     }
 
     private fun openScenes() {
@@ -1387,9 +1393,11 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun cardboardDepthLabel()=if(renderer.depthEnabled)"Включено · Ray Marching" else "Выключено"
     private fun showCardboardControls(){
+        val entries=mutableListOf("Объём: "+cardboardDepthLabel(),"Оптика: "+headsetProfiles.active().name)
+        if(groupId==0&&tour!=null&&!api.offlinePlayback)entries.add("Итоговый тест")
         android.app.AlertDialog.Builder(this).setTitle("Cardboard VR")
-            .setItems(arrayOf("Объём: "+cardboardDepthLabel(),"Оптика: "+headsetProfiles.active().name)){_,i->
-                if(i==0)showCardboardDepth() else showHeadsetProfiles()
+            .setItems(entries.toTypedArray()){_,i->
+                when(i){0->showCardboardDepth();1->showHeadsetProfiles();else->startStandaloneEducation(force=true)}
             }.setNegativeButton("Закрыть",null).show()
     }
     private fun showCardboardDepth(){
