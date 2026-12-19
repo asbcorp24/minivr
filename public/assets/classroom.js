@@ -46,6 +46,7 @@ function syncFrame(){
  const key=state.lesson+':'+scene.id;
  if(sceneKey!==key){sceneKey=key;lastView=null;message('scene',{scene:scene.id,panorama:scene.panorama_id,tour:state.tour});}
  message('ink-state',{scene:scene.id,strokes:state.ink?.[scene.id]||[]});
+ message('edu-pointer',{pointer:state.pointer?.expires>Date.now()+offset&&state.pointer.scene===scene.id?state.pointer:null});
  message('settings',{audio:state.audio&&state.status==='running',hide:!cfg.teacher&&state.hide,cardboard:!cfg.teacher&&state.cardboard,view:cfg.teacher?null:state.view,teacher:cfg.teacher});
  inkConfig();
 }
@@ -74,16 +75,32 @@ window.addEventListener('message',e=>{
  const d=e.data;
  if(d.type==='ready'){frameReady=true;sceneKey='';syncFrame();voice.frameReady();}
  if(d.type==='ink'&&cfg.teacher&&state&&Number(d.scene)===state.scenes[state.index].id){command('ink',{scene:d.scene,stroke:d.stroke});return;}
+ if(d.type==='view'&&!cfg.teacher&&state&&['running','paused'].includes(state.status)&&Number(d.scene)===state.scenes[state.index].id){
+  if(!gazeBusy){gazeBusy=true;fetch('/api/education.php?action=gaze&group='+cfg.group,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':cfg.csrf},body:JSON.stringify({lesson:state.lesson,scene:d.scene,yaw:d.yaw,pitch:d.pitch})}).catch(()=>{}).finally(()=>gazeBusy=false);}return;
+ }
  if(d.type==='view'&&cfg.teacher&&state&&Number(d.scene)===state.scenes[state.index].id){
   const view={scene:d.scene,yaw:d.yaw,pitch:d.pitch,fov:d.fov};
   if(d.force){command('view',view);return;}
+  if($('edu-pointer').getAttribute('aria-pressed')==='true'&&!commandPending&&Date.now()-pointerAt>650){pointerAt=Date.now();command('pointer',{scene:view.scene,yaw:view.yaw,pitch:view.pitch,enabled:true});return;}
   if(!$('follow').checked||commandPending)return;
   const delta=lastView?Math.abs(((view.yaw-lastView.yaw+540)%360)-180)+Math.abs(view.pitch-lastView.pitch)+Math.abs(view.fov-lastView.fov):Infinity;
   if(delta>0.8&&Date.now()-viewAt>400){viewAt=Date.now();lastView=view;command('view',view);}
  }
 });
 frame.addEventListener('load',()=>{frameReady=true;sceneKey='';syncFrame();voice.frameReady();message('hello');});
+let gazeBusy=false,pointerAt=0;
+if(!cfg.teacher)setInterval(()=>{if(state&&['running','paused'].includes(state.status))message('get-view');},1500);
 if(cfg.teacher){
+ const pointer=$('edu-pointer'),monitor=$('edu-gaze-dialog');
+ pointer.onclick=()=>{const on=pointer.getAttribute('aria-pressed')!=='true';pointer.setAttribute('aria-pressed',String(on));if(!on&&state)command('pointer',{scene:state.scenes[state.index].id,enabled:false});};
+ $('edu-monitor').onclick=()=>{monitor.showModal();updateGaze();};
+ $('edu-gaze-close').onclick=()=>monitor.close();
+ let monitoring=false;
+ async function updateGaze(){
+  if(!monitor.open||monitoring)return;monitoring=true;
+  try{const r=await fetch('/api/education.php?action=gaze&group='+cfg.group,{cache:'no-store'});if(!r.ok)throw Error('Нет данных');const d=await r.json();const cv=$('edu-gaze-map'),ctx=cv.getContext('2d');ctx.clearRect(0,0,cv.width,cv.height);ctx.strokeStyle='#345364';for(let i=0;i<=6;i++){ctx.beginPath();ctx.moveTo(i*100,0);ctx.lineTo(i*100,300);ctx.stroke()}for(let i=0;i<=3;i++){ctx.beginPath();ctx.moveTo(0,i*100);ctx.lineTo(600,i*100);ctx.stroke()}const list=$('edu-gaze-list');list.replaceChildren();d.members.forEach((m,i)=>{const x=(Number(m.yaw)+180)/360*600,y=(90-Number(m.pitch))/180*300;ctx.fillStyle='hsl('+((i*67)%360)+' 85% 65%)';ctx.beginPath();ctx.arc(x,y,8,0,Math.PI*2);ctx.fill();ctx.font='12px sans-serif';ctx.fillText(String(i+1),x+10,y);const p=document.createElement('div');p.textContent=(i+1)+'. '+m.display_name+' · '+Math.round(m.yaw)+'° / '+Math.round(m.pitch)+'°';list.append(p)});if(!d.members.length)list.textContent='Нет актуальных направлений камер';}catch(e){$('edu-gaze-list').textContent=e.message;}finally{monitoring=false;}
+ }
+ setInterval(updateGaze,1500);
  const panel=$('panel'),toggle=$('panel-toggle'),toolbar=$('teacher-toolbar');
  function setPanel(open){panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));}
  toggle.onclick=()=>setPanel(panel.hidden);
@@ -106,7 +123,7 @@ if(cfg.teacher){
  $('follow').onchange=()=>{lastView=null;if(!$('follow').checked)command('release');else message('get-view',{force:true});};
  $('release').onclick=()=>{$('follow').checked=false;command('release');};
  $('local-vr').onclick=()=>message('request-vr');
- setInterval(()=>{if(state&&$('follow').checked)message('get-view');},450);
+ setInterval(()=>{if(state&&($('follow').checked||$('edu-pointer').getAttribute('aria-pressed')==='true'))message('get-view');},450);
  setInterval(()=>{const remaining=state?.status==='paused'?state.remaining:state?.deadline?Math.max(0,state.deadline-Date.now()-offset):0;$('clock').textContent=state?(state.status==='running'&&!state.deadline?'Вручную':remaining?Math.ceil(remaining/1000)+' с':''):'';
  },250);
 }
