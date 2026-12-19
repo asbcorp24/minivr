@@ -17,7 +17,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
  }catch(Throwable $e){$error=$e->getMessage();$formData=$_POST;}
 }
 $tours=$db->query('SELECT id,title FROM tours ORDER BY title')->fetchAll(PDO::FETCH_ASSOC);
-if(!$formData&&$tour&&(int)($_GET['edit_item']??0)>0){$editing=groupQuery($db,"SELECT * FROM edu_items WHERE id=? AND tour_id=? AND scene_id>0 AND kind IN ('label','find')",[(int)$_GET['edit_item'],$tour])->fetch(PDO::FETCH_ASSOC)?:null;if($editing)$formData=json_decode($editing['body'],true)?:[];}
+if(!$formData&&$tour&&(int)($_GET['edit_item']??0)>0){$editing=groupQuery($db,"SELECT * FROM edu_items WHERE id=? AND tour_id=? AND scene_id>0 AND kind IN ('label','find','quiz')",[(int)$_GET['edit_item'],$tour])->fetch(PDO::FETCH_ASSOC)?:null;if($editing)$formData=json_decode($editing['body'],true)?:[];}
 $editingId=(int)($editing['id']??$formData['item_id']??0);
 $scenes=$tour?groupQuery($db,"SELECT s.id,s.panorama_id,p.image,COALESCE(NULLIF(s.title,''),p.title) title FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? ORDER BY s.sort_order,s.id",[$tour])->fetchAll(PDO::FETCH_ASSOC):[];
 $items=$tour?groupQuery($db,"SELECT e.*,COALESCE(NULLIF(s.title,''),p.title,'Сцена удалена') scene_title FROM edu_items e LEFT JOIN tour_scenes s ON s.id=e.scene_id LEFT JOIN panoramas p ON p.id=s.panorama_id WHERE e.tour_id=? AND e.scene_id>0 AND e.kind IN ('label','find','quiz') ORDER BY s.sort_order,e.id",[$tour])->fetchAll(PDO::FETCH_ASSOC):[];
