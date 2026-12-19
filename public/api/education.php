@@ -13,7 +13,7 @@ try{
   $in=json_decode($raw,true,512,JSON_THROW_ON_ERROR);if(!is_array($in))throw new InvalidArgumentException('Неверный запрос.');
  }
  $csrf=$u?authCsrf():null;if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
- if(!dbTableExists($db,'edu_items')||!dbTableExists($db,'edu_attempts')||!dbTableExists($db,'edu_gaze'))eduSchema($db);
+ if(!dbTableExists($db,'edu_items')||!dbTableExists($db,'edu_attempts')||!dbTableExists($db,'edu_gaze')||!dbTableExists($db,'edu_tour_settings'))eduSchema($db);
  $state=null;$now=lessonNow();
  if($group){
   if(!$u){http_response_code(401);exit('{"error":"Войдите в систему"}');}
