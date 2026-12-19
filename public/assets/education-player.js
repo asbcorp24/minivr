@@ -1,10 +1,10 @@
 import {createEducationStereo} from '/assets/education-stereo.js?v=1';
 export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode}){
  const tour=Number(root.dataset.tour),group=Number(root.dataset.classroom);
- if(!tour||root.dataset.embedToken||root.dataset.startPicker==='1')return {refresh(){},update(){}};
+ if(!tour||root.dataset.embedToken||root.dataset.startPicker==='1')return {refresh(){},update(){return false;},openVR(){}};
  const endpoint='/api/education.php?tour='+tour+'&group='+group;
  const stereo=createEducationStereo({THREE,scene,camera,renderer});
- let finalMode=false,finalDone=false,finalIndex=0,finalScore=0,finalItems=[],vrMode=false,feedbackUntil=0,feedbackNext=null;
+ let finalMode=false,finalIndex=0,finalScore=0,finalItems=[],vrMode=false,feedbackUntil=0,feedbackNext=null;
  let data=null,items=[],marks=[],active=null,loadedScene=-1,revision=0,busy=false;
  const button=document.createElement('button');button.textContent='Учебные задания';button.hidden=true;document.querySelector('#controls')?.append(button);
  const panel=document.createElement('dialog');panel.style.cssText='width:min(90vw,560px);max-height:80vh;overflow:auto;background:#102433;color:white;border:1px solid #4594a8;border-radius:12px;padding:16px;z-index:10002';document.body.append(panel);
@@ -36,24 +36,24 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode}
   if(item.kind==='quiz')item.options.forEach((option,i)=>panel.append(btn(option,()=>answer(item,{answer:i}))));
   panel.append(btn('Назад',showList));if(!panel.open)panel.showModal();
  }
- function showVRList(){vrMode=true;active=null;labels();const buttons=items.filter(i=>i.kind!=='label').slice(0,7).map(i=>({text:i.prompt,action:()=>openVR(i)}));buttons.push({text:'Закрыть',action:()=>{stereo.hide();vrMode=false;}});stereo.show('Учебные задания',buttons);}
+ function showVRList(){vrMode=true;active=null;labels();const buttons=items.filter(i=>i.kind!=='label').slice(0,6).map(i=>({text:i.prompt,action:()=>openVR(i)}));if(!group&&data?.items.some(i=>i.scene_id===0&&i.kind==='quiz'))buttons.push({text:'Итоговый тест',action:()=>startFinal('self-'+Date.now())});buttons.push({text:'Закрыть',action:()=>{stereo.hide();vrMode=false;}});stereo.show('Учебные задания',buttons);}
  function openVR(item){vrMode=true;if(item.kind==='find'){active=item;labels();stereo.show(item.prompt,[{text:'Начать поиск',action:()=>{stereo.hide();findStart=performance.now()+1500;}},{text:'Назад',action:showVRList}]);return;}
  stereo.show(item.prompt,item.options.map((text,i)=>({text,action:()=>answer(item,{answer:i})})));
  }
  const seenVR=new Set();
  let findStart=0,findDirection=null,findSince=0;
- function showFinal(){vrMode=true;if(finalIndex>=finalItems.length){finalDone=true;stereo.show('Тест завершён · '+finalScore+' балл.',[{text:'Готово',action:()=>{stereo.hide();vrMode=false;}}]);return;}
+ function showFinal(){vrMode=true;if(finalIndex>=finalItems.length){stereo.show('Тест завершён · '+finalScore+' балл.',[{text:'Готово',action:()=>{stereo.hide();vrMode=false;if(!group)finalMode=false;}}]);return;}
  const item=finalItems[finalIndex];stereo.show('Вопрос '+(finalIndex+1)+' / '+finalItems.length+' · '+item.prompt,item.options.map((text,i)=>({text,action:()=>answer(item,{answer:i})})));
  }
  let finalLesson='';
- async function startFinal(lesson){if(finalLesson===lesson)return;finalLesson=lesson;finalMode=true;finalDone=false;finalIndex=0;finalScore=0;active=null;findStart=0;clear();try{const r=await fetch(endpoint,{cache:'no-store'});const next=await r.json();if(!r.ok)throw Error(next.error);if(finalLesson!==lesson)return;data=next;finalItems=data.items.filter(x=>x.scene_id===0&&x.kind==='quiz');if(finalItems.length)showFinal();else{finalDone=true;stereo.hide();}}catch(e){stereo.show(e.message,[{text:'Закрыть',action:()=>stereo.hide()}]);}}
+ async function startFinal(lesson){if(finalLesson===lesson)return;finalLesson=lesson;finalMode=true;finalIndex=0;finalScore=0;active=null;findStart=0;clear();try{const r=await fetch(endpoint,{cache:'no-store'});const next=await r.json();if(!r.ok)throw Error(next.error);if(finalLesson!==lesson)return;data=next;finalItems=data.items.filter(x=>x.scene_id===0&&x.kind==='quiz');if(finalItems.length)showFinal();else{finalDone=true;stereo.hide();}}catch(e){stereo.show(e.message,[{text:'Закрыть',action:()=>stereo.hide()}]);}}
  window.addEventListener('message',e=>{if(!group||e.origin!==location.origin||e.source!==parent||!e.data?.classroom)return;if(e.data.type==='education-finished'&&getMode()!=='desktop')startFinal(e.data.lesson);else if(e.data.type==='education-running'&&finalMode){finalMode=false;finalLesson='';finalDone=false;stereo.hide();vrMode=false;refresh();}});
  button.onclick=showList;
  async function refresh(){const current=Number(root.dataset.scene),seq=++revision;active=null;findStart=0;findDirection=null;feedbackNext=null;stereo.hide();vrMode=false;banner.hidden=true;if(panel.open)panel.close();clear();button.hidden=true;items=[];loadedScene=current;
   try{const r=await fetch(endpoint,{cache:'no-store'});if(!r.ok)return;const next=await r.json();if(seq!==revision)return;data=next;items=data.items.filter(x=>x.scene_id===current);button.hidden=!items.length;labels()}catch{}
  }
  refresh();
- return {refresh,openVR:showVRList,update(){const now=performance.now(),mode=getMode();if(Number(root.dataset.scene)!==loadedScene&&!finalMode)refresh();if(mode==='desktop'){if(stereo.active)stereo.hide();vrMode=false;return;}if(!vrMode&&items.some(i=>i.kind!=='label')&&!finalMode&&!seenVR.has(loadedScene)){seenVR.add(loadedScene);showVRList();}
+ return {refresh,openVR:showVRList,update(){const now=performance.now(),mode=getMode();if(Number(root.dataset.scene)!==loadedScene&&!finalMode)refresh();if(mode==='desktop'){if(stereo.active)stereo.hide();vrMode=false;return false;}if(!vrMode&&(items.some(i=>i.kind!=='label')||!group&&data?.items.some(i=>i.scene_id===0&&i.kind==='quiz'))&&!finalMode&&!seenVR.has(loadedScene)){seenVR.add(loadedScene);showVRList();}
  if(feedbackNext&&now>=feedbackUntil){const f=feedbackNext;feedbackNext=null;f();}
  if(findStart&&active&&now>=findStart){const d=direction();if(!findDirection||Math.abs(((d.yaw-findDirection.yaw+540)%360)-180)+Math.abs(d.pitch-findDirection.pitch)>3){findDirection=d;findSince=now;}else if(now-findSince>=2000){findStart=0;findDirection=null;answer(active,d);}}
  return stereo.update(now);}};
