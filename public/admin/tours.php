@@ -143,7 +143,8 @@ $tours=$db->query("SELECT t.*,c.title AS category_title FROM tours t LEFT JOIN t
 </nav>
 <?php if($tab==='testing'):?>
 <section class="editor tour-testing" id="tour-testing">
- <div class="tour-testing-heading"><div><small>ЭКСКУРСИЯ / ФИНАЛЬНАЯ ПРОВЕРКА</small><h2>Итоговый тест</h2><p>Вопросы открываются после завершения экскурсии. Поиск объектов и информационные метки настраиваются отдельно.</p></div><strong><?=count($eduItems)?> вопросов</strong></div>\n <p><a class="btn" href="/admin/education.php?tour=<?=$edit?>">◎ Настроить задания непосредственно в панорамах</a></p>
+ <div class="tour-testing-heading"><div><small>ЭКСКУРСИЯ / ФИНАЛЬНАЯ ПРОВЕРКА</small><h2>Итоговый тест</h2><p>Вопросы открываются после завершения экскурсии. Поиск объектов и информационные метки настраиваются отдельно.</p></div><strong><?=count($eduItems)?> вопросов</strong></div>
+ <p><a class="btn" href="/admin/education.php?tour=<?=$edit?>">◎ Настроить задания непосредственно в панорамах</a></p>
  <?php if(!empty($educationError)):?><p role="alert" class="tour-builder-error"><?=htmlspecialchars($educationError,ENT_QUOTES,'UTF-8')?></p><?php endif;?>
  <?php if(isset($_GET['settings_saved'])):?><p role="status">Настройки запуска сохранены.</p><?php endif;?><?php if(isset($_GET['question_added'])):?><p role="status">Вопрос добавлен.</p><?php endif;?>
  <form method="post" class="editor tour-test-mode">
