@@ -90,7 +90,30 @@ $db->commit();header('Location:?edit='.$edit .'&added='.$added.'#tour-add-scene'
 }}
 
 $tours=$db->query("SELECT t.*,c.title AS category_title FROM tours t LEFT JOIN tour_categories c ON c.id=t.category_id ORDER BY t.id DESC")->fetchAll();$panos=[];$scenes=[];$tourRow=null;$eduItems=[];$eduLaunchMode='auto';if($edit){$q=$db->prepare("SELECT * FROM tours WHERE id=?");$q->execute([$edit]);$tourRow=$q->fetch();$eduLaunchMode=eduTourLaunchMode($db,$edit);$q=$db->prepare("SELECT * FROM edu_items WHERE tour_id=? AND scene_id=0 AND kind='quiz' ORDER BY id");$q->execute([$edit]);$eduItems=$q->fetchAll(PDO::FETCH_ASSOC);$q=$db->prepare("SELECT s.*,p.image,p.preview,p.title panorama_title,p.projection,p.stereo,(SELECT COUNT(*) FROM hotspots h WHERE h.scene_id=s.id) hotspot_count FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.tour_id=? ORDER BY s.sort_order,s.id");$q->execute([$edit]);$scenes=$q->fetchAll();$q=$db->prepare("SELECT p.* FROM panoramas p WHERE NOT EXISTS (SELECT 1 FROM tour_scenes s WHERE s.tour_id=? AND s.panorama_id=p.id) ORDER BY p.title,p.id");$q->execute([$edit]);$panos=$q->fetchAll();}?>
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/assets/admin.css"><title>Экскурсии</title><?php if($edit):?><link rel="stylesheet" href="/assets/vendor/leaflet/leaflet.css?v=<?=filemtime(__DIR__.'/../assets/vendor/leaflet/leaflet.css')?>"><?php endif;?></head><body><aside><div class="logo">MINI<span>VR</span></div><a href="/admin/">◉ Материалы</a><a class="active">◇ Экскурсии</a><a href="/admin/tour-categories.php">▦ Направления</a><a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a><a href="/admin/quest-depth-editor.php">◈ Quest — редактор глубины</a></aside><main><header><div><small>TOUR BUILDER</small><h1><?=$tourRow?htmlspecialchars($tourRow['title']):'Экскурсии'?></h1></div><?php if($tourRow&&$scenes):?><a class="btn" target="_blank" href="/tour.php?id=<?=$edit?>">▶ ПРОСМОТРЕТЬ</a><?php endif;?></header>
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/assets/admin.css"><title>Экскурсии</title><?php if($edit):?><link rel="stylesheet" href="/assets/vendor/leaflet/leaflet.css?v=<?=filemtime(__DIR__.'/../assets/vendor/leaflet/leaflet.css')?>"><?php endif;?><style>
+.tour-builder-tabs{display:flex;gap:8px;margin:14px 0 20px;border-bottom:1px solid #315363;padding-bottom:8px}
+.tour-builder-tabs a{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border:1px solid #315363;border-radius:8px;color:inherit;text-decoration:none;background:#102b39}
+.tour-builder-tabs a.active{background:#1d5366;border-color:#79dce9;color:#fff}
+.tour-builder-tabs a span{font-size:11px;border-radius:20px;padding:2px 7px;background:#234b5b}
+.tour-testing{display:grid;gap:16px}
+.tour-testing-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.tour-testing-heading h2{margin:5px 0}.tour-testing-heading p{margin:5px 0;color:#9db5c0}
+.tour-test-mode-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}
+.tour-test-mode-options label{display:flex;align-items:flex-start;gap:10px;padding:14px;border:1px solid #315363;border-radius:9px;background:#102b39;cursor:pointer}
+.tour-test-mode-options input{margin-top:4px;accent-color:#6dd9e8}
+.tour-test-mode-options span{display:grid;gap:5px}.tour-test-mode-options small{color:#9db5c0}
+.edu-option-list{display:grid;gap:8px;margin:12px 0}
+.edu-option-row{display:grid;grid-template-columns:minmax(0,1fr) auto 36px;gap:10px;align-items:end;padding:10px;border:1px solid #315363;border-radius:8px;background:#0d2532}
+.edu-option-text{display:grid;gap:5px}.edu-option-text span{font-size:12px;color:#9db5c0}
+.edu-correct-check{display:flex;align-items:center;gap:6px;white-space:nowrap;padding:9px 4px;color:#9fe7bd}.edu-correct-check input{accent-color:#55d58a;width:18px;height:18px}
+.edu-option-remove{height:38px;font-size:22px;color:#ffaaa0;border:1px solid #70444a;background:#38252a;border-radius:6px}
+.edu-option-remove:disabled{opacity:.3;cursor:not-allowed}
+.edu-option-actions{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0 12px}.edu-option-actions small{color:#9db5c0}
+.edu-question-card{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:14px;margin:10px 0;border:1px solid #315363;border-radius:9px;background:#102b39}
+.edu-question-card>div{min-width:0}.edu-question-card small{display:block;color:#9db5c0;margin:5px 0}
+.edu-question-card ol{margin:8px 0;padding-left:22px}.edu-question-card li{padding:3px 0}.edu-question-card li.correct{color:#8de7b2;font-weight:700}
+@media(max-width:620px){.edu-option-row{grid-template-columns:minmax(0,1fr) 36px}.edu-correct-check{grid-column:1;grid-row:2;padding:0}.edu-option-remove{grid-column:2;grid-row:1}.edu-question-card{flex-direction:column}}
+</style></head><body><aside><div class="logo">MINI<span>VR</span></div><a href="/admin/">◉ Материалы</a><a class="active">◇ Экскурсии</a><a href="/admin/tour-categories.php">▦ Направления</a><a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a><a href="/admin/quest-depth-editor.php">◈ Quest — редактор глубины</a></aside><main><header><div><small>TOUR BUILDER</small><h1><?=$tourRow?htmlspecialchars($tourRow['title']):'Экскурсии'?></h1></div><?php if($tourRow&&$scenes):?><a class="btn" target="_blank" href="/tour.php?id=<?=$edit?>">▶ ПРОСМОТРЕТЬ</a><?php endif;?></header>
 <section class="editor" style="margin:12px 0;padding:12px">
  <h3>Архив экскурсии ZIP</h3>
  <?php if(isset($_GET['archive_imported'])):?><p role="status">Экскурсия импортирована как черновик. Проверьте и опубликуйте её.</p><?php endif;?>
@@ -120,7 +143,7 @@ $tours=$db->query("SELECT t.*,c.title AS category_title FROM tours t LEFT JOIN t
 <section class="editor tour-testing" id="tour-testing">
  <div class="tour-testing-heading"><div><small>ОБУЧЕНИЕ / ИТОГОВАЯ ПРОВЕРКА</small><h2>Тестирование экскурсии</h2><p>Вопросы этой вкладки будут показаны после завершения экскурсии.</p></div><strong><?=count($eduItems)?> вопросов</strong></div>
  <?php if(!empty($educationError)):?><p role="alert" class="tour-builder-error"><?=htmlspecialchars($educationError,ENT_QUOTES,'UTF-8')?></p><?php endif;?>
- <?php if(isset($_GET['settings_saved'])):?><p role="status">Настройки запуска сохранены.</p><?php endif;?>
+ <?php if(isset($_GET['settings_saved'])):?><p role="status">Настройки запуска сохранены.</p><?php endif;?><?php if(isset($_GET['question_added'])):?><p role="status">Вопрос добавлен.</p><?php endif;?>
  <form method="post" class="editor tour-test-mode">
   <input type="hidden" name="tour_id" value="<?=$edit?>"><input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['tour_builder_csrf'],ENT_QUOTES,'UTF-8')?>"><input type="hidden" name="save_edu_settings" value="1">
   <h3>Запуск итогового теста</h3>
