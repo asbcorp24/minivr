@@ -1579,6 +1579,14 @@ class MainActivity : Activity(), SensorEventListener {
         if (active && !gyro) setGyro(true)
         overlay.visibility=if(active) View.GONE else View.VISIBLE
         overlay.invalidate()
+        // If the user leaves Cardboard during a quiz, continue the same test
+        // in the native touch UI instead of leaving an invisible OpenGL page.
+        if(!active&&renderer.education.page!=null){
+            val standalone=groupId==0
+            val state=lessonState
+            clearEducation()
+            if(standalone)startStandaloneEducation(force=true) else state?.let{finishEducation(it)}
+        }
     }
 
     private fun setGyro(active: Boolean) {
