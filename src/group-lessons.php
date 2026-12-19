@@ -47,7 +47,7 @@ function lessonCommand(PDO $db,array $u,int $id,array $in,int $now):array{
             if(!$scenes)throw new InvalidArgumentException('Экскурсия недоступна.');
             foreach($scenes as &$scene){$scene['id']=(int)$scene['id'];$scene['panorama_id']=(int)$scene['panorama_id'];$scene['duration']=lessonDuration($scene['duration']);}unset($scene);
             $testMode='auto';$hasFinalQuiz=false;
-            if(dbTableExists($db,'edu_tour_settings'))$testMode=eduTourLaunchModeSafe($db,$tour);
+            if(dbTableExists($db,'edu_tour_settings'))$testMode=(string)(groupQuery($db,'SELECT launch_mode FROM edu_tour_settings WHERE tour_id=?',[$tour])->fetchColumn()?:'auto');if(!in_array($testMode,['auto','manual'],true))$testMode='auto';
             if(dbTableExists($db,'edu_items'))$hasFinalQuiz=(int)groupQuery($db,"SELECT COUNT(*) FROM edu_items WHERE tour_id=? AND scene_id=0 AND kind='quiz'",[$tour])->fetchColumn()>0;
             $s=['tour'=>$tour,'scenes'=>$scenes,'index'=>0,'status'=>'ready','deadline'=>0,'remaining'=>0,'audio'=>true,'hide'=>false,'cardboard'=>false,'view'=>null,'revision'=>0,'lesson'=>bin2hex(random_bytes(12)),'test_mode'=>$testMode,'has_final_quiz'=>$hasFinalQuiz,'quiz_started'=>false];
         }else{
