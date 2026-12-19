@@ -25,7 +25,7 @@ function eduQuizBodyFromForm(array $in):array{
  foreach($correct as $value){$index=filter_var($value,FILTER_VALIDATE_INT);if($index===false)throw new InvalidArgumentException('Неверный правильный ответ.');$selected[]=(int)$index;}
  $selected=array_values(array_unique($selected));
  if(count($selected)!==1)throw new InvalidArgumentException('Отметьте галочкой ровно один правильный ответ.');
- return eduBody(['prompt'=>$in['prompt']??'','description'=>$in['description']??'','points'=>$in['points']??1,'options'=>array_values($options),'answer'=>$selected[0]],'quiz');
+ return eduBody(['prompt'=>$in['prompt']??'','description'=>$in['description']??'','points'=>$in['points']??1,'options'=>array_values($options),'answer'=>$selected[0],'audio'=>$in['audio']??''],'quiz');
 }
 function eduNumber($v,float $min,float $max):float{if(!is_numeric($v)||!is_finite((float)$v)||(float)$v<$min||(float)$v>$max)throw new InvalidArgumentException('Неверные координаты или число.');return (float)$v;}
 function eduBody(array $in,string $kind):array{
