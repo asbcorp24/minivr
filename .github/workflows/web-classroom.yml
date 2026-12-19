@@ -26,8 +26,9 @@ jobs:
           extensions: pdo_sqlite, zip
       - name: PHP lint and tests
         run: |
-          for f in src/db.php src/auth.php src/group-lessons.php src/classroom-voice.php public/api/classroom-voice.php public/api/student.php public/classroom.php public/api/group-lesson.php public/admin/tours.php public/viewer.php public/account.php public/groups.php tests/group-lessons.php; do php -l "$f"; done
-          for f in src/education.php public/api/education.php public/admin/education.php public/education-results.php public/education-quiz.php tests/education.php; do php -l "$f" || exit 1; done
+          for f in src/db.php src/auth.php src/panorama-shares.php src/group-lessons.php src/classroom-voice.php public/api/classroom-voice.php public/api/student.php public/classroom.php public/api/group-lesson.php public/admin/tours.php public/admin/panorama-shares.php public/panorama-share.php scripts/upgrade-panorama-shares.php public/viewer.php public/account.php public/groups.php tests/group-lessons.php; do php -l "$f"; done
+          for f in src/education.php public/api/education.php public/admin/education.php public/education-results.php public/education-quiz.php tests/panorama-shares.php
+          php tests/education.php; do php -l "$f" || exit 1; done
           php tests/education.php
           php tests/group-lessons.php
           php tests/teaching-groups.php
