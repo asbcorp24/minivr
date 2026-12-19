@@ -74,4 +74,19 @@ try{
     check(voiceList($db,1,lessonRead($db,1,701000),701000)===[],'Voice expired');
     check(count(glob(CLASSROOM_VOICE_DIR.'/*')?:[])===0,'Voice files cleaned');
 }finally{foreach(glob(CLASSROOM_VOICE_DIR.'/*')?:[] as $f)unlink($f);if(is_dir(CLASSROOM_VOICE_DIR))rmdir(CLASSROOM_VOICE_DIR);}
+
+ // Manual final quiz is opt-in after the lesson finishes.
+ eduSaveTourLaunchMode($db,1,'manual');
+ $quizBody=eduBody(['prompt'=>'Q','options'=>['A','B'],'answer'=>1,'points'=>1],'quiz');
+ groupQuery($db,"INSERT INTO edu_items(tour_id,scene_id,kind,body) VALUES(1,0,'quiz',?)",[json_encode($quizBody)]);
+ $manual=lessonCommand($db,$teacher,1,['action'=>'assign','tour'=>1],200000);
+ $manualLesson=$manual['lesson'];
+ check($manual['test_mode']==='manual'&&$manual['has_final_quiz']&&!$manual['quiz_started'],'Manual quiz settings carried into group lesson');
+ $manualCommand=fn($action,$data=[],$now=200000)=>lessonCommand($db,$teacher,1,['action'=>$action,'lesson'=>$manualLesson]+$data,$now);
+ $manualCommand('durations',['durations'=>[1,1]],200000);
+ rejected(fn()=>$manualCommand('quiz-start',[],200000));
+ $manualCommand('start',[],200000);
+ check(lessonRead($db,1,202000)['status']==='finished','Manual mode lesson reaches finished');
+ $manualState=$manualCommand('quiz-start',[],202000);
+ check($manualState['quiz_started']===true,'Teacher starts manual final quiz');
 echo "Group lessons OK\n";
