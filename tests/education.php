@@ -27,6 +27,8 @@ check($badAudio,'external audio URL is rejected');
 $formQuiz=eduQuizBodyFromForm(['prompt'=>'Where is bile produced?','options'=>['Stomach','Liver','Pancreas'],'correct'=>['1'],'points'=>2]);
 check($formQuiz['options']===['Stomach','Liver','Pancreas'],'form options order');
 check($formQuiz['answer']===1,'checkbox maps to answer index');
+$spokenQuiz=eduQuizBodyFromForm(['prompt'=>'Question','options'=>['One','Two'],'correct'=>['1'],'points'=>3,'audio'=>$audio]);
+check($spokenQuiz['audio']===$audio,'in-scene quiz audio is retained by the form builder');
 $missingCorrect=false;try{eduQuizBodyFromForm(['prompt'=>'Q','options'=>['A','B'],'correct'=>[]]);}catch(InvalidArgumentException $e){$missingCorrect=true;}
 check($missingCorrect,'one correct checkbox is required');
 $multipleCorrect=false;try{eduQuizBodyFromForm(['prompt'=>'Q','options'=>['A','B'],'correct'=>['0','1']]);}catch(InvalidArgumentException $e){$multipleCorrect=true;}
