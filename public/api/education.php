@@ -34,8 +34,8 @@ try{
   if($group&&(!$state||(int)$state['tour']!==$tour||($in['lesson']??'')!==$state['lesson']||((int)$r['scene_id']===0&&($state['status']!=='finished'||(($state['test_mode']??'auto')==='manual'&&empty($state['quiz_started']))))||((int)$r['scene_id']!==0&&(!in_array($state['status'],['running','paused'],true)||(int)$r['scene_id']!==(int)$state['scenes'][$state['index']]['id']))))throw new RuntimeException('Задание больше не активно.');
   $correct=eduScore($r,$in);$b=json_decode($r['body'],true);
   $points=$correct?(int)$b['points']:0;
-  // Public standalone quizzes accept guest answers but do not create anonymous journal rows.
-  if($u&&$u['role']==='student')groupQuery($db,'INSERT INTO edu_attempts(item_id,student_id,group_id,tour_id,lesson,correct,points,created_at) VALUES(?,?,?,?,?,?,?,?)',[$r['id'],$u['id'],$group,$tour,$state['lesson']??'',(int)$correct,$points,$now]);
+  // Only teacher-led group lessons are recorded in the journal.
+  if($group>0&&$u&&$u['role']==='student')groupQuery($db,'INSERT INTO edu_attempts(item_id,student_id,group_id,tour_id,lesson,correct,points,created_at) VALUES(?,?,?,?,?,?,?,?)',[$r['id'],$u['id'],$group,$tour,$state['lesson']??'',(int)$correct,$points,$now]);
   $out=['correct'=>$correct,'points'=>$points];
  }elseif($action==='report'&&$method==='GET'){
   if(!$u||(!$group&&$u['role']!=='student')||($group&&$u['role']==='student'))throw new RuntimeException('Отчёт недоступен.');
