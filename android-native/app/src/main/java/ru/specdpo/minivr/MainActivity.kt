@@ -745,6 +745,7 @@ class MainActivity : Activity(), SensorEventListener {
                                 }
                             }
                             .setNegativeButton("Завершить"){_,_->if(group==0)educationKey=""}
+                            .setOnCancelListener{if(group==0)educationKey=""}
                             .create()
                         educationDialog=dialog;dialog.show()
                     }
