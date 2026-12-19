@@ -723,7 +723,7 @@ class MainActivity : Activity(), SensorEventListener {
         sceneEducationCurrentItem=item
         val voice=item.optString("audio").takeIf{it.isNotBlank()&&it!="null"}
         if(voice!=null)audio.playPoint(voice)
-        val replay:(()->Unit)?=if(voice==null)null else {runOnUiThread{if(sceneEducationActive)audio.playPoint(voice)}}
+        val replay:(()->Unit)?=voice?.let{path->{runOnUiThread{if(sceneEducationActive)audio.playPoint(path)}}}
         val prompt=item.optString("prompt")
         when(item.optString("kind")){
             "find"->setSceneEducationPage(NativeEducationRenderer.Page(
@@ -762,7 +762,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(!renderer.cardboard||!sceneEducationActive)return
         sceneEducationBusy=false
         val voice=item.optString("audio").takeIf{it.isNotBlank()&&it!="null"}
-        val replay:(()->Unit)?=if(voice==null)null else {runOnUiThread{if(sceneEducationActive)audio.playPoint(voice)}}
+        val replay:(()->Unit)?=voice?.let{path->{runOnUiThread{if(sceneEducationActive)audio.playPoint(path)}}}
         setSceneEducationPage(NativeEducationRenderer.Page(
             title=item.optString("prompt"),
             subtitle="Наведите прицел на объект и удерживайте взгляд 2 секунды.",
