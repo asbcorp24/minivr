@@ -25,7 +25,8 @@ function apply(data){
  state=data.state;offset=data.now-Date.now();
  const labels={ready:'Ожидание запуска',running:'Экскурсия идёт',paused:'Пауза',finished:'Экскурсия завершена'};
  status.textContent=lastCommandError||(state?labels[state.status]:'Экскурсия не назначена');
- const visible=!!state&&(cfg.teacher||['running','paused'].includes(state.status));
+ const finished=!!state&&!cfg.teacher&&state.status==='finished'&&frameReady&&loadedLesson===state.lesson;
+ const visible=!!state&&(cfg.teacher||['running','paused'].includes(state.status)||finished);
  document.body.classList.toggle('hide-ui',!cfg.teacher&&visible&&state.hide);
  if(!visible){frame.hidden=true;frameReady=false;loadedTour=null;loadedLesson=null;sceneKey='';if(frame.hasAttribute('src'))frame.removeAttribute('src');showNotice(state?labels[state.status]:'Ожидание назначения экскурсии…');if(!cfg.teacher&&state?.status==='finished'){const a=document.createElement('a');a.href='/education-quiz.php?tour='+state.tour+'&group='+cfg.group;a.textContent='Пройти итоговый тест';a.style.display='block';notice.append(a);}}
  else {
@@ -34,7 +35,7 @@ function apply(data){
   if(loadedTour!==state.tour||loadedLesson!==state.lesson){
    frameReady=false;loadedTour=state.tour;loadedLesson=state.lesson;sceneKey='';
    frame.src='/viewer.php?id='+scene.panorama_id+'&tour='+state.tour+'&scene='+scene.id+'&classroom='+cfg.group;
-  }else syncFrame();
+  }else if(finished){message('education-finished',{lesson:state.lesson});notice.hidden=false;notice.style.pointerEvents='none';notice.textContent='Экскурсия завершена';}else{notice.style.pointerEvents='';message('education-running');syncFrame();}
  }
  if(cfg.teacher)renderControls();
  voice.update(data);
