@@ -4,7 +4,7 @@ require_once __DIR__.'/../../src/auth.php';
 authStart();$user=authRequire(['admin']);
 require_once __DIR__.'/../../src/panorama-shares.php';
 require_once __DIR__.'/../../src/panorama-thumbnails.php';
-$db=db();$error='';$message='';
+$db=db();$error='';$message='';header('Cache-Control: no-store, no-cache, must-revalidate');
 try{panoramaShareSchema($db);}catch(Throwable $e){http_response_code(503);exit('Не удалось подготовить временные ссылки. '.htmlspecialchars($e->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));}
 if($_SERVER['REQUEST_METHOD']==='POST'){
     try{
@@ -58,7 +58,7 @@ function shareDate(int $v):string{return date('d.m.Y H:i',$v);}
 <form method="post" id="share-create-form"><input type="hidden" name="csrf" value="<?=shareH(authCsrf())?>">
 <div class="share-grid"><?php foreach($panoramas as $p):?><div class="share-pano"><img loading="lazy" src="<?=shareH(panoramaThumbnailUrl((string)$p['image'],'thumb')?:((string)$p['image']))?>" alt=""><label><input type="checkbox" name="panorama_ids[]" value="<?=(int)$p['id']?>"><span><b><?=shareH((string)$p['title'])?></b><small>ID <?=(int)$p['id']?></small></span></label></div><?php endforeach;?></div>
 <div class="share-select-actions"><button type="button" id="share-select-page">Выбрать все на странице</button><button type="button" id="share-clear-page">Снять выбор на странице</button><span class="share-muted" id="share-selected-count">Выбрано: 0</span></div>
-<div class="share-create"><label>Срок действия ссылки<select name="expires_hours"><option value="1">1 час</option><option value="6">6 часов</option><option value="12">12 часов</option><option value="24" selected>1 день</option><option value="72">3 дня</option><option value="168">7 дней</option><option value="336">14 дней</option><option value="720">30 дней</option><option value="2160">90 дней</option><option value="8760">365 дней</option></select></label><button type="submit" name="create_share" value="1">СОЗДАТЬ ВРЕМЕННУЮ ССЫЛКУ</button></div>
+<div class="share-create"><label>Срок действия, часов<input type="number" name="expires_hours" min="1" max="8760" step="1" value="24" required><small class="share-muted">От 1 часа до 365 дней. Например, 36 часов — полтора дня.</small></label><button type="submit" name="create_share" value="1">СОЗДАТЬ ВРЕМЕННУЮ ССЫЛКУ</button></div>
 </form>
 <?php if($pages>1):?><nav class="share-pager"><?php if($page>1):?><a href="?q=<?=rawurlencode($q)?>&page=<?=$page-1?>">← Назад</a><?php endif;?><span class="share-muted">Страница <?=$page?> из <?=$pages?></span><?php if($page<$pages):?><a href="?q=<?=rawurlencode($q)?>&page=<?=$page+1?>">Далее →</a><?php endif;?></nav><?php endif;?>
 </section>
