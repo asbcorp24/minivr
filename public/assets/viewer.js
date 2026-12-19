@@ -1,3 +1,4 @@
+import {createEducationPlayer} from '/assets/education-player.js?v=1';
 import {createClassroomInk} from '/assets/classroom-ink.js?v=2';
 import {imageQualityPolicy,configurePhotoTexture,installSharedPhoto} from '/assets/image-quality.js?v=1';
 import {layerOwners,fillLayer,cleanBackdrop} from '/assets/depth-occlusion-fill.js?v=1';
@@ -1870,7 +1871,9 @@ guidedSetup();
 if(classroom)setupClassroomBridge();
 try{sessionStorage.removeItem(cardboardRestoreKey)}catch{}
 window.addEventListener('pagehide',()=>{panoramaObjectSystem?.dispose();bloomPipeline?.dispose();},{once:true});
+const educationPlayer=createEducationPlayer({THREE,scene,camera,renderer,root,getMode:getViewerMode});
 renderer.setAnimationLoop((time)=>{
+ educationPlayer.update();
  const trackTime=classroomTarget||classroomInkActive?null:narration.sceneTime();
  if(trackTime!==null&&trackFrames.length&&getViewerMode()===ViewerMode.DESKTOP&&!orientation&&!guidedTarget){
   const frame=sampleCamera(trackFrames,trackTime,trackInitial);
