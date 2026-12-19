@@ -7,7 +7,8 @@ try{
  $tour=(int)($_GET['tour']??0);$group=(int)($_GET['group']??0);
  if($method==='POST'){
   if(!$u){http_response_code(401);exit('{"error":"Войдите в систему"}');}
-  if(!hash_equals(authCsrf(),$_SERVER['HTTP_X_CSRF_TOKEN']??'')){http_response_code(403);exit('{"error":"Неверный токен"}');}
+  if(str_starts_with(authBearerHeader(),'Bearer ')&&$u['role']!=='student'){http_response_code(403);exit('{"error":"Недоступно"}');}
+  if(!str_starts_with(authBearerHeader(),'Bearer ')&&!hash_equals(authCsrf(),$_SERVER['HTTP_X_CSRF_TOKEN']??'')){http_response_code(403);exit('{"error":"Неверный токен"}');}
   $raw=file_get_contents('php://input',false,null,0,16385);if(strlen($raw)>16384)throw new InvalidArgumentException('Запрос слишком большой.');
   $in=json_decode($raw,true,512,JSON_THROW_ON_ERROR);if(!is_array($in))throw new InvalidArgumentException('Неверный запрос.');
  }

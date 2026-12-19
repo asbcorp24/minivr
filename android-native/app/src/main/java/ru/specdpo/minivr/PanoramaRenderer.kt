@@ -32,6 +32,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
     @Volatile var screenHeightMm=0f
     private val optics=CardboardOptics()
     private val waitingClock=NativeWaitingClock()
+    internal val education=NativeEducationRenderer()
     @Volatile var classroomWaiting=false
     @Volatile var depthEnabled = true
     @Volatile var rayDepthEnabled=true
@@ -153,7 +154,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         val restoring=contextRevision>0
         contextRevision++
         optics.resetContext()
-        waitingClock.resetContext()
+        waitingClock.resetContext();education.resetContext()
         native3DObjects.onSurfaceCreated()
         classroomInk.initialize()
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -310,7 +311,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glViewport(0, 0, width, height)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         if(stereoFrame&&classroomWaiting){
-            waitingClock.draw(width,height)
+            if(education.page!=null)education.draw(width,height,yaw,pitch) else waitingClock.draw(width,height)
             if(optical)optics.end(profile,screenWidthMm,screenHeightMm)
             return
         }

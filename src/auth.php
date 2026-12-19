@@ -43,7 +43,7 @@ function authClearBearer():void {
 function authCurrent(?PDO $connection=null):?array {
     // Native student tokens are read-only credentials, never web admin sessions.
     $bearer=authBearerHeader();
-    if(in_array(basename($_SERVER['SCRIPT_NAME']??''),['student.php','group-lesson.php','classroom-voice.php'],true)&&str_starts_with($bearer,'Bearer ')){
+    if(in_array(basename($_SERVER['SCRIPT_NAME']??''),['student.php','group-lesson.php','classroom-voice.php','education.php'],true)&&str_starts_with($bearer,'Bearer ')){
         $token=substr($bearer,7);
         if(!preg_match('/^[a-f0-9]{64}$/D',$token))return null;
         $db=$connection??db();
