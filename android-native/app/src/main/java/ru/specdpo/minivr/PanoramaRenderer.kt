@@ -312,7 +312,8 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         // The native education screen is drawn into the stereo framebuffer before
         // Cardboard optical correction, both for standalone and teacher-led tests.
-        if(stereoFrame&&education.page!=null){
+        val educationPage=education.page
+        if(stereoFrame&&educationPage!=null&&!educationPage.overlay){
             education.draw(width,height,yaw,pitch)
             if(optical)optics.end(profile,screenWidthMm,screenHeightMm)
             return
@@ -464,6 +465,7 @@ class PanoramaRenderer : GLSurfaceView.Renderer {
         }
         native3DObjects.draw(width, height, yaw, pitch, stereoFrame)
         classroomInk.draw(width,height,yaw,pitch,renderFov,eyes)
+        if(stereoFrame&&education.page?.overlay==true)education.draw(width,height,yaw,pitch)
         if(optical)optics.end(profile,screenWidthMm,screenHeightMm)
         // Spring-like translation only while the user is turning or tilting.
         motionX *= .97f
