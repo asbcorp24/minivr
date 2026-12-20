@@ -88,7 +88,7 @@ target_link_libraries(minivr-server PRIVATE
   ${MINIVR_PASSWORD_TARGET}
 )
 if(WIN32)
-  target_link_libraries(minivr-server PRIVATE ws2_32 crypt32)
+  target_link_libraries(minivr-server PRIVATE ws2_32 mswsock crypt32)
 endif()
 target_compile_options(minivr-server PRIVATE -Wall -Wextra)
 install(TARGETS minivr-server DESTINATION bin)
