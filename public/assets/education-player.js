@@ -103,7 +103,7 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode,
   vrMode=true;playTaskAudio(item);
   if(item.kind==='find'){
    active=item;labels();
-   const actions=[{text:'▶',action:()=>{stereo.hide();findStart=performance.now()+800;findDirection=null;},color:'#12566a'}];
+   const actions=[{text:'▶',action:()=>{findStart=performance.now()+800;findDirection=null;stereo.show(item.prompt,[{text:'⏭',action:skipCurrent,color:'#354451'}],undefined,true,true);},color:'#12566a'}];
    if(item.audio)actions.push({text:'↻',action:()=>playTaskAudio(item)});
    actions.push({text:'⏭',action:skipCurrent,color:'#354451'});
    stereo.show(item.prompt,actions);return;
@@ -151,7 +151,7 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode,
    if(mode==='desktop'){if(stereo.active)stereo.hide();vrMode=false;return false;}
    if(sceneEndedFlag&&hasTasks()&&!promptShown&&!sceneCompleted)showVRStartPrompt();
    if(feedbackNext&&now>=feedbackUntil){const f=feedbackNext;feedbackNext=null;f();}
-   if(findStart&&active&&now>=findStart){
+   if(findStart&&active&&now>=findStart&&!stereo.focused){
     const d=direction();
     if(!findDirection||Math.abs(((d.yaw-findDirection.yaw+540)%360)-180)+Math.abs(d.pitch-findDirection.pitch)>3){findDirection=d;findSince=now;}
     else if(now-findSince>=2000){findStart=0;findDirection=null;answer(active,d);}
