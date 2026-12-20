@@ -1,8 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
-project(minivr_server LANGUAGES CXX)
+project(minivr_server LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(POLICY CMP0167)
+  cmake_policy(SET CMP0167 NEW)
+endif()
 
 find_package(SQLite3 REQUIRED)
 find_package(OpenSSL REQUIRED)
@@ -26,14 +30,13 @@ if(WIN32)
   FetchContent_MakeAvailable(httplib)
 
   # Portable bcrypt implementation: verifies PHP-compatible $2y$ hashes.
+  # This upstream repository has no CMakeLists.txt; MakeAvailable downloads it
+  # without adding a subdirectory, then we compile its C sources below.
   FetchContent_Declare(minivr_bcrypt_src
     GIT_REPOSITORY https://github.com/trusch/libbcrypt.git
     GIT_TAG d6523c370de6e724ce4ec703e2449b5b028ea3b1
   )
-  FetchContent_GetProperties(minivr_bcrypt_src)
-  if(NOT minivr_bcrypt_src_POPULATED)
-    FetchContent_Populate(minivr_bcrypt_src)
-  endif()
+  FetchContent_MakeAvailable(minivr_bcrypt_src)
 
   add_library(minivr_bcrypt STATIC
     ${minivr_bcrypt_src_SOURCE_DIR}/src/bcrypt.c
