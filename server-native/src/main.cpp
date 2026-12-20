@@ -123,7 +123,8 @@ public:
   for(auto path:{"/api/mobile.php","/api/student.php","/api/desktop-session.php","/api/group-lesson.php","/api/classroom-voice.php"}){server.Get(path,handler);server.Post(path,handler);}
   // Serve media explicitly instead of relying on cpp-httplib mount points.
   // This is reliable with Windows drive paths and nested tile directories.
-  server.Get(R"(/(uploads|tiles)/(.+))",[this](const httplib::Request&r,httplib::Response&res){
+  server.Get(std::regex(R"(/(uploads|tiles)/(.+))"),[this](const httplib::Request&r,httplib::Response&res){
+   std::cerr<<"[MEDIA] request "<<r.path<<std::endl;
    try{
     const auto folder=r.matches[1].str();
     const auto relative=fs::path(r.matches[2].str());
@@ -131,6 +132,7 @@ public:
     for(const auto&part:relative)check(part!=".."&&part!=".", "Invalid media path",400);
     const auto base=fs::canonical(root/folder);
     const auto file=fs::canonical(base/relative);
+    std::cerr<<"[MEDIA] resolved "<<file.string()<<std::endl;
     const auto rel=fs::relative(file,base);
     check(!rel.empty()&&!rel.is_absolute()&&*rel.begin()!="..","Invalid media path",403);
     check(fs::is_regular_file(file),"Media file not found",404);
@@ -148,4 +150,4 @@ public:
   server.Get("/health",[](const auto&,auto&r){reply(r,{{"ok",true},{"server","minivr-native"}});});
  }
 };
-int main(int argc,char**argv){try{if(argc!=2){std::cerr<<"Usage: minivr-server config.json\n";return 2;}auto cfg=J::parse(read(argv[1]));App app(cfg);httplib::Server server;server.new_task_queue=[n=std::clamp(cfg.value("threads",8),2,32)]{return new httplib::ThreadPool(n);};server.set_payload_max_length(1048576);server.set_read_timeout(10,0);server.set_write_timeout(30,0);app.setup(server);int wsPort=cfg.value("ws_port",8081);std::unique_ptr<live::Server> liveServer;if(wsPort>0&&wsPort<=65535)liveServer=std::make_unique<live::Server>(cfg.value("bind",std::string("127.0.0.1")),wsPort,[&app](auto ip,auto target,auto cookie){return app.liveSnapshot(ip,target,cookie);});std::cout<<"MiniVR native server listening\n";return server.listen(cfg.value("bind",std::string("127.0.0.1")),cfg.value("port",8080))?0:1;}catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char**argv){try{if(argc!=2){std::cerr<<"Usage: minivr-server config.json\n";return 2;}auto cfg=J::parse(read(argv[1]));App app(cfg);httplib::Server server;server.new_task_queue=[n=std::clamp(cfg.value("threads",8),2,32)]{return new httplib::ThreadPool(n);};server.set_payload_max_length(1048576);server.set_read_timeout(10,0);server.set_write_timeout(30,0);app.setup(server);int wsPort=cfg.value("ws_port",8081);std::unique_ptr<live::Server> liveServer;if(wsPort>0&&wsPort<=65535)liveServer=std::make_unique<live::Server>(cfg.value("bind",std::string("127.0.0.1")),wsPort,[&app](auto ip,auto target,auto cookie){return app.liveSnapshot(ip,target,cookie);});std::cerr<<"[START] cwd="<<fs::current_path().string()<<std::endl;std::cerr<<"[START] media_root="<<fs::canonical(cfg.at("media_root").get<std::string>()).string()<<std::endl;for(const auto&name:{"uploads","tiles"}){auto p=fs::path(cfg.at("media_root").get<std::string>())/name;std::cerr<<"[START] "<<name<<" exists="<<fs::is_directory(p)<<" path="<<fs::absolute(p).string()<<std::endl;}std::cout<<"MiniVR native server listening\n";return server.listen(cfg.value("bind",std::string("127.0.0.1")),cfg.value("port",8080))?0:1;}catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
