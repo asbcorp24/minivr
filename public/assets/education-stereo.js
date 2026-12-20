@@ -33,5 +33,5 @@ export function createEducationStereo({THREE,scene,camera,renderer}){
   if(hit&&progress>=1&&!latched){latched=true;hit.userData.action()}
   return true;
  }
- return {show,hide,update,get active(){return enabled}};
+ return {show,hide,update,get active(){return enabled},get focused(){return !!focus}};
 }
