@@ -593,6 +593,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var sceneEducationMenuPage=0
     private var sceneEducationPoints=0
     private var sceneEducationCorrect=0
+    private var sceneEducationSkipped=0
     private var sceneEducationActive=false
     private var sceneEducationBusy=false
     private var sceneEducationCurrentItem:JSONObject?=null
@@ -610,8 +611,8 @@ class MainActivity : Activity(), SensorEventListener {
         audio.stop()
         sceneEducationActive=true
         setSceneEducationPage(NativeEducationRenderer.Page(
-            "Учебные задания",options=listOf("Начать задания"),subtitle="Удерживайте взгляд на кнопке 2 секунды",
-            overlay=true,select={_->runOnUiThread{if(sceneEducationActive)openSceneEducationTask(0)}}
+            "Учебные задания",options=listOf("Начать задания","Пропустить все"),subtitle="Удерживайте взгляд на кнопке 2 секунды",
+            overlay=true,select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)openSceneEducationTask(0)else skipSceneEducation(true)}}}
         ))
     }
     private fun sceneEducationBlocksNext():Boolean =
@@ -655,6 +656,7 @@ class MainActivity : Activity(), SensorEventListener {
         sceneEducationMenuPage=0
         sceneEducationPoints=0
         sceneEducationCorrect=0
+        sceneEducationSkipped=0
         sceneEducationActive=false
         sceneEducationBusy=false
         sceneEducationCurrentItem=null
@@ -724,7 +726,7 @@ class MainActivity : Activity(), SensorEventListener {
                     options=choices,
                     subtitle="Удерживайте взгляд на выбранном ответе 2 секунды.",
                     select={answer->runOnUiThread{submitSceneQuiz(item,answer)}},
-                    replay=replay
+                    replay=replay,skip={runOnUiThread{skipSceneEducation(false)}}
                 ))
             }
             else->{
@@ -732,9 +734,9 @@ class MainActivity : Activity(), SensorEventListener {
                 val title=if(description==null)prompt else "$prompt\n\n$description"
                 setSceneEducationPage(NativeEducationRenderer.Page(
                     title=title,
-                    options=listOf("Продолжить","Назад к заданиям"),
+                    options=listOf("Продолжить"),
                     subtitle="Информационное задание",
-                    select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)advanceSceneEducation()else showSceneEducationMenu()}}},
+                    select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)advanceSceneEducation()else skipSceneEducation(false)}}},
                     replay=replay
                 ))
             }
@@ -750,6 +752,7 @@ class MainActivity : Activity(), SensorEventListener {
             subtitle="Задание "+(sceneEducationIndex+1)+" / "+sceneEducationItems.size+" · Удерживайте взгляд 2 с",
             replay=replay,
             overlay=true,
+            skip={runOnUiThread{skipSceneEducation(false)}},
             gaze={yaw,pitch->runOnUiThread{submitSceneFind(item,yaw,pitch)}}
         ))
     }
@@ -773,10 +776,10 @@ class MainActivity : Activity(), SensorEventListener {
                 if(data==null){
                     setSceneEducationPage(NativeEducationRenderer.Page(
                         "Не удалось проверить ответ",
-                        options=listOf("Повторить поиск","К заданиям"),
+                        options=listOf("Повторить поиск","Пропустить"),
                         subtitle=response.exceptionOrNull()?.message?:"Проверьте соединение с сервером.",
                         color=0xffffcc66.toInt(),
-                        select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)startSceneFind(item)else showSceneEducationMenu()}}}
+                        select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)startSceneFind(item)else skipSceneEducation(false)}}}
                     ))
                     return@runOnUiThread
                 }
@@ -826,10 +829,10 @@ class MainActivity : Activity(), SensorEventListener {
                 if(data==null){
                     setSceneEducationPage(NativeEducationRenderer.Page(
                         "Не удалось проверить ответ",
-                        options=listOf("Повторить","К заданиям"),
+                        options=listOf("Повторить","Пропустить"),
                         subtitle=response.exceptionOrNull()?.message?:"Проверьте соединение с сервером.",
                         color=0xffffcc66.toInt(),
-                        select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)openSceneEducationTask(sceneEducationIndex)else showSceneEducationMenu()}}}
+                        select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)openSceneEducationTask(sceneEducationIndex)else skipSceneEducation(false)}}}
                     ))
                     return@runOnUiThread
                 }
@@ -858,13 +861,20 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
     }
+    private fun skipSceneEducation(all:Boolean){
+        if(!sceneEducationActive||sceneEducationBusy||sceneEducationFinished)return
+        audio.playPoint(null)
+        sceneEducationSkipped+=if(all)sceneEducationItems.size-sceneEducationIndex else 1
+        if(all)sceneEducationIndex=sceneEducationItems.lastIndex
+        advanceSceneEducation()
+    }
     private fun advanceSceneEducation(){
         if(!sceneEducationActive)return
         val next=sceneEducationIndex+1
         if(next>=sceneEducationItems.size){
             sceneEducationFinished=true
             setSceneEducationPage(NativeEducationRenderer.Page(
-                "Задания завершены",subtitle="Баллы: $sceneEducationPoints",color=0xff65ebbb.toInt(),overlay=true))
+                "Задания завершены",subtitle="Баллы: $sceneEducationPoints · Пропущено: $sceneEducationSkipped",color=0xff65ebbb.toInt(),overlay=true))
             val doneToken=sceneEducationViewToken
             ui.postDelayed({
                 if(sceneEducationViewToken==doneToken){
