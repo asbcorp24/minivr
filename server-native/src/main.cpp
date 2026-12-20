@@ -112,11 +112,27 @@ class App{
    return {{"items",items},{"csrf",u["csrf"]},{"student",u["role"]=="student"},{"lesson",s.is_null()?std::string():str(s["lesson"])}};
   }
   if(action=="answer"&&r.method=="POST"){
-   check(g>0&&u["role"]=="student"&&s["status"]=="finished"&&(s.value("test_mode",std::string("auto"))=="auto"||s.value("quiz_started",false)),"Итоговый тест не запущен",403);
+   check(g>0&&u["role"]=="student","Только ученик может отвечать",403);
    auto in=J::parse(r.body);check(in.is_object()&&in.value("lesson",J())==s["lesson"],"Занятие изменилось",409);
-   I item=integer(in.at("item"));auto row=db.one("SELECT id,body FROM edu_items WHERE id=? AND tour_id=? AND scene_id=0 AND kind='quiz'",{item,tour});check(!row.is_null(),"Вопрос не найден",404);
-   J b=parse(str(row["body"]),J::object());I answer=integer(in.at("answer"));check(b.contains("options")&&answer>=0&&answer<I(b["options"].size()),"Неверный ответ");
-   bool correct=answer==integer(b["answer"]);I points=correct?integer(b["points"]):0;
+   I item=integer(in.at("item"));auto row=db.one("SELECT id,scene_id,kind,body FROM edu_items WHERE id=? AND tour_id=?",{item,tour});check(!row.is_null(),"Задание не найдено",404);
+   I scene=integer(row["scene_id"]);std::string kind=str(row["kind"]);J b=parse(str(row["body"]),J::object());bool final=scene==0;
+   if(final)check(s["status"]=="finished"&&(s.value("test_mode",std::string("auto"))=="auto"||s.value("quiz_started",false))&&kind=="quiz","Итоговый тест не запущен",403);
+   else check(active(s)&&scene==integer(s["scenes"][integer(s["index"])]["id"]),"Задание не относится к текущей панораме",409);
+   bool correct=false;
+   if(kind=="quiz"){I answer=integer(in.at("answer"));check(b.contains("options")&&answer>=0&&answer<I(b["options"].size()),"Неверный ответ");correct=answer==integer(b["answer"]);}
+   else if(kind=="find"){
+    double yaw=num(in.at("yaw")),pitch=num(in.at("pitch"));check(yaw>=-180&&yaw<=180&&pitch>=-90&&pitch<=90,"Неверные координаты");
+    if(b.contains("polygon")&&b["polygon"].is_array()&&b["polygon"].size()>=3){
+     auto wrap=[](double x){return std::fmod(std::fmod(x+180.,360.)+360.,360.)-180.;};
+     std::vector<std::pair<double,double>> pts;double prev=num(b["polygon"][0][0]);for(auto&p:b["polygon"]){double x=prev+wrap(num(p[0])-prev);pts.emplace_back(x,num(p[1]));prev=x;}
+     double center=0;for(auto&p:pts)center+=p.first;center/=pts.size();double x=center+wrap(yaw-center);bool inside=false;
+     for(size_t a=0,z=pts.size()-1;a<pts.size();z=a++){auto [ax,ay]=pts[z];auto [bx,by]=pts[a];if((ay>pitch)!=(by>pitch)&&x<(bx-ax)*(pitch-ay)/(by-ay)+ax)inside=!inside;}correct=inside;
+    }else{
+     constexpr double rad=3.14159265358979323846/180.;double y=yaw*rad,p=pitch*rad,ty=num(b.at("yaw"))*rad,tp=num(b.at("pitch"))*rad;
+     double dot=std::sin(tp)*std::sin(p)+std::cos(tp)*std::cos(p)*std::cos(y-ty);double distance=std::acos(std::clamp(dot,-1.,1.))/rad;correct=distance<=num(b.value("radius",J(8)));
+    }
+   }else throw Error(400,"Это задание не требует ответа");
+   I points=correct?integer(b.value("points",J(1))):0;
    db.query("INSERT INTO edu_attempts(item_id,student_id,group_id,tour_id,lesson,correct,points,created_at) VALUES(?,?,?,?,?,?,?,?)",{item,u["id"],g,tour,s["lesson"],correct?1:0,points,t});
    return {{"correct",correct},{"points",points}};
   }
