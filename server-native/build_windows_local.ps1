@@ -35,7 +35,7 @@ set -e
 export PATH=/ucrt64/bin:/usr/bin:$PATH
 cd '__MSYS_PATH__'
 echo '[1/3] Installing required UCRT64 packages...'
-pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-cpp-httplib mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-nlohmann-json mingw-w64-ucrt-x86_64-libxcrypt mingw-w64-ucrt-x86_64-pkgconf
+pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-nlohmann-json mingw-w64-ucrt-x86_64-pkgconf
 __CLEAN_COMMAND__
 echo '[2/3] Configuring CMake...'
 cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release

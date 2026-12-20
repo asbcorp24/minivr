@@ -7,7 +7,11 @@
 #include <sqlite3.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
+#ifdef _WIN32
+#include <bcrypt/bcrypt.h>
+#else
 #include <crypt.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -109,7 +113,13 @@ public:
   auto webDir=fs::path(cfg.value("web_index",std::string("web/index.html"))).parent_path();
   for(auto folder:{"assets","native"})if(fs::is_directory(webDir/folder))server.set_mount_point(std::string("/")+folder,(webDir/folder).string());
   server.Get("/api/server-info",[this](const httplib::Request&r,httplib::Response&res){if(!lan(r.remote_addr)){res.status=403;return;}reply(res,{{"ws_port",cfg.value("ws_port",8081)}});});
-  auto handler=[this](const httplib::Request&r,httplib::Response&res){try{std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);if(r.path=="/api/mobile.php"){check(r.method=="GET","Method not allowed",405);reply(res,catalog(r));}else if(r.path=="/api/group-lesson.php"){reply(res,lesson(r));}else if(r.path=="/api/classroom-voice.php"){voice(r,res);}else{auto a=r.get_param_value("action");bool student=r.path=="/api/student.php";if(a=="local"&&student&&r.method=="POST"){reply(res,enroll(r,J::parse(r.body),res));return;}if(a=="login"&&r.method=="POST"){auto in=J::parse(r.body);auto u=db.one("SELECT * FROM users WHERE username=?",{str(in.at("username"))});auto pw=str(in.at("password"));check(!pw.empty()&&pw.size()<=1024&&!u.is_null()&&u["active"]==1&&u["role"]==(student?J("student"):in.at("role")),"Неверный логин или пароль",401);auto h=str(u["password_hash"]);crypt_data cd{};const char* result=crypt_r(pw.c_str(),h.c_str(),&cd);check(result&&h==result,"Неверный логин или пароль",401);reply(res,issue(u,res,student));return;}auto u=auth(r);if(a=="logout"&&r.method=="POST"){if(!student)csrf(r,u);db.query("DELETE FROM native_sessions WHERE token_hash=?",{hash(credential(r))});res.set_header("Set-Cookie","MINIVR=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict");reply(res,{{"ok",true}});}else if(r.method=="GET"&&(a.empty()||a=="groups"||a=="session"))reply(res,{{"name",u["display_name"]},{"role",u["role"]},{"groups",groups(u)},{"csrf",u["csrf"]}});else throw Error(405,"Method not allowed");}}catch(const Error&e){reply(res,{{"error",e.what()},{"code",e.status==401?"session_invalid":"request_failed"}},e.status);}catch(const J::exception&){reply(res,{{"error","Invalid JSON or parameters"}},400);}catch(const std::exception&e){std::cerr<<e.what()<<'\n';reply(res,{{"error","Server error"}},500);}};
+  auto handler=[this](const httplib::Request&r,httplib::Response&res){try{std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);if(r.path=="/api/mobile.php"){check(r.method=="GET","Method not allowed",405);reply(res,catalog(r));}else if(r.path=="/api/group-lesson.php"){reply(res,lesson(r));}else if(r.path=="/api/classroom-voice.php"){voice(r,res);}else{auto a=r.get_param_value("action");bool student=r.path=="/api/student.php";if(a=="local"&&student&&r.method=="POST"){reply(res,enroll(r,J::parse(r.body),res));return;}if(a=="login"&&r.method=="POST"){auto in=J::parse(r.body);auto u=db.one("SELECT * FROM users WHERE username=?",{str(in.at("username"))});auto pw=str(in.at("password"));check(!pw.empty()&&pw.size()<=1024&&!u.is_null()&&u["active"]==1&&u["role"]==(student?J("student"):in.at("role")),"Неверный логин или пароль",401);auto h=str(u["password_hash"]);
+#ifdef _WIN32
+      check(h.size()==60 && (h.rfind("$2y$",0)==0 || h.rfind("$2b$",0)==0 || h.rfind("$2a$",0)==0) && bcrypt_checkpw(pw.c_str(),h.c_str())==0,"Неверный логин или пароль",401);
+#else
+      crypt_data cd{};const char* result=crypt_r(pw.c_str(),h.c_str(),&cd);check(result&&h==result,"Неверный логин или пароль",401);
+#endif
+      reply(res,issue(u,res,student));return;}auto u=auth(r);if(a=="logout"&&r.method=="POST"){if(!student)csrf(r,u);db.query("DELETE FROM native_sessions WHERE token_hash=?",{hash(credential(r))});res.set_header("Set-Cookie","MINIVR=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict");reply(res,{{"ok",true}});}else if(r.method=="GET"&&(a.empty()||a=="groups"||a=="session"))reply(res,{{"name",u["display_name"]},{"role",u["role"]},{"groups",groups(u)},{"csrf",u["csrf"]}});else throw Error(405,"Method not allowed");}}catch(const Error&e){reply(res,{{"error",e.what()},{"code",e.status==401?"session_invalid":"request_failed"}},e.status);}catch(const J::exception&){reply(res,{{"error","Invalid JSON or parameters"}},400);}catch(const std::exception&e){std::cerr<<e.what()<<'\n';reply(res,{{"error","Server error"}},500);}};
   for(auto path:{"/api/mobile.php","/api/student.php","/api/desktop-session.php","/api/group-lesson.php","/api/classroom-voice.php"}){server.Get(path,handler);server.Post(path,handler);}
   for(auto folder:{"uploads","tiles"}){auto p=root/folder;if(fs::is_directory(p))server.set_mount_point(std::string("/")+folder,p.string(),{{"Cache-Control","public, max-age=3600"},{"X-Content-Type-Options","nosniff"}});}
   server.set_file_extension_and_mimetype_mapping("webp","image/webp");server.set_file_extension_and_mimetype_mapping("glb","model/gltf-binary");server.set_file_extension_and_mimetype_mapping("gltf","model/gltf+json");server.set_file_extension_and_mimetype_mapping("m4a","audio/mp4");
