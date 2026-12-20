@@ -126,7 +126,7 @@ object QuestBridge {
     @JvmStatic fun classroomTarget():IntArray {
         if(classroomMode()!=2){classroomKey="";classroomTarget=null;return intArrayOf()}
         val s=QuestClassroom.state?:return intArrayOf()
-        val id=s.optInt("tour");val lesson=s.optString("lesson");val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0
+        val id=s.optInt("tour");val lesson=s.optString("lesson");val currentScene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0;val scene=if(QuestClassroom.educationPinnedScene>0)QuestClassroom.educationPinnedScene else currentScene
         val key="$lesson:$scene"
         if(key!=classroomKey&&classroomPreparing.compareAndSet(false,true)){
             classroomWorker.execute{
@@ -799,8 +799,10 @@ object QuestBridge {
     private var menuBuilding=false
     private var menuVersion=0
     @Volatile private var deliveredGeometry=0
-    @JvmStatic fun menuContentStamp():String =
-        "${QuestClassroom.signedIn}|${QuestClassroom.group}|${QuestClassroom.status}|${QuestClassroom.educationRevision}|${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
+    @JvmStatic fun menuContentStamp():String {
+        QuestClassroom.educationTick()
+        return "${QuestClassroom.signedIn}|${QuestClassroom.group}|${QuestClassroom.status}|${QuestClassroom.educationRevision}|${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
+    }
     @JvmStatic fun requestMenuBitmap(context:Context,selected:Int,tour:Boolean){
         synchronized(menuLock){
             menuRequested=MenuRequest(context.applicationContext,selected,tour,++menuVersion)
