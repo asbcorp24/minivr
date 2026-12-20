@@ -280,7 +280,7 @@ internal object QuestClassroom {
             if(educationIndex>=educationQueue.size){clearEducation();return@post}
             val item=educationQueue[educationIndex]
             if(index<0||index>=educationOptions.size){skipEducation();return@post}
-            if(item.optString("kind")=="quiz")submitEducation(item,index,null)
+            if(item.optString("kind")=="quiz")submitEducation(item,index,null) else skipEducation()
         }
     }
     private fun skipEducation(){
