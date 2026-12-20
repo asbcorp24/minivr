@@ -15,9 +15,15 @@ export function createEducationStereo({THREE,scene,camera,renderer}){
   const map=new THREE.CanvasTexture(cv);map.colorSpace=THREE.SRGBColorSpace;
   const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));m.position.set(x,y,0);m.renderOrder=1000;m.layers.enableAll();group.add(m);if(action){m.userData.action=action;targets.push(m)}return m;
  }
- function show(title,buttons=[],color,anchor=true){clear();enabled=true;group.visible=true;if(anchor){pose();group.position.copy(origin).addScaledVector(dir,2.8);group.quaternion.copy(q)}
-  textMesh(title,1.8,.42,0,.76,null,color);
-  const rows=Math.ceil(buttons.length/2),height=Math.min(.29,1.25/Math.max(rows,1));buttons.forEach((b,i)=>textMesh(b.text,.86,height,(i%2===0?-.46:.46),.46-height/2-Math.floor(i/2)*(height+.045),b.action,b.color));
+ function show(title,buttons=[],color,anchor=true,compact=false){clear();enabled=true;group.visible=true;if(anchor){pose();group.position.copy(origin).addScaledVector(dir,2.8);group.quaternion.copy(q)}
+  if(compact){
+   // Slim header: title and small gaze-selectable icons share one row.
+   textMesh(title,1.36,.30,-.17,.72,null,color);
+   buttons.slice(0,2).forEach((b,i)=>textMesh(b.text,.24,.24,.66+i*.30,.72,b.action,b.color||'#123b4a'));
+  }else{
+   textMesh(title,1.8,.42,0,.76,null,color);
+   const rows=Math.ceil(buttons.length/2),height=Math.min(.29,1.25/Math.max(rows,1));buttons.forEach((b,i)=>textMesh(b.text,.86,height,(i%2===0?-.46:.46),.46-height/2-Math.floor(i/2)*(height+.045),b.action,b.color));
+  }
  }
  function hide(){enabled=false;group.visible=false;clear()}
  function update(now){if(!enabled)return false;pose();ray.set(origin,dir);const hit=ray.intersectObjects(targets,false)[0]?.object||null;
