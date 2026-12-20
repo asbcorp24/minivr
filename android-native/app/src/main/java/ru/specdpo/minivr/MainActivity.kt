@@ -1607,7 +1607,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun scheduleNext(scene: SceneEntry) {
         ui.removeCallbacks(nextScene)
-        if(groupId!=0||sceneEducationActive||!autoplay)return
+        if(groupId!=0||!autoplay)return
         val seconds=(scene.durationSeconds?:scene.effects.optInt("tourDuration",30)).coerceIn(1,3600)
         if(tour==null)return
         if(sceneDurationDeadline==0L)sceneDurationDeadline=android.os.SystemClock.uptimeMillis()+seconds*1000L
