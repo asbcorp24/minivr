@@ -1,0 +1,14 @@
+{
+  "bind": "0.0.0.0",
+  "port": 8080,
+  "threads": 8,
+  "database": "data/minivr.sqlite",
+  "schema": "schema.sql",
+  "media_root": "public",
+  "voice_dir": "data/voice",
+  "local_students": true,
+  "group_id": 1,
+  "max_students": 100,
+  "ws_port": 8081,
+  "web_index": "web/index.html"
+}
