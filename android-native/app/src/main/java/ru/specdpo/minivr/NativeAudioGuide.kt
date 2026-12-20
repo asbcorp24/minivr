@@ -51,11 +51,12 @@ class NativeAudioGuide(
         }
     }
 
-    fun enterScene(path: String?) {
+    fun enterScene(path: String?, onEnd: () -> Unit = {}) {
         stop()
         scene = create(path, "scene") {
             scene?.release()
             scene = null
+            onEnd()
         }
         updateNarration()
     }
