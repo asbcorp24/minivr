@@ -131,11 +131,20 @@ public:
     check(!relative.empty()&&!relative.is_absolute(), "Invalid media path",400);
     for(const auto&part:relative)check(part!=".."&&part!=".", "Invalid media path",400);
     const auto base=fs::canonical(root/folder);
-    const auto file=fs::canonical(base/relative);
+    const auto candidate=(base/relative).lexically_normal();
+    const auto relLex=fs::relative(candidate,base);
+    check(!relLex.empty()&&!relLex.is_absolute()&&*relLex.begin()!="..","Invalid media path",403);
+    // Missing media is a normal 404; canonical() throws for nonexistent paths.
+    if(!fs::exists(candidate)||!fs::is_regular_file(candidate)){
+      std::cerr<<"[MEDIA] missing file: "<<candidate.string()<<std::endl;
+      res.status=404;
+      res.set_content("Media file not found","text/plain; charset=utf-8");
+      return;
+    }
+    const auto file=fs::canonical(candidate);
     std::cerr<<"[MEDIA] resolved "<<file.string()<<std::endl;
     const auto rel=fs::relative(file,base);
     check(!rel.empty()&&!rel.is_absolute()&&*rel.begin()!="..","Invalid media path",403);
-    check(fs::is_regular_file(file),"Media file not found",404);
     auto ext=file.extension().string();
     std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
     std::string mime="application/octet-stream";
