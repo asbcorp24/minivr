@@ -149,9 +149,13 @@ object QuestBridge {
             }
         }
         val target=classroomTarget
-        if(classroomKey!=key||target==null||s.optString("status") !in listOf("running","paused"))return intArrayOf()
-        return intArrayOf(target[0],target[1],if(s.optBoolean("hide"))1 else 0)
+        val phase=s.optString("status")
+        val finalAllowed=phase=="finished"&&s.optBoolean("has_final_quiz")&&(s.optString("test_mode","auto")!="manual"||s.optBoolean("quiz_started"))
+        if(classroomKey!=key||target==null||(phase !in listOf("running","paused")&&!finalAllowed))return intArrayOf()
+        return intArrayOf(target[0],target[1],if(s.optBoolean("hide")&&!QuestClassroom.educationVisible)1 else 0)
     }
+    @JvmStatic fun educationSelect(index:Int){QuestClassroom.educationSelect(index)}
+    @JvmStatic fun educationGaze(yaw:Float,pitch:Float){QuestClassroom.educationGaze(yaw,pitch)}
     @JvmStatic fun classroomView():FloatArray {
         if(classroomMode()!=2)return floatArrayOf()
         val s=QuestClassroom.state?:return floatArrayOf()
@@ -796,7 +800,7 @@ object QuestBridge {
     private var menuVersion=0
     @Volatile private var deliveredGeometry=0
     @JvmStatic fun menuContentStamp():String =
-        "${QuestClassroom.signedIn}|${QuestClassroom.group}|${QuestClassroom.status}|${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
+        "${QuestClassroom.signedIn}|${QuestClassroom.group}|${QuestClassroom.status}|${QuestClassroom.educationRevision}|${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
     @JvmStatic fun requestMenuBitmap(context:Context,selected:Int,tour:Boolean){
         synchronized(menuLock){
             menuRequested=MenuRequest(context.applicationContext,selected,tour,++menuVersion)
@@ -1019,7 +1023,10 @@ object QuestBridge {
     }
     // Geometry metadata uses the same page and layout as the menu texture.
     @JvmStatic fun menuGeometry(selectedIndex:Int,isTour:Boolean):Int {
-        if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0))return 0
+        if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0)){
+            if(QuestClassroom.educationVisible)return 700+minOf(6,QuestClassroom.educationOptions.size.coerceAtLeast(1))
+            return 0
+        }
         if(BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.panel)return 600
         if(BuildConfig.DEPTH_EDITOR)return 500+minOf(12,(visibleRows(false).size-(selectedIndex/12)*12).coerceAtLeast(0))
         if(extraPanel!=0)return (extraPanel+2)*100
@@ -1048,10 +1055,26 @@ object QuestBridge {
         rect(0f,0f,1024f,512f,Color.argb(245,5,15,24))
         text("MINI VR",18f,28f,24f,cyan)
         if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0)){
-            text("Учебная экскурсия",165f,28f,24f,cyan)
-            text(QuestClassroom.status,40f,165f,30f,Color.WHITE,940f)
-            text(preloadStatus,40f,210f,22f,cyan)
-            rect(40f,280f,450f,70f,dark);text("Вход / учебные группы",58f,325f,24f,cyan)
+            if(QuestClassroom.educationVisible){
+                text(if(QuestClassroom.educationFinal)"ИТОГОВОЕ ТЕСТИРОВАНИЕ" else "УЧЕБНОЕ ЗАДАНИЕ",35f,42f,22f,cyan,950f)
+                text(QuestClassroom.educationTitle,512f,130f,31f,Color.WHITE,950f)
+                text(QuestClassroom.educationSubtitle,512f,190f,20f,0xffb8d8e4.toInt(),940f)
+                rect(70f,220f,884f,8f,dark)
+                rect(70f,220f,884f*QuestClassroom.educationProgress.coerceIn(0f,1f),8f,cyan)
+                QuestClassroom.educationOptions.forEachIndexed{i,label->
+                    val x=if(i%2==0)100f else 524f
+                    val y=270f+(i/2)*88f
+                    rect(x,y,390f,64f,if(i==QuestClassroom.educationFocus)active else dark,12f)
+                    if(i==QuestClassroom.educationFocus){paint.color=cyan;paint.style=Paint.Style.STROKE;paint.strokeWidth=3f;canvas.drawRoundRect(RectF(x+2,y+2,x+388,y+62),12f,12f,paint);paint.style=Paint.Style.FILL}
+                    text(label,x+16f,y+40f,22f,Color.WHITE,355f)
+                }
+                text("Наведите взгляд и удерживайте 2 секунды",512f,492f,17f,cyan,950f)
+            }else{
+                text("Учебная экскурсия",165f,28f,24f,cyan)
+                text(QuestClassroom.status,40f,165f,30f,Color.WHITE,940f)
+                text(preloadStatus,40f,210f,22f,cyan)
+                rect(40f,280f,450f,70f,dark);text("Вход / учебные группы",58f,325f,24f,cyan)
+            }
             return bitmap
         }
         if(BuildConfig.DEPTH_EDITOR){
