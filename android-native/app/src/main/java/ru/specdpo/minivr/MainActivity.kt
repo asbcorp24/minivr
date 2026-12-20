@@ -631,8 +631,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun maybeStartSceneEducation(){
         if(!foreground||!renderer.cardboard||!rotationReady||!sceneEducationDue||sceneEducationLoading||sceneEducationFinished||sceneEducationActive||educationKey.isNotEmpty())return
         if(sceneEducationItems.isEmpty()||(groupId!=0&&lessonState?.optString("status")!="running"))return
-        ui.removeCallbacks(nextScene)
-        // Keep the scene narration running underneath the small task overlay.
+        // Keep the scene narration and duration timer running underneath the small task overlay.
         // Task voice clips temporarily duck/pause it and resume it afterwards.
         sceneEducationActive=true
         setSceneEducationPage(NativeEducationRenderer.Page(
