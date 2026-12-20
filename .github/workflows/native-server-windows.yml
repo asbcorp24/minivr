@@ -49,3 +49,23 @@ jobs:
           name: minivr-server-windows-x64
           path: server-native/build-windows/minivr-server.exe
           if-no-files-found: error
+
+  linux-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native server dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ libboost-system-dev libssl-dev libsqlite3-dev nlohmann-json3-dev libcpp-httplib-dev
+      - name: Synchronize website viewer and education assets
+        run: python3 server-native/tools/sync_site_assets.py
+      - name: Check native classroom JavaScript and report query
+        run: |
+          node --input-type=module --check < server-native/web/assets/classroom.js
+          node --check server-native/web/assets/student.js
+          python3 server-native/tests/test_education_report.py
+      - name: Configure and build Linux server
+        run: |
+          cmake -S server-native -B server-native/build-linux -DCMAKE_BUILD_TYPE=Release
+          cmake --build server-native/build-linux --parallel
