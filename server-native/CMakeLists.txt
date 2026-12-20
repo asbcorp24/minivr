@@ -88,6 +88,9 @@ target_link_libraries(minivr-server PRIVATE
   ${MINIVR_PASSWORD_TARGET}
 )
 if(WIN32)
+  # Avoid loading an incompatible libstdc++-6.dll/libgcc_s_seh-1.dll
+  # from PATH or another application directory at runtime.
+  target_link_options(minivr-server PRIVATE -static-libgcc -static-libstdc++)
   target_link_libraries(minivr-server PRIVATE ws2_32 mswsock crypt32)
 endif()
 target_compile_options(minivr-server PRIVATE -Wall -Wextra)
