@@ -293,7 +293,7 @@ class MainActivity : Activity(), SensorEventListener {
         return floatArrayOf(((a[0]+delta*u+540f)%360f)-180f,a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u)
     }
     private var autoplay = false
-    private val nextScene = Runnable { if (autoplay) { sceneEducationDue=true; if(sceneEducationBlocksNext())maybeStartSceneEducation() else moveScene(1) } }
+    private val nextScene = Runnable { if (autoplay) { sceneEducationDue=true; if(sceneEducationBlocksNext()){sceneEducationAdvancePending=true;maybeStartSceneEducation()} else moveScene(1) } }
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
@@ -580,6 +580,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var sceneEducationViewToken=0
     private var sceneEducationKey=""
     private var sceneEducationDue=false
+    private var sceneEducationAdvancePending=false
     private var sceneEducationLoading=false
     private var sceneEducationFinished=false
     private var sceneEducationDeadline=0L
@@ -603,8 +604,8 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun syncSceneEducationButton(){ maybeStartSceneEducation() }
     private fun maybeStartSceneEducation(){
-        if(!renderer.cardboard||!rotationReady||!sceneEducationDue||sceneEducationLoading||sceneEducationFinished||sceneEducationActive||educationKey.isNotEmpty())return
-        if(sceneEducationItems.isEmpty())return
+        if(!foreground||!renderer.cardboard||!rotationReady||!sceneEducationDue||sceneEducationLoading||sceneEducationFinished||sceneEducationActive||educationKey.isNotEmpty())return
+        if(sceneEducationItems.isEmpty()||(groupId!=0&&lessonState?.optString("status")!="running"))return
         ui.removeCallbacks(nextScene)
         audio.stop()
         sceneEducationActive=true
@@ -642,7 +643,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun clearSceneEducation(){
         val clearPage=sceneEducationActive
         ui.removeCallbacks(sceneEducationTimer)
-        sceneEducationDue=false;sceneEducationLoading=false;sceneEducationFinished=false;sceneEducationDeadline=0L
+        sceneEducationDue=false;sceneEducationAdvancePending=false;sceneEducationLoading=false;sceneEducationFinished=false;sceneEducationDeadline=0L
         sceneEducationEpoch++
         sceneEducationViewToken++
         sceneEducationKey=""
@@ -677,7 +678,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(epoch!=sceneEducationEpoch||groupId!=group||tour?.id!=tourId||current?.id!=sceneId)return@runOnUiThread
                 sceneEducationLoading=false
                 val payload=result.getOrNull()
-                if(payload==null){if(renderer.cardboard&&sceneEducationDue&&autoplay&&groupId==0)moveScene(1);return@runOnUiThread}
+                if(payload==null){if(renderer.cardboard&&sceneEducationAdvancePending&&autoplay&&groupId==0)moveScene(1);return@runOnUiThread}
                 val lesson=payload.optString("lesson")
                 if(group>0&&lesson.isBlank())return@runOnUiThread
                 val raw=payload.optJSONArray("items")
@@ -693,7 +694,7 @@ class MainActivity : Activity(), SensorEventListener {
                 sceneEducationCorrect=0
                 sceneEducationCompleted.clear()
                 syncSceneEducationButton()
-                if(renderer.cardboard&&sceneEducationDue&&sceneEducationItems.isEmpty()&&autoplay&&groupId==0){moveScene(1)}
+                if(renderer.cardboard&&sceneEducationAdvancePending&&sceneEducationItems.isEmpty()&&autoplay&&groupId==0){moveScene(1)}
             }
         }
     }
@@ -1391,12 +1392,12 @@ class MainActivity : Activity(), SensorEventListener {
                     tiles?.start()
                     val stops = tour?.hotspots?.filter { it.sceneId == scene.id } ?: emptyList()
                     overlay.hotspots = stops
+                    loadSceneEducation(scene,tour?.id?:0)
                     audio.enterScene(scene.audio){
                         if(token==generation.get()){sceneEducationDue=true;maybeStartSceneEducation()}
                     }
                     narrationPaused = false
                     if(groupId!=0){overlay.hotspots=emptyList();applyClassroomSettings()}
-                    loadSceneEducation(scene,tour?.id?:0)
                     val trackId = scene.effects.optInt("musicTrackId", 0)
                     if (trackId > 0) music.selectTrack(trackId)
                     updateMusicButton()
@@ -2032,6 +2033,7 @@ class MainActivity : Activity(), SensorEventListener {
         ui.removeCallbacks(rotationTick)
         ui.post(rotationTick)
         if(rotationReady&&sceneEducationDeadline>0&&!sceneEducationDue){ui.postDelayed(sceneEducationTimer,(sceneEducationDeadline-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))}
+        maybeStartSceneEducation()
         if (autoplay && rotationReady) current?.let { scheduleNext(it) }
         tileStreamer?.setPaused(false)
         if (gyro) setGyro(true)
