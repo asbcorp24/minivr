@@ -27,7 +27,8 @@ internal class NativeEducationRenderer {
         val progress:Float=-1f,
         val replay:(()->Unit)?=null,
         val overlay:Boolean=false,
-        val gaze:((Float,Float)->Unit)?=null
+        val gaze:((Float,Float)->Unit)?=null,
+        val skip:(()->Unit)?=null
     )
 
     @Volatile var page:Page?=null
@@ -89,7 +90,12 @@ internal class NativeEducationRenderer {
         cursorY=(256f-(pitch-originPitch)*23f).coerceIn(0f,512f)
 
         val replayHit=p.replay!=null&&cursorX in 800f..984f&&cursorY in 116f..152f
-        if(replayHit){
+        val skipHit=p.skip!=null&&if(p.overlay)cursorX in 680f..920f&&cursorY in 380f..432f else cursorX in 40f..220f&&cursorY in 116f..152f
+        if(skipHit){
+            if(focus!=-4){focus=-4;since=now;fired=false}
+            progress=if(!fired)((now-since)/2000f).coerceIn(0f,1f) else 1f
+            if(progress>=1f&&!fired){fired=true;p.skip?.invoke()}
+        }else if(replayHit){
             if(focus!=-2){focus=-2;since=now;fired=false}
             progress=if(!fired)((now-since)/2000f).coerceIn(0f,1f) else 1f
             if(progress>=1f&&!fired){fired=true;p.replay?.invoke()}
@@ -104,8 +110,8 @@ internal class NativeEducationRenderer {
             if(progress>=1f&&!fired){fired=true;p.gaze?.invoke(yaw,pitch)}
         }else{
             val hit=p.options.indices.firstOrNull { i ->
-                val x=if(p.overlay)352f else if(i%2==0)24f else 524f
-                val y=if(p.overlay)380f+i*56f else 174f+(i/2)*76f
+                val x=if(p.overlay&&p.options.size>1) (if(i%2==0)180f else 524f) else if(p.overlay)352f else if(i%2==0)24f else 524f
+                val y=if(p.overlay)380f+(i/2)*56f else 174f+(i/2)*76f
                 val w=if(p.overlay)320f else 476f
                 cursorX in x..(x+w)&&cursorY in y..(y+if(p.overlay)48f else 64f)
             }?:-1
@@ -157,19 +163,25 @@ internal class NativeEducationRenderer {
                 drawText(c,paint,"Повторить аудио",892f,113f,176f,34f,15f,0xffffffff.toInt())
             }
             p.options.forEachIndexed{i,value->
-                val y=380f+i*56f
+                val y=380f+(i/2)*56f
+                val x=if(p.options.size>1)(if(i%2==0)180f else 524f)else 352f
                 paint.color=if(focus==i)0xee286c83.toInt() else 0xbb183c50.toInt()
-                c.drawRoundRect(352f,y,672f,y+48f,9f,9f,paint)
-                drawText(c,paint,value,512f,y,300f,48f,21f,0xffffffff.toInt())
+                c.drawRoundRect(x,y,x+320f,y+48f,9f,9f,paint)
+                drawText(c,paint,value,x+160f,y,300f,48f,21f,0xffffffff.toInt())
+            }
+            if(p.skip!=null){
+                paint.color=if(focus==-4)0xee286c83.toInt() else 0xbb183c50.toInt()
+                c.drawRoundRect(680f,380f,920f,432f,9f,9f,paint)
+                drawText(c,paint,"Пропустить",800f,380f,220f,52f,20f,0xffffffff.toInt())
             }
             // One reticle at the centre of the stereo image is reproduced at the
             // optical centre of each eye by the SBS draw pass.
             paint.color=0xccffffff.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=3f
-            c.drawCircle(if(p.options.isNotEmpty())cursorX else 512f,if(p.options.isNotEmpty())cursorY else 256f,12f,paint)
+            c.drawCircle(if(p.options.isNotEmpty()||focus==-4||focus==-2)cursorX else 512f,if(p.options.isNotEmpty()||focus==-4||focus==-2)cursorY else 256f,12f,paint)
             c.drawLine(475f,256f,493f,256f,paint);c.drawLine(531f,256f,549f,256f,paint)
             c.drawLine(512f,219f,512f,237f,paint);c.drawLine(512f,275f,512f,293f,paint)
             paint.color=0xff65ebbb.toInt();paint.strokeWidth=7f
-            val rx=if(p.options.isNotEmpty())cursorX else 512f;val ry=if(p.options.isNotEmpty())cursorY else 256f
+            val rx=if(p.options.isNotEmpty()||focus==-4||focus==-2)cursorX else 512f;val ry=if(p.options.isNotEmpty()||focus==-4||focus==-2)cursorY else 256f
             c.drawArc(rx-18f,ry-18f,rx+18f,ry+18f,-90f,360f*progress,false,paint)
             paint.style=Paint.Style.FILL
             c.drawCircle(512f,256f,4f,paint)
@@ -185,6 +197,11 @@ internal class NativeEducationRenderer {
                     c.drawRoundRect(801f,117f,983f,151f,8f,8f,paint);paint.style=Paint.Style.FILL
                 }
                 drawText(c,paint,"Повторить аудио",892f,117f,176f,34f,15f,0xffffffff.toInt())
+            }
+            if(p.skip!=null){
+                paint.color=if(focus==-4)0xff286c83.toInt() else 0xff183c50.toInt()
+                c.drawRoundRect(40f,116f,220f,152f,8f,8f,paint)
+                drawText(c,paint,"Пропустить",130f,116f,170f,36f,16f,0xffffffff.toInt())
             }
             if(p.progress>=0f){
                 paint.color=0xff244253.toInt();c.drawRoundRect(40f,157f,984f,164f,4f,4f,paint)
