@@ -1298,6 +1298,7 @@ static void editorControls(App& a,bool toggle,bool select){
     if(!a.selectHeld){a.editorDepth.end();a.editorArmed=true;}
     editorBridge(a,0);
 }
+static XrVector3f rotateVector(const XrQuaternionf& q, const XrVector3f& v);
 static void sendClassroomEducationGaze(App& a,const XrView& view){
     if(!a.classroomActive||a.classroomMode==0)return;
     auto now=std::chrono::steady_clock::now();

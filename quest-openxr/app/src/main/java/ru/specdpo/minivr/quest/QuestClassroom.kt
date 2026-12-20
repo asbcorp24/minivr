@@ -322,14 +322,14 @@ internal object QuestClassroom {
         val now=android.os.SystemClock.uptimeMillis()
         if(feedbackNext!=null){if(now>=feedbackUntil){val f=feedbackNext;feedbackNext=null;f?.invoke()};return}
         val item=currentEducationItem?:return
-        if(gazeOriginYaw==0f&&gazeOriginPitch==0f){gazeOriginYaw=yaw;gazeOriginPitch=pitch}
+        if(!gazeOriginYaw.isFinite()||!gazeOriginPitch.isFinite()){gazeOriginYaw=yaw;gazeOriginPitch=pitch}
         val dx=wrapAngle(yaw-gazeOriginYaw);val dy=pitch-gazeOriginPitch
         val x=(512f+dx*23f).coerceIn(0f,1024f);val y=(256f-dy*23f).coerceIn(0f,512f)
         val hit=if(item.optString("kind")=="find"){
             if(gazeSince==0L){gazeSince=now;gazeLastYaw=yaw;gazeLastPitch=pitch}
             val move=kotlin.math.hypot(wrapAngle(yaw-gazeLastYaw),pitch-gazeLastPitch)
             if(move>2.75f){gazeSince=now;gazeLastYaw=yaw;gazeLastPitch=pitch}
-            educationFocus=0;educationProgress=((now-gazeSince)/2000f).coerceIn(0f,1f)
+            educationFocus=-1;educationProgress=((now-gazeSince)/2000f).coerceIn(0f,1f)
             if(educationProgress>=1f){submitEducation(item,null,Pair(yaw,pitch));return}
             0
         }else{
