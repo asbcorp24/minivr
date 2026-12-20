@@ -159,7 +159,7 @@ public:
   return lesson(r).dump(-1,' ',false,J::error_handler_t::replace);
  }
  void setup(httplib::Server&server){
-  for(auto path:{"/","/index.php","/classroom","/classroom.php","/login","/login.php","/tour","/tour.php","/viewer","/viewer.php"})server.Get(path,[this](const auto&r,auto&res){page(r,res);});
+  for(auto path:{"/","/index.php","/classroom","/classroom.php","/login","/login.php","/student","/student.php","/tour","/tour.php","/viewer","/viewer.php"})server.Get(path,[this](const auto&r,auto&res){page(r,res);});
   auto webDir=fs::path(cfg.value("web_index",std::string("web/index.html"))).parent_path();
   for(auto folder:{"assets","native"})if(fs::is_directory(webDir/folder))server.set_mount_point(std::string("/")+folder,(webDir/folder).string());
   server.Get("/api/server-info",[this](const httplib::Request&r,httplib::Response&res){if(!lan(r.remote_addr)){res.status=403;return;}reply(res,{{"ws_port",cfg.value("ws_port",8081)}});});
