@@ -5,6 +5,7 @@ on:
       - 'src/**'
       - 'public/**'
       - 'tests/**'
+      - 'server-native/web/assets/**'
       - '.github/workflows/web-classroom.yml'
   push:
     branches: [main]
