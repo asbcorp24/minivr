@@ -10,6 +10,7 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode,
  let finalMode=false,finalDone=false,finalIndex=0,finalScore=0,finalItems=[],vrMode=false,feedbackUntil=0,feedbackNext=null;
  let data=null,items=[],marks=[],active=null,loadedScene=-1,revision=0,busy=false,loading=false;
  let sceneEndedFlag=false,promptShown=false,sceneCompleted=false,queue=[],queueIndex=0;
+ let findStart=0,findSince=0,findDirection=null;
  const button=document.createElement('button');button.textContent='Учебные задания';button.hidden=true;document.querySelector('#controls')?.append(button);
  const panel=document.createElement('dialog');panel.style.cssText='width:min(90vw,560px);max-height:80vh;overflow:auto;background:#102433;color:white;border:1px solid #4594a8;border-radius:12px;padding:16px;z-index:10002';document.body.append(panel);
  const banner=document.createElement('div');banner.hidden=true;banner.style.cssText='position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:10002;background:#102433ee;color:white;padding:12px;border-radius:8px;max-width:85vw;text-align:center';document.body.append(banner);
