@@ -92,7 +92,7 @@ class App{
  J education(const httplib::Request&r){
   auto u=auth(r);I tour=param(r,"tour"),g=r.has_param("group")?param(r,"group"):0,t=now();
   J s=nullptr;if(g){access(g,u);s=state(g,t);check(!s.is_null()&&integer(s["tour"])==tour,"Экскурсия изменилась",409);}
-  auto action=r.get_param_value("action");
+  auto action=r.get_param_value("action");if(action.empty())action="items";
   if(r.method=="POST")check(r.get_header_value("X-CSRF-Token")==str(u["csrf"]),"Неверный токен",403);
   if(action=="gaze"&&r.method=="POST"){
    check(g>0&&u["role"]=="student"&&active(s),"Только ученик активного занятия",403);
@@ -106,7 +106,7 @@ class App{
    return {{"members",db.query("SELECT u.display_name,g.yaw,g.pitch FROM edu_gaze g JOIN teaching_members m ON m.group_id=g.group_id AND m.student_id=g.student_id JOIN users u ON u.id=g.student_id WHERE g.group_id=? AND g.lesson=? AND g.scene_id=? AND g.seen>=?",{g,s["lesson"],s["scenes"][integer(s["index"])]["id"],t-5000})}};
   }
   if(action=="items"&&r.method=="GET"){
-   if(g)check(u["role"]=="student"&&((s["status"]=="running"||s["status"]=="paused")||(s["status"]=="finished"&&(s.value("test_mode",std::string("auto"))=="auto"||s.value("quiz_started",false)))),"Тест пока недоступен",403);
+   if(g)check((s["status"]=="running"||s["status"]=="paused")||(s["status"]=="finished"&&(s.value("test_mode",std::string("auto"))=="auto"||s.value("quiz_started",false))),"Тест пока недоступен",403);
    auto rows=db.query("SELECT id,scene_id,kind,body FROM edu_items WHERE tour_id=? ORDER BY id",{tour});J items=J::array();
    for(auto&v:rows){J b=parse(str(v["body"]),J::object());if(!b.is_object())continue;if(str(v["kind"])=="quiz")b.erase("answer");J item={{"id",v["id"]},{"scene_id",v["scene_id"]},{"kind",v["kind"]}};item.update(b);items.push_back(std::move(item));}
    return {{"items",items},{"csrf",u["csrf"]},{"student",u["role"]=="student"},{"lesson",s.is_null()?std::string():str(s["lesson"])}};
