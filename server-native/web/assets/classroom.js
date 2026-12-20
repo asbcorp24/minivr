@@ -48,7 +48,7 @@ $('prev').onclick=()=>cmd('scene',{index:state.index-1});$('next').onclick=()=>c
 $('save-durations').onclick=()=>cmd('durations',{durations:[...document.querySelectorAll('[data-duration]')].map(x=>Number(x.value))});
 $('release').onclick=()=>{follow=false;$('follow').setAttribute('aria-pressed','false');cmd('release')};
 $('follow').onclick=()=>{follow=!follow;$('follow').setAttribute('aria-pressed',String(follow));if(follow) $('status').textContent='Синхронизация взгляда включена'};
-$('send-view').onclick=()=>{if(lastView&&state)cmd('view',{scene:state.scenes[state.index].id,...lastView})};
+$('send-view').onclick=()=>{if(state&&frameReady)postFrame('get-view',{force:true});else error('Панорама ещё загружается — повторите отправку через секунду')};
 $('quiz-start').onclick=()=>cmd('quiz-start');
 $('results-open').onclick=loadResults;$('results-close').onclick=()=>{$('results-dialog').close()};
 $('pointer').onclick=()=>{pointerOn=!pointerOn;$('pointer').setAttribute('aria-pressed',String(pointerOn));if(!pointerOn&&state)cmd('pointer',{scene:state.scenes[state.index].id,enabled:false});};
@@ -60,6 +60,6 @@ $('ink-undo').onclick=()=>state&&cmd('ink-undo',{scene:state.scenes[state.index]
 $('ink-clear').onclick=()=>state&&confirm('Очистить рисунок на текущей панораме?')&&cmd('ink-clear',{scene:state.scenes[state.index].id});
 viewer.addEventListener('load',()=>{frameReady=true;sceneKey='';syncFrame()});
 setInterval(()=>{if(state&&(pointerOn||follow))postFrame('get-view')},450);setInterval(updateGaze,1500);
-window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==viewer.contentWindow||!e.data?.classroom)return;const d=e.data;if(d.type==='ready'){frameReady=true;syncFrame()}if(d.type==='ink'&&state&&Number(d.scene)===state.scenes[state.index].id)cmd('ink',{scene:d.scene,stroke:d.stroke});if(d.type==='view'&&state&&Number(d.scene)===state.scenes[state.index].id){lastView={yaw:d.yaw,pitch:d.pitch,fov:d.fov};if(pointerOn&&Date.now()-lastViewAt>650){lastViewAt=Date.now();cmd('pointer',{scene:d.scene,yaw:d.yaw,pitch:d.pitch,enabled:true})}else if(follow&&Date.now()-lastViewAt>400){lastViewAt=Date.now();cmd('view',{scene:d.scene,...lastView})}}});
+window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==viewer.contentWindow||!e.data?.classroom)return;const d=e.data;if(d.type==='ready'){frameReady=true;syncFrame()}if(d.type==='ink'&&state&&Number(d.scene)===state.scenes[state.index].id)cmd('ink',{scene:d.scene,stroke:d.stroke});if(d.type==='view'&&state&&Number(d.scene)===state.scenes[state.index].id){lastView={yaw:d.yaw,pitch:d.pitch,fov:d.fov};if(d.force){cmd('view',{scene:d.scene,...lastView});return}if(pointerOn&&Date.now()-lastViewAt>650){lastViewAt=Date.now();cmd('pointer',{scene:d.scene,yaw:d.yaw,pitch:d.pitch,enabled:true})}else if(follow&&Date.now()-lastViewAt>400){lastViewAt=Date.now();cmd('view',{scene:d.scene,...lastView})}}});
 voiceAudio.addEventListener('ended',()=>{voicePlaying=false;playVoice()});
 api('/api/desktop-session.php?action=session').then(j=>{if(j.role==='teacher')return enter(j)}).catch(()=>{});
