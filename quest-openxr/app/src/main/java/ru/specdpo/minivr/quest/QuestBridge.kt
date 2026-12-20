@@ -154,6 +154,7 @@ object QuestBridge {
         if(classroomKey!=key||target==null||(phase !in listOf("running","paused")&&!finalAllowed))return intArrayOf()
         return intArrayOf(target[0],target[1],if(s.optBoolean("hide")&&!QuestClassroom.educationVisible)1 else 0)
     }
+    @JvmStatic fun classroomEducationVisible():Boolean=QuestClassroom.educationVisible
     @JvmStatic fun educationSelect(index:Int){QuestClassroom.educationSelect(index)}
     @JvmStatic fun educationGaze(yaw:Float,pitch:Float){QuestClassroom.educationGaze(yaw,pitch)}
     @JvmStatic fun classroomView():FloatArray {

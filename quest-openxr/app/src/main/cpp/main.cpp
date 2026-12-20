@@ -1321,13 +1321,14 @@ static void pollClassroom(App& a){
     JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
     if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
     auto bridge=bridgeClass(a,env);
-    int mode=0;int target[3]={-1,-1,0};float view[4]={0,0,75,-1};
+    int mode=0;int target[3]={-1,-1,0};float view[4]={0,0,75,-1};bool educationVisible=false;
     if(bridge){
         auto m=env->GetStaticMethodID(bridge,"classroomMode","()I");if(m)mode=env->CallStaticIntMethod(bridge,m);
         if(mode==2){
             auto t=env->GetStaticMethodID(bridge,"classroomTarget","()[I");
             auto arr=t?(jintArray)env->CallStaticObjectMethod(bridge,t):nullptr;
             if(arr){if(env->GetArrayLength(arr)==3)env->GetIntArrayRegion(arr,0,3,target);env->DeleteLocalRef(arr);}
+            auto education=env->GetStaticMethodID(bridge,"classroomEducationVisible","()Z");if(education)educationVisible=env->CallStaticBooleanMethod(bridge,education)==JNI_TRUE;
             auto v=env->GetStaticMethodID(bridge,"classroomView","()[F");
             auto va=v?(jfloatArray)env->CallStaticObjectMethod(bridge,v):nullptr;
             if(va){if(env->GetArrayLength(va)==4)env->GetFloatArrayRegion(va,0,4,view);env->DeleteLocalRef(va);}
@@ -1341,6 +1342,7 @@ static void pollClassroom(App& a){
     a.classroomActive=mode==2&&target[0]>=0;
     if(!a.classroomActive){a.menuVisible=true;a.hasPanorama=false;a.classroomTour=-1;a.classroomScene=-1;a.classroomStamp=-1;a.classroomTurning=false;a.classroomViewPending=false;return;}
     a.classroomHide=target[2]!=0;
+    if(educationVisible&&!a.menuVisible){a.menuVisible=true;a.menuAnchored=false;updateMenuTexture(a);}
     if(!a.mediaPending&&(target[0]!=a.classroomTour||target[1]!=a.classroomScene)){
         a.classroomTour=target[0];a.classroomScene=target[1];a.classroomStamp=-1;a.classroomTurning=false;a.classroomViewPending=false;
         a.browsingTours=true;requestMedia(a,target[0],target[1]);
@@ -1364,7 +1366,7 @@ static void updateController(App& a) {
     bool select=readButton(a,a.selectAction,a.selectHeld);
     if(a.editor){editorControls(a,toggle,select);return;}
     if(a.classroomMode!=0){
-        if(toggle&&a.classroomActive&&!a.classroomHide){a.menuVisible=!a.menuVisible;a.menuAnchored=false;if(a.menuVisible)updateMenuTexture(a);}
+        if(toggle&&a.classroomActive&&!a.classroomHide&&a.menuLayout!=7){a.menuVisible=!a.menuVisible;a.menuAnchored=false;if(a.menuVisible)updateMenuTexture(a);}
         if(select&&a.menuVisible&&a.menuCursorValid){
             if(a.menuLayout==7){
                 const auto cards=menuCards(a);
