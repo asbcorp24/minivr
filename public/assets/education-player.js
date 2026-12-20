@@ -7,7 +7,7 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode,
  function stopTaskAudio(){taskAudio.pause();taskAudio.currentTime=0;}
  function playTaskAudio(item){stopTaskAudio();if(!item?.audio)return;taskAudio.src=item.audio;taskAudio.play().catch(()=>{});}
  const stereo=createEducationStereo({THREE,scene,camera,renderer});
- let finalMode=false,finalIndex=0,finalScore=0,finalItems=[],vrMode=false,feedbackUntil=0,feedbackNext=null;
+ let finalMode=false,finalDone=false,finalIndex=0,finalScore=0,finalItems=[],vrMode=false,feedbackUntil=0,feedbackNext=null;
  let data=null,items=[],marks=[],active=null,loadedScene=-1,revision=0,busy=false,loading=false;
  let sceneEndedFlag=false,promptShown=false,sceneCompleted=false,queue=[],queueIndex=0;
  const button=document.createElement('button');button.textContent='Учебные задания';button.hidden=true;document.querySelector('#controls')?.append(button);
@@ -95,6 +95,7 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode,
  function skipCurrent(){
   if(busy)return;stopTaskAudio();active=null;findStart=0;findDirection=null;banner.hidden=true;
   if(finalMode){finalIndex++;showFinal();return;}
+  if(getMode()==='desktop'){showList();return;}
   queueIndex++;showQueueTask();
  }
  function skipAll(){if(busy)return;queueIndex=queue.length;completeSceneTasks();}
@@ -130,7 +131,7 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode,
   active=null;findStart=0;findDirection=null;feedbackNext=null;stereo.hide();vrMode=false;banner.hidden=true;if(panel.open)panel.close();clear();
   button.hidden=true;items=[];loadedScene=current;loading=true;sceneEndedFlag=false;promptShown=false;sceneCompleted=false;queue=[];queueIndex=0;
   try{
-   const r=await fetch(endpoint,{cache:'no-store'});if(!r.ok)return;const next=await r.json();if(seq!==revision)return;data=next;items=data.items.filter(x=>x.scene_id===current);labels();
+   const r=await fetch(endpoint,{cache:'no-store'});if(!r.ok)throw new Error('Не удалось загрузить задания');const next=await r.json();if(seq!==revision)return;data=next;items=data.items.filter(x=>x.scene_id===current);labels();
   }catch{}finally{if(seq===revision)loading=false;}
   if(seq!==revision)return;
   if(sceneEndedFlag){
