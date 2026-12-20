@@ -41,6 +41,7 @@ internal object QuestClassroom {
     @Volatile var educationFocus=-1
     @Volatile var educationRevision=0
     @Volatile var educationFinal=false
+    @Volatile var educationPinnedScene=-1
     private var educationTour=0
     private var educationScene=0
     private var educationLesson=""
@@ -64,13 +65,13 @@ internal object QuestClassroom {
     private fun educationChanged(){educationRevision++}
     private fun clearEducation(){
         educationVisible=false;educationTitle="";educationSubtitle="";educationOptions=emptyList()
-        educationProgress=0f;educationFocus=-1;educationFinal=false;educationItems=org.json.JSONArray()
+        educationProgress=0f;educationFocus=-1;educationFinal=false;educationPinnedScene=-1;educationItems=org.json.JSONArray()
         educationQueue.clear();educationIndex=0;educationTriggered=false;narrationSeen=false
         currentEducationItem=null;answerBusy=false;feedbackNext=null;educationChanged()
     }
     private fun showEducation(title:String,subtitle:String="",options:List<String> = emptyList(),final:Boolean=false){
         educationVisible=true;educationTitle=title;educationSubtitle=subtitle;educationOptions=options
-        educationProgress=0f;educationFocus=-1;educationFinal=final
+        educationProgress=0f;educationFocus=-1;educationFinal=final;educationPinnedScene=educationScene
         gazeSince=0L;gazeLastSent=0L;educationChanged()
     }
     fun init(context:Context){
@@ -197,12 +198,13 @@ internal object QuestClassroom {
             }
             pump()
         }
-        val scene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0
+        val currentScene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0
         val tour=s.optInt("tour")
-        if(tour!=educationTour||scene!=educationScene||next!=educationLesson){
-            educationTour=tour;educationScene=scene;educationLesson=next;educationTriggered=false;narrationSeen=false
-            educationVisible=false;educationOptions=emptyList();educationChanged()
-            loadEducation(tour,scene,next)
+        val pinned=educationVisible&&educationTour==tour&&educationLesson==next&&educationQueue.isNotEmpty()
+        if(tour!=educationTour||next!=educationLesson||(currentScene!=educationScene&&!pinned)){
+            educationTour=tour;educationScene=currentScene;educationLesson=next;educationTriggered=false;narrationSeen=false
+            educationVisible=false;educationPinnedScene=-1;educationOptions=emptyList();educationChanged()
+            loadEducation(tour,currentScene,next)
         }
         val mode=s.optString("test_mode","auto")
         if(phase=="finished"&&s.optBoolean("has_final_quiz")&&(mode!="manual"||s.optBoolean("quiz_started"))&&!educationFinal){
@@ -211,9 +213,10 @@ internal object QuestClassroom {
             if(educationFinal){clearEducation();educationTour=tour;educationScene=scene;educationLesson=next;loadEducation(tour,scene,next)}
             val narration=QuestAudio.sceneTime()
             if(narration>=0f)narrationSeen=true
-            val remaining=s.optLong("remaining",0L)
-            val endedByTimer=remaining<=0L&&s.optLong("deadline",0L)==0L
-            val endedByAudio=phase=="running"&&s.optBoolean("audio")&&narrationSeen&&narration<0f
+            val deadline=s.optLong("deadline",0L)
+            val now=data.optLong("now",android.os.SystemClock.uptimeMillis())
+            val endedByTimer=deadline>0L&&deadline-now in 0L..2500L
+            val endedByAudio=phase=="running"&&s.optBoolean("audio")&&narrationSeen&&narration<0f&&!voiceBusy
             if(!educationTriggered&&(endedByTimer||endedByAudio)&&!educationLoading){
                 educationTriggered=true
                 if(educationQueue.isNotEmpty())showCurrentEducation(false)
@@ -259,8 +262,11 @@ internal object QuestClassroom {
     }
     private fun showCurrentEducation(final:Boolean){
         if(educationIndex>=educationQueue.size){
+            currentEducationItem=null
             showEducation(if(final)"Тест завершён" else "Задания завершены",
                 if(final)"Все ответы переданы преподавателю." else "Все задания этой панорамы выполнены.",listOf("Готово"),final)
+            val e=epoch;val g=group;val l=educationLesson
+            ui.postDelayed({if(e==epoch&&g==group&&l==educationLesson&&educationVisible&&educationIndex>=educationQueue.size)clearEducation()},5000)
             return
         }
         val item=educationQueue[educationIndex];currentEducationItem=item
@@ -321,6 +327,7 @@ internal object QuestClassroom {
         if(!educationVisible||answerBusy||educationOptions.isEmpty())return
         val now=android.os.SystemClock.uptimeMillis()
         if(feedbackNext!=null){if(now>=feedbackUntil){val f=feedbackNext;feedbackNext=null;f?.invoke()};return}
+        if(educationIndex>=educationQueue.size){return}
         val item=currentEducationItem?:return
         if(!gazeOriginYaw.isFinite()||!gazeOriginPitch.isFinite()){gazeOriginYaw=yaw;gazeOriginPitch=pitch}
         val dx=wrapAngle(yaw-gazeOriginYaw);val dy=pitch-gazeOriginPitch
@@ -377,7 +384,9 @@ internal object QuestClassroom {
         }
     }
     fun educationTick(){
-        val f=feedbackNext
-        if(f!=null&&android.os.SystemClock.uptimeMillis()>=feedbackUntil){feedbackNext=null;f()}
+        if(feedbackNext!=null&&android.os.SystemClock.uptimeMillis()>=feedbackUntil)ui.post{
+            val f=feedbackNext
+            if(f!=null&&android.os.SystemClock.uptimeMillis()>=feedbackUntil){feedbackNext=null;f()}
+        }
     }
 }
