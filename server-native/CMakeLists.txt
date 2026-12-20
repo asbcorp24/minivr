@@ -43,6 +43,18 @@ if(WIN32)
     FetchContent_Populate(minivr_bcrypt_src)
   endif()
 
+  # bcrypt.c uses crypt_rn/crypt_gensalt_rn from the bundled Openwall API.
+  # The upstream Windows branch includes bcrypt.h but omits ow-crypt.h,
+  # leaving these functions undeclared with modern GCC. Also remove its
+  # obsolete 60-byte macro; bcrypt.h correctly reserves 64 bytes.
+  set(_bcrypt_c "${minivr_bcrypt_src_SOURCE_DIR}/src/bcrypt.c")
+  file(READ "${_bcrypt_c}" _bcrypt_c_text)
+  string(REPLACE
+    "#define BCRYPT_HASHSIZE 60\n\n#include \"../include/bcrypt/bcrypt.h\""
+    "#include \"../include/bcrypt/ow-crypt.h\"\n#include \"../include/bcrypt/bcrypt.h\""
+    _bcrypt_c_text "${_bcrypt_c_text}")
+  file(WRITE "${_bcrypt_c}" "${_bcrypt_c_text}")
+
   add_library(minivr_bcrypt STATIC
     ${minivr_bcrypt_src_SOURCE_DIR}/src/bcrypt.c
     ${minivr_bcrypt_src_SOURCE_DIR}/src/crypt_blowfish.c
