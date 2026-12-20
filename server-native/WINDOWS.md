@@ -64,4 +64,4 @@ Open `server-native\\build_windows_local.bat` to build using MSYS2 installed at 
 .\\server-native\\build_windows_local.ps1 -InstallMSYS2
 ```
 
-The script installs the UCRT64 compiler and required libraries with pacman, configures CMake/Ninja and compiles Release x64. Output: `server-native\\build-windows\\minivr-server.exe`. Use `-Clean` to rebuild from a clean build directory. Internet access is required for the first dependency installation. If MSYS2 is in a different folder, change `$msysRoot` near the top of the script.
+The script installs the UCRT64 compiler and required libraries with pacman, configures CMake/Ninja and compiles Release x64. It also synchronizes the website's current viewer/education assets before building, so Python 3 (`py.exe` or `python.exe`) must be installed and available in `PATH`. Output: `server-native\\build-windows\\minivr-server.exe`. Use `-Clean` to rebuild from a clean build directory. Internet access is required for the first dependency installation. If MSYS2 is in a different folder, change `$msysRoot` near the top of the script.

@@ -1,4 +1,4 @@
-import {createEducationPlayer} from '/assets/education-player.js?v=3';
+import {createEducationPlayer} from '/assets/education-player.js?v=4';
 import {createClassroomInk} from '/assets/classroom-ink.js?v=2';
 import {imageQualityPolicy,configurePhotoTexture,installSharedPhoto} from '/assets/image-quality.js?v=1';
 import {layerOwners,fillLayer,cleanBackdrop} from '/assets/depth-occlusion-fill.js?v=1';

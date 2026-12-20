@@ -14,7 +14,19 @@ endif()
 find_package(SQLite3 REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
-find_package(Boost REQUIRED COMPONENTS system)
+if(WIN32)
+  find_package(Boost REQUIRED COMPONENTS system)
+  set(MINIVR_BOOST_TARGET Boost::system)
+else()
+  # Boost.System is header-only in current Boost releases; distributions no
+  # longer consistently ship a separate boost_system CMake component.
+  find_package(Boost REQUIRED)
+  if(TARGET Boost::headers)
+    set(MINIVR_BOOST_TARGET Boost::headers)
+  else()
+    set(MINIVR_BOOST_TARGET Boost::boost)
+  endif()
+endif()
 find_package(nlohmann_json REQUIRED)
 
 if(WIN32)
@@ -82,7 +94,7 @@ target_link_libraries(minivr-server PRIVATE
   SQLite::SQLite3
   OpenSSL::Crypto
   Threads::Threads
-  Boost::system
+  ${MINIVR_BOOST_TARGET}
   nlohmann_json::nlohmann_json
   ${MINIVR_HTTP_TARGET}
   ${MINIVR_PASSWORD_TARGET}
