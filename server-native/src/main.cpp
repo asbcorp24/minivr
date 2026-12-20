@@ -123,7 +123,7 @@ public:
   for(auto path:{"/api/mobile.php","/api/student.php","/api/desktop-session.php","/api/group-lesson.php","/api/classroom-voice.php"}){server.Get(path,handler);server.Post(path,handler);}
   // Serve media explicitly instead of relying on cpp-httplib mount points.
   // This is reliable with Windows drive paths and nested tile directories.
-  server.Get(std::regex(R"(/(uploads|tiles)/(.+))"),[this](const httplib::Request&r,httplib::Response&res){
+  server.Get(R"(/(uploads|tiles)/(.+))",[this](const httplib::Request&r,httplib::Response&res){
    std::cerr<<"[MEDIA] request "<<r.path<<std::endl;
    try{
     const auto folder=r.matches[1].str();
