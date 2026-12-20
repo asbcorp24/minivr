@@ -656,8 +656,8 @@ class MainActivity : Activity(), SensorEventListener {
         // Task voice clips temporarily duck/pause it and resume it afterwards.
         sceneEducationActive=true
         setSceneEducationPage(NativeEducationRenderer.Page(
-            "Учебные задания",options=listOf("Начать задания","Пропустить все"),subtitle="Удерживайте взгляд на кнопке 2 секунды",
-            overlay=true,select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)openSceneEducationTask(0)else skipSceneEducation(true)}}}
+            "Учебные задания",options=listOf("▶","⏭"),subtitle="Удерживайте иконку 2 секунды",
+            overlay=true,compactActions=true,select={choice->runOnUiThread{if(sceneEducationActive){if(choice==0)openSceneEducationTask(0)else skipSceneEducation(true)}}}
         ))
     }
     private fun sceneEducationBlocksNext():Boolean =
