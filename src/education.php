@@ -56,7 +56,8 @@ function eduPublic(array $r):array{
 }
 function eduSceneAllowed(array $state,int $sceneId):bool{
  if(!in_array($state['status'],['running','paused'],true))return false;
- foreach($state['scenes']??[] as $scene)if((int)($scene['id']??0)===$sceneId)return true;
+ $current=(int)($state['index']??-1);
+ foreach($state['scenes']??[] as $index=>$scene)if($index<=$current&&(int)($scene['id']??0)===$sceneId)return true;
  return false;
 }
 function eduScore(array $r,array $in):bool{
