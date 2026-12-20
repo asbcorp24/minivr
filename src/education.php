@@ -54,6 +54,11 @@ function eduPublic(array $r):array{
  if($r['kind']==='find')unset($b['yaw'],$b['pitch'],$b['radius'],$b['description'],$b['polygon']);
  return ['id'=>(int)$r['id'],'scene_id'=>(int)$r['scene_id'],'kind'=>$r['kind']]+$b;
 }
+function eduSceneAllowed(array $state,int $sceneId):bool{
+ if(!in_array($state['status'],['running','paused'],true))return false;
+ foreach($state['scenes']??[] as $scene)if((int)($scene['id']??0)===$sceneId)return true;
+ return false;
+}
 function eduScore(array $r,array $in):bool{
  $b=json_decode($r['body'],true,512,JSON_THROW_ON_ERROR);
  if($r['kind']==='quiz')return (int)eduNumber($in['answer']??-1,0,count($b['options'])-1)===$b['answer'];

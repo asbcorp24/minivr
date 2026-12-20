@@ -96,7 +96,7 @@ class App{
   if(r.method=="POST")check(r.get_header_value("X-CSRF-Token")==str(u["csrf"]),"Неверный токен",403);
   if(action=="gaze"&&r.method=="POST"){
    check(g>0&&u["role"]=="student"&&active(s),"Только ученик активного занятия",403);
-   auto in=J::parse(r.body);check(in.is_object()&&in.value("lesson",J())==s["lesson"]&&integer(in.value("scene",J(0)))==integer(s["scenes"][integer(s["index"])]["id"]),"Занятие изменилось",409);
+   auto in=J::parse(r.body);I gazeScene=integer(in.value("scene",J(0)));bool gazeSceneAllowed=false;for(const auto& scene:s["scenes"])if(integer(scene["id"])==gazeScene)gazeSceneAllowed=true;check(in.is_object()&&in.value("lesson",J())==s["lesson"]&&gazeSceneAllowed,"Занятие изменилось",409);
    double yaw=num(in.at("yaw")),pitch=num(in.at("pitch"));check(yaw>=-180&&yaw<=180&&pitch>=-90&&pitch<=90,"Неверные координаты");
    db.query("INSERT INTO edu_gaze(group_id,student_id,lesson,scene_id,yaw,pitch,seen) VALUES(?,?,?,?,?,?,?) ON CONFLICT(group_id,student_id) DO UPDATE SET lesson=excluded.lesson,scene_id=excluded.scene_id,yaw=excluded.yaw,pitch=excluded.pitch,seen=excluded.seen",{g,u["id"],s["lesson"],in["scene"],yaw,pitch,t});
    return {{"ok",true}};
@@ -137,7 +137,7 @@ class App{
    I item=integer(in.at("item"));auto row=db.one("SELECT id,scene_id,kind,body FROM edu_items WHERE id=? AND tour_id=?",{item,tour});check(!row.is_null(),"Задание не найдено",404);
    I scene=integer(row["scene_id"]);std::string kind=str(row["kind"]);J b=parse(str(row["body"]),J::object());bool final=scene==0;
    if(final)check(s["status"]=="finished"&&(s.value("test_mode",std::string("auto"))=="auto"||s.value("quiz_started",false))&&kind=="quiz","Итоговый тест не запущен",403);
-   else check(active(s)&&scene==integer(s["scenes"][integer(s["index"])]["id"]),"Задание не относится к текущей панораме",409);
+   else{bool sceneAllowed=false;for(const auto& lessonScene:s["scenes"])if(integer(lessonScene["id"])==scene)sceneAllowed=true;check(active(s)&&sceneAllowed,"Задание не относится к экскурсии",409);}
    bool correct=false;
    if(kind=="quiz"){I answer=integer(in.at("answer"));check(b.contains("options")&&answer>=0&&answer<I(b["options"].size()),"Неверный ответ");correct=answer==integer(b["answer"]);}
    else if(kind=="find"){

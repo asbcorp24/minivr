@@ -31,7 +31,7 @@ try{
   eduTourAccess($db,$tour);
   $r=groupQuery($db,'SELECT e.* FROM edu_items e LEFT JOIN tour_scenes s ON s.id=e.scene_id LEFT JOIN panoramas p ON p.id=s.panorama_id WHERE e.id=? AND e.tour_id=? AND (e.scene_id=0 OR (s.tour_id=e.tour_id AND p.published=1))',[(int)($in['item']??0),$tour])->fetch(PDO::FETCH_ASSOC);
   if(!$r)throw new RuntimeException('Задание не найдено.');
-  if($group&&(!$state||(int)$state['tour']!==$tour||($in['lesson']??'')!==$state['lesson']||((int)$r['scene_id']===0&&($state['status']!=='finished'||(($state['test_mode']??'auto')==='manual'&&empty($state['quiz_started']))))||((int)$r['scene_id']!==0&&(!in_array($state['status'],['running','paused'],true)||(int)$r['scene_id']!==(int)$state['scenes'][$state['index']]['id']))))throw new RuntimeException('Задание больше не активно.');
+  if($group&&(!$state||(int)$state['tour']!==$tour||($in['lesson']??'')!==$state['lesson']||((int)$r['scene_id']===0&&($state['status']!=='finished'||(($state['test_mode']??'auto')==='manual'&&empty($state['quiz_started']))))||((int)$r['scene_id']!==0&&!eduSceneAllowed($state,(int)$r['scene_id']))))throw new RuntimeException('Задание больше не активно.');
   $correct=eduScore($r,$in);$b=json_decode($r['body'],true);
   $points=$correct?(int)$b['points']:0;
   // Only teacher-led group lessons are recorded in the journal.
@@ -41,7 +41,7 @@ try{
   if(!$u||(!$group&&$u['role']!=='student')||($group&&$u['role']==='student'))throw new RuntimeException('Отчёт недоступен.');
   $out=['rows'=>eduReport($db,$group,$group?0:(int)$u['id'])];
  }elseif($action==='gaze'&&$method==='POST'){
-  if(!$group||$u['role']!=='student'||!$state||!in_array($state['status'],['running','paused'],true)||($in['lesson']??'')!==$state['lesson']||(int)($in['scene']??0)!==(int)$state['scenes'][$state['index']]['id'])throw new RuntimeException('Занятие не активно.');
+  if(!$group||$u['role']!=='student'||!$state||!eduSceneAllowed($state,(int)($in['scene']??0))||($in['lesson']??'')!==$state['lesson']])throw new RuntimeException('Занятие не активно.');
   $yaw=eduNumber($in['yaw']??null,-180,180);$pitch=eduNumber($in['pitch']??null,-90,90);
   $sql=dbIsMysql($db)?'INSERT INTO edu_gaze(group_id,student_id,lesson,scene_id,yaw,pitch,seen) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE lesson=VALUES(lesson),scene_id=VALUES(scene_id),yaw=VALUES(yaw),pitch=VALUES(pitch),seen=VALUES(seen)':'INSERT INTO edu_gaze(group_id,student_id,lesson,scene_id,yaw,pitch,seen) VALUES(?,?,?,?,?,?,?) ON CONFLICT(group_id,student_id) DO UPDATE SET lesson=excluded.lesson,scene_id=excluded.scene_id,yaw=excluded.yaw,pitch=excluded.pitch,seen=excluded.seen';
   groupQuery($db,$sql,[$group,$u['id'],$state['lesson'],(int)$in['scene'],$yaw,$pitch,$now]);$out=['ok'=>true];
