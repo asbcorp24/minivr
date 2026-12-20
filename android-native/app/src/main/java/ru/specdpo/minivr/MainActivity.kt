@@ -292,8 +292,22 @@ class MainActivity : Activity(), SensorEventListener {
         val delta=((b[0]-a[0]+540f)%360f)-180f
         return floatArrayOf(((a[0]+delta*u+540f)%360f)-180f,a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u)
     }
-    private var autoplay = false
-    private val nextScene = Runnable { if (autoplay) { sceneEducationDue=true; if(sceneEducationBlocksNext()){sceneEducationAdvancePending=true;maybeStartSceneEducation()} else moveScene(1) } }
+    // Solo tours start in automatic-route mode. Navigation is gated by both
+    // the configured scene duration and completion of the scene narration.
+    private var autoplay = true
+    private var sceneDurationElapsed = false
+    private var sceneNarrationFinished = true
+    private var sceneDurationDeadline = 0L
+    private val nextScene = Runnable {
+        if(autoplay&&groupId==0){
+            sceneDurationElapsed=true
+            sceneEducationDue=true
+            if(sceneEducationBlocksNext()){
+                sceneEducationAdvancePending=true
+                maybeStartSceneEducation()
+            }else maybeAdvanceAutoRoute()
+        }
+    }
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
@@ -604,11 +618,22 @@ class MainActivity : Activity(), SensorEventListener {
         return group==0||lessonState?.optString("lesson")==lesson
     }
     private fun syncSceneEducationButton(){ maybeStartSceneEducation() }
+    private fun maybeAdvanceAutoRoute(){
+        if(!autoplay||groupId!=0||!sceneDurationElapsed||!sceneNarrationFinished||sceneEducationActive)return
+        if(renderer.cardboard&&(sceneEducationLoading||(sceneEducationDue&&sceneEducationItems.isNotEmpty()&&!sceneEducationFinished))){
+            sceneEducationAdvancePending=true
+            maybeStartSceneEducation()
+            return
+        }
+        sceneEducationAdvancePending=false
+        moveScene(1)
+    }
     private fun maybeStartSceneEducation(){
         if(!foreground||!renderer.cardboard||!rotationReady||!sceneEducationDue||sceneEducationLoading||sceneEducationFinished||sceneEducationActive||educationKey.isNotEmpty())return
         if(sceneEducationItems.isEmpty()||(groupId!=0&&lessonState?.optString("status")!="running"))return
         ui.removeCallbacks(nextScene)
-        audio.stop()
+        // Keep the scene narration running underneath the small task overlay.
+        // Task voice clips temporarily duck/pause it and resume it afterwards.
         sceneEducationActive=true
         setSceneEducationPage(NativeEducationRenderer.Page(
             "Учебные задания",options=listOf("Начать задания","Пропустить все"),subtitle="Удерживайте взгляд на кнопке 2 секунды",
@@ -621,8 +646,10 @@ class MainActivity : Activity(), SensorEventListener {
         ui.removeCallbacks(sceneEducationTimer)
         val seconds=scene.durationSeconds?:scene.effects.optInt("tourDuration",30)
         if(seconds>0){
-            sceneEducationDeadline=android.os.SystemClock.uptimeMillis()+seconds.coerceIn(1,3600)*1000L
-            ui.postDelayed(sceneEducationTimer,seconds.coerceIn(1,3600)*1000L)
+            val duration=seconds.coerceIn(1,3600)*1000L
+            sceneEducationDeadline=android.os.SystemClock.uptimeMillis()+duration
+            if(sceneDurationDeadline==0L)sceneDurationDeadline=sceneEducationDeadline
+            ui.postDelayed(sceneEducationTimer,duration)
         }
     }
     private fun setSceneEducationPage(page:NativeEducationRenderer.Page){
@@ -680,7 +707,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(epoch!=sceneEducationEpoch||groupId!=group||tour?.id!=tourId||current?.id!=sceneId)return@runOnUiThread
                 sceneEducationLoading=false
                 val payload=result.getOrNull()
-                if(payload==null){if(renderer.cardboard&&sceneEducationAdvancePending&&autoplay&&groupId==0)moveScene(1);return@runOnUiThread}
+                if(payload==null){maybeAdvanceAutoRoute();return@runOnUiThread}
                 val lesson=payload.optString("lesson")
                 if(group>0&&lesson.isBlank())return@runOnUiThread
                 val raw=payload.optJSONArray("items")
@@ -696,7 +723,7 @@ class MainActivity : Activity(), SensorEventListener {
                 sceneEducationCorrect=0
                 sceneEducationCompleted.clear()
                 syncSceneEducationButton()
-                if(renderer.cardboard&&sceneEducationAdvancePending&&sceneEducationItems.isEmpty()&&autoplay&&groupId==0){moveScene(1)}
+                if(sceneEducationAdvancePending&&sceneEducationItems.isEmpty())maybeAdvanceAutoRoute()
             }
         }
     }
@@ -879,7 +906,7 @@ class MainActivity : Activity(), SensorEventListener {
             ui.postDelayed({
                 if(sceneEducationViewToken==doneToken){
                     dismissSceneEducation()
-                    if(groupId==0&&autoplay)moveScene(1)
+                    maybeAdvanceAutoRoute()
                 }
             },1500)
         }else openSceneEducationTask(next)
@@ -1340,6 +1367,9 @@ class MainActivity : Activity(), SensorEventListener {
     private fun displayScene(scene: SceneEntry, token: Int = generation.incrementAndGet()) {
         clearSceneEducation()
         ui.removeCallbacks(nextScene)
+        sceneDurationElapsed=false
+        sceneNarrationFinished=true
+        sceneDurationDeadline=0L
         tileStreamer?.stop()
         tileStreamer = null
         audio.stop()
@@ -1403,9 +1433,16 @@ class MainActivity : Activity(), SensorEventListener {
                     val stops = tour?.hotspots?.filter { it.sceneId == scene.id } ?: emptyList()
                     overlay.hotspots = stops
                     loadSceneEducation(scene,tour?.id?:0)
-                    audio.enterScene(scene.audio){
-                        if(token==generation.get()){sceneEducationDue=true;maybeStartSceneEducation()}
+                    val hasNarration=audio.enterScene(scene.audio){
+                        if(token==generation.get()){
+                            sceneNarrationFinished=true
+                            sceneEducationDue=true
+                            maybeStartSceneEducation()
+                            maybeAdvanceAutoRoute()
+                        }
                     }
+                    // No audio track: the duration timer alone controls the route.
+                    sceneNarrationFinished=!hasNarration
                     narrationPaused = false
                     if(groupId!=0){overlay.hotspots=emptyList();applyClassroomSettings()}
                     val trackId = scene.effects.optInt("musicTrackId", 0)
@@ -1570,10 +1607,13 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun scheduleNext(scene: SceneEntry) {
-        if(groupId!=0||sceneEducationActive)return
-        val seconds = (scene.durationSeconds ?: scene.effects.optInt("tourDuration", 30))
-        if (seconds > 0 && tour != null)
-            ui.postDelayed(nextScene, seconds.coerceIn(1, 3600) * 1000L)
+        ui.removeCallbacks(nextScene)
+        if(groupId!=0||sceneEducationActive||!autoplay)return
+        val seconds=(scene.durationSeconds?:scene.effects.optInt("tourDuration",30)).coerceIn(1,3600)
+        if(tour==null)return
+        if(sceneDurationDeadline==0L)sceneDurationDeadline=android.os.SystemClock.uptimeMillis()+seconds*1000L
+        val remaining=(sceneDurationDeadline-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
+        ui.postDelayed(nextScene,remaining)
     }
 
     private fun moveScene(direction: Int) {
