@@ -16,8 +16,16 @@
 </style>
 </head><body>
 <canvas id="space"></canvas>
-<header><a class="brand" href="/">MINI<span>VR</span></a><nav id="main-nav"><a href="#tours">ЭКСКУРСИИ</a><a href="#panoramas">VR-МАТЕРИАЛЫ</a><a href="/classroom">ВХОД ПРЕПОДАВАТЕЛЯ</a></nav><button class="nav-toggle" id="nav-toggle" aria-label="Меню">☰</button><div class="device-badge" id="device-badge">WEB VIEW</div></header>
+<header><a class="brand" href="/">MINI<span>VR</span></a><nav id="main-nav"><a href="#entry-modes">ВХОД УЧЕНИКА</a><a href="/classroom">ВХОД ПРЕПОДАВАТЕЛЯ</a><a href="#tours">ЭКСКУРСИИ</a><a href="#panoramas">VR-МАТЕРИАЛЫ</a></nav><button class="nav-toggle" id="nav-toggle" aria-label="Меню">☰</button><div class="device-badge" id="device-badge">WEB VIEW</div></header>
 <main><section class="hero"><div class="hero-copy"><div class="eyebrow">IMMERSIVE DIGITAL SPACE / WEBXR</div><h1>Окажитесь<br><em>внутри истории.</em></h1><p>Виртуальные пространства, стереофотографии и панорамы 180°/360°. Откройте на экране, вставьте телефон в Cardboard или войдите через VR-гарнитуру.</p><div class="hero-actions"><a class="primary" href="#tours">ВЫБРАТЬ ЭКСКУРСИЮ →</a><a class="ghost" href="#panoramas">СМОТРЕТЬ МАТЕРИАЛЫ</a><a class="ghost" href="/classroom">УЧЕБНЫЙ КЛАСС</a></div></div><div class="orb"><div><b>360°</b><span>LOOK AROUND</span></div></div></section>
+<section id="entry-modes" aria-label="Режим входа" style="max-width:1100px;margin:0 auto 64px;padding:22px 18px;border:1px solid #245064;border-radius:20px;background:linear-gradient(145deg,#0b1d2b,#07121d)">
+ <div style="margin-bottom:16px"><small style="color:#62d8ed;letter-spacing:.14em">ЛОКАЛЬНЫЙ УЧЕБНЫЙ КЛАСС</small><h2 style="margin:6px 0;font-size:clamp(22px,3vw,30px)">Как вы хотите войти?</h2><p style="color:#a9c6d0;margin:0">Выберите режим работы MiniVR на этом компьютере.</p></div>
+ <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+  <article style="padding:17px;border:1px solid #2b6174;border-radius:14px;background:#0e2938"><b>Ученик на компьютере</b><p style="color:#a9c6d0;min-height:42px">Подключиться к группе преподавателя. Имя и учётная запись создаются автоматически.</p><button id="local-student" class="primary" style="width:100%;border:0;cursor:pointer">Войти как ученик</button></article>
+  <article style="padding:17px;border:1px solid #2b6174;border-radius:14px;background:#0e2938"><b>Преподаватель</b><p style="color:#a9c6d0;min-height:42px">Управление экскурсией, учениками, голосом и учебными заданиями.</p><a class="ghost" href="/classroom" style="display:block;text-align:center">Войти преподавателем</a></article>
+  <article style="padding:17px;border:1px solid #2b6174;border-radius:14px;background:#0e2938"><b>Самостоятельный просмотр</b><p style="color:#a9c6d0;min-height:42px">Открывать панорамы и экскурсии без подключения к учебной группе.</p><button id="independent-view" class="ghost" style="width:100%;cursor:pointer">Продолжить без группы</button></article>
+ </div><p id="entry-status" role="status" aria-live="polite" style="color:#a9c6d0;margin:12px 0 0"></p><button id="student-logout" class="ghost" hidden style="margin-top:8px">Отключиться от учебной группы</button>
+</section>
 <section id="tours" class="journeys" data-gallery="tours" data-gallery-page="1">
  <div class="section-title"><small>01 / JOURNEYS</small><h2>Виртуальные экскурсии</h2><p>Последовательности связанных пространств с интерактивными переходами.</p></div>
  <div class="tour-grid" id="tour-grid"></div><div id="tour-pages"></div>
@@ -28,14 +36,7 @@
  <div class="grid" id="material-grid"></div><div id="material-pages"></div>
  <p class="gallery-status" data-gallery-status role="status" aria-live="polite" hidden></p>
 </section></main>
-<section id="entry-modes" aria-label="Режим входа" style="max-width:1100px;margin:0 auto 64px;padding:22px 18px;border:1px solid #245064;border-radius:20px;background:linear-gradient(145deg,#0b1d2b,#07121d)">
- <div style="margin-bottom:16px"><small style="color:#62d8ed;letter-spacing:.14em">ЛОКАЛЬНЫЙ УЧЕБНЫЙ КЛАСС</small><h2 style="margin:6px 0;font-size:clamp(22px,3vw,30px)">Как вы хотите войти?</h2><p style="color:#a9c6d0;margin:0">Выберите режим работы MiniVR на этом компьютере.</p></div>
- <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
-  <article style="padding:17px;border:1px solid #2b6174;border-radius:14px;background:#0e2938"><b>Ученик на компьютере</b><p style="color:#a9c6d0;min-height:42px">Подключиться к группе преподавателя. Имя и учётная запись создаются автоматически.</p><button id="local-student" class="primary" style="width:100%;border:0;cursor:pointer">Войти как ученик</button></article>
-  <article style="padding:17px;border:1px solid #2b6174;border-radius:14px;background:#0e2938"><b>Преподаватель</b><p style="color:#a9c6d0;min-height:42px">Управление экскурсией, учениками, голосом и учебными заданиями.</p><a class="ghost" href="/classroom" style="display:block;text-align:center">Войти преподавателем</a></article>
-  <article style="padding:17px;border:1px solid #2b6174;border-radius:14px;background:#0e2938"><b>Самостоятельный просмотр</b><p style="color:#a9c6d0;min-height:42px">Открывать панорамы и экскурсии без подключения к учебной группе.</p><button id="independent-view" class="ghost" style="width:100%;cursor:pointer">Продолжить без группы</button></article>
- </div><p id="entry-status" role="status" aria-live="polite" style="color:#a9c6d0;margin:12px 0 0"></p><button id="student-logout" class="ghost" hidden style="margin-top:8px">Отключиться от учебной группы</button>
-</section>
+
 <script>
 (()=>{const $=id=>document.getElementById(id),status=$('entry-status');if(!status)return;
 const key='minivr-local-device-v1';
