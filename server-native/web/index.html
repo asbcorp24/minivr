@@ -38,16 +38,17 @@
 </section></main>
 
 <script>
-(()=>{const $=id=>document.getElementById(id),status=$('entry-status');if(!status)return;
+(()=>{const $=id=>document.getElementById(id),status=$('entry-status'),button=$('local-student');if(!status||!button)return;
 const key='minivr-local-device-v1';
 function deviceId(){let id=localStorage.getItem(key);if(!/^[a-f0-9]{64}$/.test(id||'')){const b=new Uint8Array(32);crypto.getRandomValues(b);id=[...b].map(x=>x.toString(16).padStart(2,'0')).join('');localStorage.setItem(key,id)}return id}
-async function post(action,data){const r=await fetch('/api/student.php?action='+action,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json().catch(()=>({error:'Сервер вернул некорректный ответ'}));if(!r.ok)throw Error(j.error||('HTTP '+r.status));return j}
-$('local-student').onclick=async()=>{const b=$('local-student');b.disabled=true;status.textContent='Подключаемся к учебной группе…';try{const j=await post('local',{device:deviceId()});status.textContent='Вы вошли: '+j.name+'. Группа подключена.';$('student-logout').hidden=false;sessionStorage.setItem('minivr-local-student','1');b.textContent='Вы вошли как '+j.name;setTimeout(()=>location.reload(),700)}catch(e){status.textContent=e.message;b.disabled=false}};
-$('independent-view').onclick=async()=>{try{try{await post('logout',{})}catch(_){}sessionStorage.removeItem('minivr-local-student');location.href='/#tours'}catch(e){status.textContent=e.message}};
-$('student-logout').onclick=async()=>{try{await post('logout',{});sessionStorage.removeItem('minivr-local-student');status.textContent='Вы отключены от учебной группы.';location.reload()}catch(e){status.textContent=e.message}};
-if(sessionStorage.getItem('minivr-local-student')==='1'){$('student-logout').hidden=false;$('local-student').textContent='Подключиться снова';}
-})();
-</script><footer><span>MINIVR / IMMERSIVE PLATFORM</span><span>DESKTOP · MOBILE · CARDBOARD · WEBXR</span><a href="/classroom">ПРЕПОДАВАТЕЛЬ</a></footer><script type="module" src="/assets/home.js"></script><style>
+async function api(action,data,method='POST'){const r=await fetch('/api/student.php?action='+action,{method,credentials:'same-origin',cache:'no-store',headers:method==='POST'?{'Content-Type':'application/json'}:{},body:method==='POST'?JSON.stringify(data||{}):undefined});const j=await r.json().catch(()=>({error:'Сервер вернул некорректный ответ'}));if(!r.ok)throw Error(j.error||('HTTP '+r.status));return j}
+function entered(j){status.textContent='Вы вошли как '+j.name+'. Учебная группа: '+((j.groups||[]).map(g=>g.name).join(', ')||'ожидание группы')+'.';button.textContent='Вы вошли: '+j.name;button.disabled=true;$('student-logout').hidden=false;sessionStorage.setItem('minivr-local-student','1');}
+async function refresh(){try{const j=await api('session',null,'GET');if(j.role==='student')entered(j);else throw Error('Не ученическая сессия')}catch(e){sessionStorage.removeItem('minivr-local-student');button.textContent='Войти как ученик';button.disabled=false;$('student-logout').hidden=true;}}
+button.onclick=async()=>{button.disabled=true;status.textContent='Подключаемся к учебной группе…';try{const j=await api('local',{device:deviceId()});entered(j); }catch(e){status.textContent='Не удалось войти: '+e.message;button.disabled=false;}};
+$('independent-view').onclick=async()=>{try{await api('logout',{})}catch(_){}sessionStorage.removeItem('minivr-local-student');location.href='/#tours';};
+$('student-logout').onclick=async()=>{try{await api('logout',{});sessionStorage.removeItem('minivr-local-student');status.textContent='Вы отключены от учебной группы.';button.textContent='Войти как ученик';button.disabled=false;$('student-logout').hidden=true;}catch(e){status.textContent=e.message;}};
+refresh();
+})();</script><footer><span>MINIVR / IMMERSIVE PLATFORM</span><span>DESKTOP · MOBILE · CARDBOARD · WEBXR</span><a href="/classroom">ПРЕПОДАВАТЕЛЬ</a></footer><script type="module" src="/assets/home.js"></script><style>
 #music-player{position:fixed;z-index:1000;right:12px;bottom:12px;display:flex;align-items:center;gap:5px;max-width:calc(100vw - 24px);padding:5px 7px;background:#071824ee;border:1px solid #36738d;border-radius:12px;color:white;box-shadow:0 12px 36px #0009;font:13px system-ui;backdrop-filter:blur(12px)}
 #music-player button{background:#153849;border:1px solid #43849d;border-radius:50%;width:28px;height:28px;color:white;cursor:pointer;flex-shrink:0}
 #music-player .music-toggle{background:#00a9ce;color:#00141d}
