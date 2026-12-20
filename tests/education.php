@@ -17,6 +17,12 @@ $q=['id'=>2,'scene_id'=>0,'kind'=>'quiz','body'=>json_encode(eduBody(['prompt'=>
 check(eduScore($q,['answer'=>1]),'quiz answer');
 check(!eduScore($q,['answer'=>0]),'wrong answer');
 check(!isset(eduPublic($q)['answer']),'answer secrecy');
+$lessonState=['status'=>'running','index'=>1,'scenes'=>[['id'=>10],['id'=>20],['id'=>30]]];
+check(eduSceneAllowed($lessonState,10),'pinned previous scene remains answerable');
+check(eduSceneAllowed($lessonState,20),'current scene remains answerable');
+check(!eduSceneAllowed($lessonState,30),'future scene is not answerable early');
+$lessonState['status']='finished';
+check(!eduSceneAllowed($lessonState,10),'scene tasks close when lesson is finished');
 $audio='/uploads/education-audio/0123456789abcdef0123456789abcdef.mp3';
 $spoken=eduBody(['prompt'=>'Find the object','yaw'=>12,'pitch'=>4,'radius'=>8,'audio'=>$audio],'find');
 $spokenRow=['id'=>3,'scene_id'=>2,'kind'=>'find','body'=>json_encode($spoken)];
