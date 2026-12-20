@@ -1,4 +1,4 @@
-import {createEducationPlayer} from '/assets/education-player.js?v=2';
+import {createEducationPlayer} from '/assets/education-player.js?v=3';
 import {createClassroomInk} from '/assets/classroom-ink.js?v=2';
 import {imageQualityPolicy,configurePhotoTexture,installSharedPhoto} from '/assets/image-quality.js?v=1';
 import {layerOwners,fillLayer,cleanBackdrop} from '/assets/depth-occlusion-fill.js?v=1';
@@ -131,6 +131,7 @@ function sceneNarrationPoints(){
 let trackFrames=cameraFrames(tourData.scenes[tourData.current]?.camera_keyframes),trackInitial={yaw:0,pitch:0,fov:75},trackLast=null;
 let guidedPoints=sceneNarrationPoints();
 let guidedIndex=-1,guidedTimer=null,guidedTarget=null,guidedPanel=null;
+let educationPlayer=null;
 let guidedDurationPassed=false,guidedAudioFinished=true,sceneAudioButton=null;
 let guidedEnabled=!classroom&&!!tour&&guidedPoints.length>0;
 function syncSceneAudioButton(){
@@ -159,7 +160,7 @@ function guidedTryAdvance(){if(guidedDurationPassed&&guidedAudioFinished&&!tourP
 function guidedShow(index){
  if(tourTimer){clearTimeout(tourTimer);tourTimer=null;}
  guidedClearTimer();narration.finishPoint();guidedDurationPassed=false;guidedAudioFinished=true;
- if(index>=guidedPoints.length){guidedIndex=guidedPoints.length;guidedTarget=null;if(guidedPanel)guidedPanel.hidden=true;resetTourTimer();return}
+ if(index>=guidedPoints.length){guidedIndex=guidedPoints.length;guidedTarget=null;if(guidedPanel)guidedPanel.hidden=true;if(!educationPlayer?.sceneEnded())resetTourTimer();return}
  guidedIndex=index;const p=guidedPoints[index];
  guidedTarget={yaw:Number(p.yaw),pitch:Number(p.pitch)};
  if(guidedPanel){
@@ -227,22 +228,26 @@ function resetTourTimer(){
  if(tourTimer){clearTimeout(tourTimer);tourTimer=null}
  if(classroom)return;
  if(guidedEnabled&&guidedIndex>=0&&guidedIndex<guidedPoints.length)return;
+ if(educationPlayer?.blocksAutoAdvance)return;
  const duration=currentTourDuration();
  const next=tourData.current+1<tourData.scenes.length;
  if(narration.hasScene()){
   tourButton.textContent=tourPaused?'▶ Продолжить экскурсию':narration.sceneFinished()?'✓ Рассказ завершён':'🎧 Идёт аудиогид';
   // The recording sets the scene's duration; do not cut it at the old timer.
-  if(tour&&next&&narration.sceneFinished()&&!tourPaused&&document.getElementById('minivr-tour-geo-map')?.hidden!==false){
-   tourTimer=setTimeout(()=>{tourTimer=null;if(document.visibilityState==='visible'&&!tourPaused)goScene(tourData.current+1)},750);
+  if(narration.sceneFinished()&&!tourPaused){
+   if(educationPlayer?.sceneEnded())return;
+   if(tour&&next&&document.getElementById('minivr-tour-geo-map')?.hidden!==false){
+    tourTimer=setTimeout(()=>{tourTimer=null;if(document.visibilityState==='visible'&&!tourPaused)goScene(tourData.current+1)},750);
+   }
   }
   return;
  }
  tourButton.textContent=tourPaused?'▶ Продолжить экскурсию':'⏸ Авто: '+duration+' с';
  tourButton.title='Автоматический переход к следующей панораме';
  // Do not advance a scene while someone is reading its location on the map.
- if(!tour||!next||!duration||tourPaused||document.getElementById('minivr-tour-geo-map')?.hidden===false)return;
+ if(!tour||!duration||tourPaused||document.getElementById('minivr-tour-geo-map')?.hidden===false)return;
  tourDeadline=Date.now()+duration*1000;
- tourTimer=setTimeout(()=>{tourTimer=null;if(!tourPaused&&document.visibilityState==='visible')goScene(tourData.current+1);else resetTourTimer()},duration*1000);
+ tourTimer=setTimeout(()=>{tourTimer=null;if(!tourPaused&&document.visibilityState==='visible'){const waiting=educationPlayer?.sceneEnded();if(!waiting&&next)goScene(tourData.current+1);}else resetTourTimer()},duration*1000);
 }
 if(tour&&tourData.scenes.length>1){document.querySelector('#controls')?.prepend(tourButton);resetTourTimer()}
 document.addEventListener('visibilitychange',()=>{if(tour&&document.visibilityState==='visible')resetTourTimer();else if(tourTimer){clearTimeout(tourTimer);tourTimer=null}});
@@ -1871,7 +1876,11 @@ guidedSetup();
 if(classroom)setupClassroomBridge();
 try{sessionStorage.removeItem(cardboardRestoreKey)}catch{}
 window.addEventListener('pagehide',()=>{panoramaObjectSystem?.dispose();bloomPipeline?.dispose();},{once:true});
-const educationPlayer=createEducationPlayer({THREE,scene,camera,renderer,root,getMode:getViewerMode});
+educationPlayer=createEducationPlayer({THREE,scene,camera,renderer,root,getMode:getViewerMode,onTasksDone:()=>{
+ if(tourTimer){clearTimeout(tourTimer);tourTimer=null;}
+ if(!tourPaused&&tour&&tourData.current+1<tourData.scenes.length)goScene(tourData.current+1);
+ else if(tourPaused)resetTourTimer();
+}});
 renderer.setAnimationLoop((time)=>{
 
  const trackTime=classroomTarget||classroomInkActive?null:narration.sceneTime();
