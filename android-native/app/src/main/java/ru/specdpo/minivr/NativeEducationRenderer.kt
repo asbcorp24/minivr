@@ -28,7 +28,8 @@ internal class NativeEducationRenderer {
         val replay:(()->Unit)?=null,
         val overlay:Boolean=false,
         val gaze:((Float,Float)->Unit)?=null,
-        val skip:(()->Unit)?=null
+        val skip:(()->Unit)?=null,
+        val compactActions:Boolean=false
     )
 
     @Volatile var page:Page?=null
@@ -90,7 +91,7 @@ internal class NativeEducationRenderer {
         cursorY=(256f-(pitch-originPitch)*23f).coerceIn(0f,512f)
 
         val replayHit=p.replay!=null&&cursorX in 800f..984f&&cursorY in 116f..152f
-        val skipHit=p.skip!=null&&if(p.overlay)cursorX in 680f..920f&&cursorY in 380f..432f else cursorX in 40f..220f&&cursorY in 116f..152f
+        val skipHit=p.skip!=null&&if(p.overlay)cursorX in 40f..184f&&cursorY in 112f..148f else cursorX in 40f..220f&&cursorY in 116f..152f
         if(skipHit){
             if(focus!=-4){focus=-4;since=now;fired=false}
             progress=if(!fired)((now-since)/2000f).coerceIn(0f,1f) else 1f
@@ -110,10 +111,15 @@ internal class NativeEducationRenderer {
             if(progress>=1f&&!fired){fired=true;p.gaze?.invoke(yaw,pitch)}
         }else{
             val hit=p.options.indices.firstOrNull { i ->
-                val x=if(p.overlay&&p.options.size>1) (if(i%2==0)180f else 524f) else if(p.overlay)352f else if(i%2==0)24f else 524f
-                val y=if(p.overlay)380f+(i/2)*56f else 174f+(i/2)*76f
-                val w=if(p.overlay)320f else 476f
-                cursorX in x..(x+w)&&cursorY in y..(y+if(p.overlay)48f else 64f)
+                if(p.compactActions){
+                    val x=if(i==0)694f else 770f
+                    cursorX in x..(x+60f)&&cursorY in 34f..94f
+                }else{
+                    val x=if(p.overlay&&p.options.size>1) (if(i%2==0)182f else 542f) else if(p.overlay)362f else if(i%2==0)24f else 524f
+                    val y=if(p.overlay)380f+(i/2)*54f else 174f+(i/2)*76f
+                    val w=if(p.overlay)300f else 476f
+                    cursorX in x..(x+w)&&cursorY in y..(y+if(p.overlay)46f else 64f)
+                }
             }?:-1
             if(hit!=focus){focus=hit;since=now;fired=false}
             progress=if(hit>=0&&!fired)((now-since)/2000f).coerceIn(0f,1f) else 0f
@@ -144,35 +150,59 @@ internal class NativeEducationRenderer {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         }
         if(p.overlay){
-            // Transparent HUD: the panorama remains visible behind the instruction.
-            paint.color=0x99071522.toInt()
-            c.drawRoundRect(190f,18f,834f,100f,12f,12f,paint)
-            paint.color=0xff3e8294.toInt()
-            paint.style=Paint.Style.STROKE;paint.strokeWidth=2f
-            c.drawRoundRect(190f,18f,834f,100f,12f,12f,paint)
+            // Compact translucent HUD: keep the subject of the panorama unobstructed.
+            paint.color=0xc90a1722.toInt()
+            c.drawRoundRect(180f,18f,844f,108f,14f,14f,paint)
+            paint.color=0x884b9aab.toInt()
+            paint.style=Paint.Style.STROKE;paint.strokeWidth=1.5f
+            c.drawRoundRect(180f,18f,844f,108f,14f,14f,paint)
             paint.style=Paint.Style.FILL
-            drawText(c,paint,p.title,512f,20f,620f,52f,21f,p.color)
-            if(p.subtitle.isNotBlank())drawText(c,paint,p.subtitle,512f,72f,620f,24f,15f,0xffc3e4ee.toInt())
-            if(p.replay!=null){
-                paint.color=if(focus==-2)0xff286c83.toInt() else 0xee183c50.toInt()
-                c.drawRoundRect(800f,112f,984f,150f,9f,9f,paint)
-                if(focus==-2){
-                    paint.color=0xff50eaff.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=2f
-                    c.drawRoundRect(801f,113f,983f,149f,9f,9f,paint);paint.style=Paint.Style.FILL
+            paint.color=0xff55d6c2.toInt()
+            c.drawRoundRect(202f,32f,206f,94f,2f,2f,paint)
+            if(p.compactActions){
+                drawText(c,paint,p.title,438f,28f,470f,42f,22f,p.color)
+                if(p.subtitle.isNotBlank())drawText(c,paint,p.subtitle,438f,70f,470f,24f,11f,0xffc7dce5.toInt())
+                p.options.take(2).forEachIndexed{i,label->
+                    val x=if(i==0)694f else 770f
+                    paint.color=if(focus==i)0xee286c83.toInt() else 0xd9163040.toInt()
+                    c.drawRoundRect(x,34f,x+60f,94f,13f,13f,paint)
+                    paint.color=if(focus==i)0xff55d6c2.toInt() else 0x995c8794.toInt()
+                    paint.style=Paint.Style.STROKE;paint.strokeWidth=if(focus==i)2.5f else 1f
+                    c.drawRoundRect(x+1f,35f,x+59f,93f,13f,13f,paint);paint.style=Paint.Style.FILL
+                    drawText(c,paint,label,x+30f,34f,54f,60f,26f,0xffffffff.toInt())
                 }
-                drawText(c,paint,"Повторить аудио",892f,113f,176f,34f,15f,0xffffffff.toInt())
+            }else{
+                drawText(c,paint,p.title,520f,22f,600f,46f,18f,p.color)
+                if(p.subtitle.isNotBlank())drawText(c,paint,p.subtitle,520f,70f,600f,26f,12f,0xffc7dce5.toInt())
             }
-            p.options.forEachIndexed{i,value->
-                val y=380f+(i/2)*56f
-                val x=if(p.options.size>1)(if(i%2==0)180f else 524f)else 352f
-                paint.color=if(focus==i)0xee286c83.toInt() else 0xbb183c50.toInt()
-                c.drawRoundRect(x,y,x+320f,y+48f,9f,9f,paint)
-                drawText(c,paint,value,x+160f,y,300f,48f,21f,0xffffffff.toInt())
+            if(p.replay!=null){
+                paint.color=if(focus==-2)0xee286c83.toInt() else 0xd9163040.toInt()
+                c.drawRoundRect(840f,112f,984f,148f,9f,9f,paint)
+                if(focus==-2){
+                    paint.color=0xff55d6c2.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=2f
+                    c.drawRoundRect(841f,113f,983f,147f,9f,9f,paint);paint.style=Paint.Style.FILL
+                }
+                drawText(c,paint,"↻ Аудио",912f,112f,132f,36f,14f,0xffffffff.toInt())
             }
             if(p.skip!=null){
-                paint.color=if(focus==-4)0xee286c83.toInt() else 0xbb183c50.toInt()
-                c.drawRoundRect(680f,380f,920f,432f,9f,9f,paint)
-                drawText(c,paint,"Пропустить",800f,380f,220f,52f,20f,0xffffffff.toInt())
+                paint.color=if(focus==-4)0xee286c83.toInt() else 0xd9163040.toInt()
+                c.drawRoundRect(40f,112f,184f,148f,9f,9f,paint)
+                if(focus==-4){
+                    paint.color=0xff55d6c2.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=2f
+                    c.drawRoundRect(41f,113f,183f,147f,9f,9f,paint);paint.style=Paint.Style.FILL
+                }
+                drawText(c,paint,"Пропустить",112f,112f,132f,36f,14f,0xffffffff.toInt())
+            }
+            if(!p.compactActions)p.options.forEachIndexed{i,value->
+                val y=380f+(i/2)*54f
+                val x=if(p.options.size>1)(if(i%2==0)182f else 542f)else 362f
+                paint.color=if(focus==i)0xe52b8190.toInt() else 0xd9163040.toInt()
+                c.drawRoundRect(x,y,x+300f,y+46f,11f,11f,paint)
+                paint.color=if(focus==i)0xff55d6c2.toInt() else 0x885c8794.toInt()
+                paint.style=Paint.Style.STROKE;paint.strokeWidth=if(focus==i)2.5f else 1f
+                c.drawRoundRect(x+1f,y+1f,x+299f,y+45f,11f,11f,paint)
+                paint.style=Paint.Style.FILL
+                drawText(c,paint,value,x+150f,y,278f,46f,18f,0xffffffff.toInt())
             }
             // One reticle at the centre of the stereo image is reproduced at the
             // optical centre of each eye by the SBS draw pass.
