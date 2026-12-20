@@ -51,3 +51,7 @@ The native server is intended for a trusted private LAN. Do not expose ports 808
 ## Compatibility note
 
 The Windows build still needs a real Windows build-and-run test against the same imported SQLite snapshot and Android/Quest clients before being treated as production-ready. Linux remains unchanged.
+
+## Graphical control panel
+
+Run `open-control-panel.bat` in the install directory to open the local PowerShell WinForms dashboard. It shows process/listener status, local IPv4 addresses and the web URL; it can start, stop and restart the server, open the viewer, edit configuration and open data/media folders. Standard output and errors are written to `logs/`. The panel is local to the Windows desktop and is not exposed to LAN clients. It manages a normal process, not a Windows service.

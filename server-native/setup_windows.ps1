@@ -18,6 +18,10 @@ $webSource = Join-Path $source 'web'
 if (Test-Path $webSource) { Copy-Item $webSource (Join-Path $InstallDir 'web') -Recurse -Force }
 $assetsSource = Join-Path (Split-Path -Parent $source) 'public\assets'
 if (Test-Path $assetsSource) { Copy-Item $assetsSource (Join-Path $InstallDir 'web\assets') -Recurse -Force }
+$panelSource = Join-Path $source 'control-panel.ps1'
+if (Test-Path $panelSource) { Copy-Item $panelSource (Join-Path $InstallDir 'control-panel.ps1') -Force }
+$launcherSource = Join-Path $source 'open-control-panel.bat'
+if (Test-Path $launcherSource) { Copy-Item $launcherSource (Join-Path $InstallDir 'open-control-panel.bat') -Force }
 $configPath = Join-Path $InstallDir 'config.json'
 if (-not (Test-Path $configPath)) {
   $config = Get-Content (Join-Path $InstallDir 'config.example.json') -Raw | ConvertFrom-Json
