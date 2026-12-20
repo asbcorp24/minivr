@@ -128,7 +128,7 @@ class App{
   try{std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);
    auto index=fs::path(cfg.value("web_index",std::string("web/index.html")));auto dir=index.parent_path();
    std::map<std::string,std::string> v{{"TRACKS",safeJson(musicTracks())}};std::string file="index.html";
-   if(r.path=="/classroom"||r.path=="/classroom.php"||r.path=="/login"||r.path=="/login.php")file="classroom.html";
+   if(r.path=="/classroom"||r.path=="/classroom.php"||r.path=="/login"||r.path=="/login.php")file="classroom.html";else if(r.path=="/student"||r.path=="/student.php")file="student.html";
    else if(r.path=="/tour"||r.path=="/tour.php"||r.path=="/viewer"||r.path=="/viewer.php"){
     bool isTour=r.path.starts_with("/tour");I id=param(r,"id");I tid=isTour?id:(r.has_param("tour")?param(r,"tour"):0);J data,p,hot=J::array(),scenes=J::array();I sid=0,idx=-1;
     if(tid){httplib::Request q;q.params.emplace("action","tour");q.params.emplace("id",std::to_string(tid));data=catalog(q);scenes=data["scenes"];check(!scenes.empty(),"Экскурсия пуста",404);}
