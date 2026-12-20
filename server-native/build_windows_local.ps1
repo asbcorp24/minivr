@@ -6,6 +6,19 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $serverDir = Join-Path $repoRoot 'server-native'
+
+# Keep the native server's viewer runtime in sync with the website implementation.
+$syncScript = Join-Path $serverDir 'tools\sync_site_assets.py'
+$python = Get-Command py.exe -ErrorAction SilentlyContinue
+if ($python) {
+  & $python.Source -3 $syncScript
+} else {
+  $python = Get-Command python.exe -ErrorAction SilentlyContinue
+  if (-not $python) { throw 'Python 3 is required to synchronize website assets. Install Python or add py.exe to PATH.' }
+  & $python.Source $syncScript
+}
+if ($LASTEXITCODE -ne 0) { throw 'Website asset synchronization failed.' }
+
 $msysRoot = 'C:\msys64'
 $bash = Join-Path $msysRoot 'usr\bin\bash.exe'
 $cygpath = Join-Path $msysRoot 'usr\bin\cygpath.exe'

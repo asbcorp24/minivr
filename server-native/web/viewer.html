@@ -1,11 +1,11 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>@@TITLE@@ — MiniVR</title><link rel="stylesheet" href="/assets/viewer.css"></head><body class="scene-loading">
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>@@TITLE@@ — MiniVR</title><link rel="stylesheet" href="/assets/viewer.css?v=site-parity-1"></head><body class="scene-loading">
 <div id="loader"><div class="loader-ring"></div><b>MINI VR</b><span>LOADING IMMERSIVE SCENE</span></div>
 <div id="viewer" data-classroom="@@CLASSROOM@@" data-start-picker="0" data-back="@@BACK@@" data-embed-token="" data-effects="@@EFFECTS@@" data-3d-objects="@@OBJECTS@@" data-image="@@IMAGE@@" data-tiles="@@TILES@@" data-title="@@TITLE@@" data-projection="@@PROJECTION@@" data-stereo="@@STEREO@@" data-tour="@@TOUR@@" data-scene="@@SCENE@@" data-music-track="@@MUSIC@@"></div>
 <script id="tour-data" type="application/json">@@TOURDATA@@</script><script id="hotspots-data" type="application/json">@@HOTSPOTS@@</script>
 <div id="top"><a href="@@BACK@@">← НАЗАД</a><b>@@TITLE@@ · @@PROJECTION@@ @@STEREO@@</b></div><div id="viewer-help"><b>ОСМОТРИТЕСЬ ВОКРУГ</b><span>Перетаскивайте изображение или выберите режим VR</span></div>
 <div id="controls"><button id="scene-description" type="button">ⓘ Описание</button><button id="gyro">GYRO</button><button id="vr">VR</button><button id="full">⛶</button></div>
 <dialog id="scene-description-dialog" style="width:min(90vw,720px);max-height:80vh;background:#071824;color:white;border:1px solid #36738d;border-radius:14px;padding:20px"><button type="button" id="scene-description-close" style="float:right">×</button><h2></h2><div style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6"></div></dialog><div id="hotspot-modal"><button id="hotspot-close">×</button><small id="hotspot-modal-type"></small><h2 id="hotspot-modal-title"></h2><div id="hotspot-modal-content"></div></div><div id="reticle"><i></i></div>
-<script src="/assets/vendor/webvr/webvr-polyfill.min.js"></script><script>window.__miniVRPolyfill=window.WebVRPolyfill?new window.WebVRPolyfill({ROTATE_INSTRUCTIONS_DISABLED:true,PROVIDE_MOBILE_VRDISPLAY:true}):null;</script><script src="/assets/stereo-hotspot-viewer.js"></script><script type="module" src="/assets/viewer.js"></script><style>
+<script src="/assets/vendor/webvr/webvr-polyfill.min.js"></script><script>window.__miniVRPolyfill=window.WebVRPolyfill?new window.WebVRPolyfill({ROTATE_INSTRUCTIONS_DISABLED:true,PROVIDE_MOBILE_VRDISPLAY:true}):null;</script><script src="/assets/stereo-hotspot-viewer.js?v=site-parity-1"></script><script type="module" src="/assets/viewer.js?v=site-parity-1"></script><style>
 #music-player{position:fixed;z-index:1000;right:12px;bottom:12px;display:flex;align-items:center;gap:5px;max-width:calc(100vw - 24px);padding:5px 7px;background:#071824ee;border:1px solid #36738d;border-radius:12px;color:white;box-shadow:0 12px 36px #0009;font:13px system-ui;backdrop-filter:blur(12px)}
 #music-player button{background:#153849;border:1px solid #43849d;border-radius:50%;width:28px;height:28px;color:white;cursor:pointer;flex-shrink:0}
 #music-player .music-toggle{background:#00a9ce;color:#00141d}
@@ -30,5 +30,5 @@ body.music-player-hidden #music-player{display:none}
 <audio id="music-audio" preload="metadata"></audio>
 </div>
 <script type="application/json" id="music-tracks-data">@@TRACKS@@</script>
-<script src="/assets/music-player.js" defer></script>
+<script src="/assets/music-player.js?v=site-parity-1" defer></script>
 </body></html>
