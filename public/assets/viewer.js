@@ -234,18 +234,20 @@ function resetTourTimer(){
  if(narration.hasScene()){
   tourButton.textContent=tourPaused?'▶ Продолжить экскурсию':narration.sceneFinished()?'✓ Рассказ завершён':'🎧 Идёт аудиогид';
   // The recording sets the scene's duration; do not cut it at the old timer.
-  if(tour&&next&&narration.sceneFinished()&&!tourPaused&&document.getElementById('minivr-tour-geo-map')?.hidden!==false){
+  if(narration.sceneFinished()&&!tourPaused){
    if(educationPlayer?.sceneEnded())return;
-   tourTimer=setTimeout(()=>{tourTimer=null;if(document.visibilityState==='visible'&&!tourPaused)goScene(tourData.current+1)},750);
+   if(tour&&next&&document.getElementById('minivr-tour-geo-map')?.hidden!==false){
+    tourTimer=setTimeout(()=>{tourTimer=null;if(document.visibilityState==='visible'&&!tourPaused)goScene(tourData.current+1)},750);
+   }
   }
   return;
  }
  tourButton.textContent=tourPaused?'▶ Продолжить экскурсию':'⏸ Авто: '+duration+' с';
  tourButton.title='Автоматический переход к следующей панораме';
  // Do not advance a scene while someone is reading its location on the map.
- if(!tour||!next||!duration||tourPaused||document.getElementById('minivr-tour-geo-map')?.hidden===false)return;
+ if(!tour||!duration||tourPaused||document.getElementById('minivr-tour-geo-map')?.hidden===false)return;
  tourDeadline=Date.now()+duration*1000;
- tourTimer=setTimeout(()=>{tourTimer=null;if(!tourPaused&&document.visibilityState==='visible'){if(!educationPlayer?.sceneEnded())goScene(tourData.current+1);}else resetTourTimer()},duration*1000);
+ tourTimer=setTimeout(()=>{tourTimer=null;if(!tourPaused&&document.visibilityState==='visible'){const waiting=educationPlayer?.sceneEnded();if(!waiting&&next)goScene(tourData.current+1);}else resetTourTimer()},duration*1000);
 }
 if(tour&&tourData.scenes.length>1){document.querySelector('#controls')?.prepend(tourButton);resetTourTimer()}
 document.addEventListener('visibilitychange',()=>{if(tour&&document.visibilityState==='visible')resetTourTimer();else if(tourTimer){clearTimeout(tourTimer);tourTimer=null}});
@@ -1877,7 +1879,7 @@ window.addEventListener('pagehide',()=>{panoramaObjectSystem?.dispose();bloomPip
 educationPlayer=createEducationPlayer({THREE,scene,camera,renderer,root,getMode:getViewerMode,onTasksDone:()=>{
  if(tourTimer){clearTimeout(tourTimer);tourTimer=null;}
  if(!tourPaused&&tour&&tourData.current+1<tourData.scenes.length)goScene(tourData.current+1);
- else resetTourTimer();
+ else if(tourPaused)resetTourTimer();
 }});
 renderer.setAnimationLoop((time)=>{
 
