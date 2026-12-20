@@ -55,3 +55,13 @@ The Windows build still needs a real Windows build-and-run test against the same
 ## Graphical control panel
 
 Run `open-control-panel.bat` in the install directory to open the local PowerShell WinForms dashboard. It shows process/listener status, local IPv4 addresses and the web URL; it can start, stop and restart the server, open the viewer, edit configuration and open data/media folders. Standard output and errors are written to `logs/`. The panel is local to the Windows desktop and is not exposed to LAN clients. It manages a normal process, not a Windows service.
+
+## Build on a Windows PC
+
+Open `server-native\\build_windows_local.bat` to build using MSYS2 installed at `C:\\msys64`. To let the script install MSYS2 through winget if it is missing, run:
+
+```powershell
+.\\server-native\\build_windows_local.ps1 -InstallMSYS2
+```
+
+The script installs the UCRT64 compiler and required libraries with pacman, configures CMake/Ninja and compiles Release x64. Output: `server-native\\build-windows\\minivr-server.exe`. Use `-Clean` to rebuild from a clean build directory. Internet access is required for the first dependency installation. If MSYS2 is in a different folder, change `$msysRoot` near the top of the script.
