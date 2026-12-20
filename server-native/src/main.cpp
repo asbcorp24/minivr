@@ -121,7 +121,29 @@ public:
 #endif
       reply(res,issue(u,res,student));return;}auto u=auth(r);if(a=="logout"&&r.method=="POST"){if(!student)csrf(r,u);db.query("DELETE FROM native_sessions WHERE token_hash=?",{hash(credential(r))});res.set_header("Set-Cookie","MINIVR=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict");reply(res,{{"ok",true}});}else if(r.method=="GET"&&(a.empty()||a=="groups"||a=="session"))reply(res,{{"name",u["display_name"]},{"role",u["role"]},{"groups",groups(u)},{"csrf",u["csrf"]}});else throw Error(405,"Method not allowed");}}catch(const Error&e){reply(res,{{"error",e.what()},{"code",e.status==401?"session_invalid":"request_failed"}},e.status);}catch(const J::exception&){reply(res,{{"error","Invalid JSON or parameters"}},400);}catch(const std::exception&e){std::cerr<<e.what()<<'\n';reply(res,{{"error","Server error"}},500);}};
   for(auto path:{"/api/mobile.php","/api/student.php","/api/desktop-session.php","/api/group-lesson.php","/api/classroom-voice.php"}){server.Get(path,handler);server.Post(path,handler);}
-  for(auto folder:{"uploads","tiles"}){auto p=root/folder;if(fs::is_directory(p))server.set_mount_point(std::string("/")+folder,p.string(),{{"Cache-Control","public, max-age=3600"},{"X-Content-Type-Options","nosniff"}});}
+  // Serve media explicitly instead of relying on cpp-httplib mount points.
+  // This is reliable with Windows drive paths and nested tile directories.
+  server.Get(R"(/(uploads|tiles)/(.+))",[this](const httplib::Request&r,httplib::Response&res){
+   try{
+    const auto folder=r.matches[1].str();
+    const auto relative=fs::path(r.matches[2].str());
+    check(!relative.empty()&&!relative.is_absolute(), "Invalid media path",400);
+    for(const auto&part:relative)check(part!=".."&&part!=".", "Invalid media path",400);
+    const auto base=fs::canonical(root/folder);
+    const auto file=fs::canonical(base/relative);
+    const auto rel=fs::relative(file,base);
+    check(!rel.empty()&&!rel.is_absolute()&&*rel.begin()!="..","Invalid media path",403);
+    check(fs::is_regular_file(file),"Media file not found",404);
+    auto ext=file.extension().string();
+    std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
+    std::string mime="application/octet-stream";
+    if(ext==".webp")mime="image/webp";else if(ext==".jpg"||ext==".jpeg")mime="image/jpeg";else if(ext==".png")mime="image/png";else if(ext==".glb")mime="model/gltf-binary";else if(ext==".gltf")mime="model/gltf+json";else if(ext==".mp3")mime="audio/mpeg";else if(ext==".m4a")mime="audio/mp4";else if(ext==".ogg")mime="audio/ogg";else if(ext==".wav")mime="audio/wav";else if(ext==".mp4")mime="video/mp4";
+    res.set_header("Cache-Control","public, max-age=3600");
+    res.set_header("X-Content-Type-Options","nosniff");
+    res.set_content(read(file),mime);
+   }catch(const Error&e){res.status=e.status;res.set_content(e.what(),"text/plain; charset=utf-8");}
+    catch(const std::exception&e){std::cerr<<e.what()<<'\\n';res.status=404;res.set_content("Media file not found","text/plain; charset=utf-8");}
+  });
   server.set_file_extension_and_mimetype_mapping("webp","image/webp");server.set_file_extension_and_mimetype_mapping("glb","model/gltf-binary");server.set_file_extension_and_mimetype_mapping("gltf","model/gltf+json");server.set_file_extension_and_mimetype_mapping("m4a","audio/mp4");
   server.Get("/health",[](const auto&,auto&r){reply(r,{{"ok",true},{"server","minivr-native"}});});
  }
