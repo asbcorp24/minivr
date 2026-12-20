@@ -146,15 +146,15 @@ internal class NativeEducationRenderer {
         if(p.overlay){
             // Compact translucent HUD: keep the subject of the panorama unobstructed.
             paint.color=0xc90a1722.toInt()
-            c.drawRoundRect(220f,18f,804f,96f,14f,14f,paint)
+            c.drawRoundRect(180f,18f,844f,108f,14f,14f,paint)
             paint.color=0x884b9aab.toInt()
             paint.style=Paint.Style.STROKE;paint.strokeWidth=1.5f
-            c.drawRoundRect(220f,18f,804f,96f,14f,14f,paint)
+            c.drawRoundRect(180f,18f,844f,108f,14f,14f,paint)
             paint.style=Paint.Style.FILL
             paint.color=0xff55d6c2.toInt()
-            c.drawRoundRect(242f,31f,246f,83f,2f,2f,paint)
-            drawText(c,paint,p.title,520f,22f,520f,32f,19f,p.color)
-            if(p.subtitle.isNotBlank())drawText(c,paint,p.subtitle,520f,56f,520f,27f,13f,0xffc7dce5.toInt())
+            c.drawRoundRect(202f,32f,206f,94f,2f,2f,paint)
+            drawText(c,paint,p.title,520f,22f,600f,46f,18f,p.color)
+            if(p.subtitle.isNotBlank())drawText(c,paint,p.subtitle,520f,70f,600f,26f,12f,0xffc7dce5.toInt())
             if(p.replay!=null){
                 paint.color=if(focus==-2)0xee286c83.toInt() else 0xd9163040.toInt()
                 c.drawRoundRect(840f,112f,984f,148f,9f,9f,paint)
