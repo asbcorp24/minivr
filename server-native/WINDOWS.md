@@ -17,7 +17,7 @@ From the repository root, in the same UCRT64 shell:
 cmd.exe /c server-native\\scripts\\build_windows.bat
 ```
 
-The executable is `server-native/build-windows/minivr-server.exe`.
+The executable is `server-native/build-windows/minivr-server.exe`. The build script first runs `tools/sync_site_assets.py` to copy the website's current panorama, education, audio-guide, stereo and drawing runtime into `web/assets` (the native classroom/student transport adapters are preserved).
 
 ## Prepare a portable server folder
 
