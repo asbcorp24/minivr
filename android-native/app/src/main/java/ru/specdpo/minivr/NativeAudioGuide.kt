@@ -51,7 +51,8 @@ class NativeAudioGuide(
         }
     }
 
-    fun enterScene(path: String?, onEnd: () -> Unit = {}) {
+    /** Starts a scene narration and reports whether an audio track was found. */
+    fun enterScene(path: String?, onEnd: () -> Unit = {}): Boolean {
         stop()
         scene = create(path, "scene") {
             scene?.release()
@@ -59,6 +60,7 @@ class NativeAudioGuide(
             onEnd()
         }
         updateNarration()
+        return scene != null
     }
 
     fun playPoint(path: String?, onEnd: () -> Unit = {}) {
