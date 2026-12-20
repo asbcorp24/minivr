@@ -104,9 +104,10 @@ internal class NativeEducationRenderer {
             if(progress>=1f&&!fired){fired=true;p.gaze?.invoke(yaw,pitch)}
         }else{
             val hit=p.options.indices.firstOrNull { i ->
-                val x=if(i%2==0)24f else 524f
-                val y=174f+(i/2)*76f
-                cursorX in x..(x+476f)&&cursorY in y..(y+64f)
+                val x=if(p.overlay)352f else if(i%2==0)24f else 524f
+                val y=if(p.overlay)380f+i*56f else 174f+(i/2)*76f
+                val w=if(p.overlay)320f else 476f
+                cursorX in x..(x+w)&&cursorY in y..(y+if(p.overlay)48f else 64f)
             }?:-1
             if(hit!=focus){focus=hit;since=now;fired=false}
             progress=if(hit>=0&&!fired)((now-since)/2000f).coerceIn(0f,1f) else 0f
@@ -138,14 +139,14 @@ internal class NativeEducationRenderer {
         }
         if(p.overlay){
             // Transparent HUD: the panorama remains visible behind the instruction.
-            paint.color=0xdd071522.toInt()
-            c.drawRoundRect(22f,18f,1002f,154f,20f,20f,paint)
+            paint.color=0x99071522.toInt()
+            c.drawRoundRect(190f,18f,834f,100f,12f,12f,paint)
             paint.color=0xff3e8294.toInt()
             paint.style=Paint.Style.STROKE;paint.strokeWidth=2f
-            c.drawRoundRect(22f,18f,1002f,154f,20f,20f,paint)
+            c.drawRoundRect(190f,18f,834f,100f,12f,12f,paint)
             paint.style=Paint.Style.FILL
-            drawText(c,paint,p.title,490f,26f,890f,64f,29f,p.color)
-            if(p.subtitle.isNotBlank())drawText(c,paint,p.subtitle,490f,91f,890f,46f,18f,0xffc3e4ee.toInt())
+            drawText(c,paint,p.title,512f,20f,620f,52f,21f,p.color)
+            if(p.subtitle.isNotBlank())drawText(c,paint,p.subtitle,512f,72f,620f,24f,15f,0xffc3e4ee.toInt())
             if(p.replay!=null){
                 paint.color=if(focus==-2)0xff286c83.toInt() else 0xee183c50.toInt()
                 c.drawRoundRect(800f,112f,984f,150f,9f,9f,paint)
@@ -155,14 +156,21 @@ internal class NativeEducationRenderer {
                 }
                 drawText(c,paint,"Повторить аудио",892f,113f,176f,34f,15f,0xffffffff.toInt())
             }
+            p.options.forEachIndexed{i,value->
+                val y=380f+i*56f
+                paint.color=if(focus==i)0xee286c83.toInt() else 0xbb183c50.toInt()
+                c.drawRoundRect(352f,y,672f,y+48f,9f,9f,paint)
+                drawText(c,paint,value,512f,y,300f,48f,21f,0xffffffff.toInt())
+            }
             // One reticle at the centre of the stereo image is reproduced at the
             // optical centre of each eye by the SBS draw pass.
             paint.color=0xccffffff.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=3f
-            c.drawCircle(512f,256f,27f,paint)
+            c.drawCircle(if(p.options.isNotEmpty())cursorX else 512f,if(p.options.isNotEmpty())cursorY else 256f,12f,paint)
             c.drawLine(475f,256f,493f,256f,paint);c.drawLine(531f,256f,549f,256f,paint)
             c.drawLine(512f,219f,512f,237f,paint);c.drawLine(512f,275f,512f,293f,paint)
             paint.color=0xff65ebbb.toInt();paint.strokeWidth=7f
-            c.drawArc(480f,224f,544f,288f,-90f,360f*progress,false,paint)
+            val rx=if(p.options.isNotEmpty())cursorX else 512f;val ry=if(p.options.isNotEmpty())cursorY else 256f
+            c.drawArc(rx-18f,ry-18f,rx+18f,ry+18f,-90f,360f*progress,false,paint)
             paint.style=Paint.Style.FILL
             c.drawCircle(512f,256f,4f,paint)
         }else{
@@ -219,7 +227,7 @@ internal class NativeEducationRenderer {
         G.glDisable(G.GL_SCISSOR_TEST)
         if(p.overlay){
             G.glEnable(G.GL_BLEND)
-            G.glBlendFunc(G.GL_SRC_ALPHA,G.GL_ONE_MINUS_SRC_ALPHA)
+            G.glBlendFunc(G.GL_ONE,G.GL_ONE_MINUS_SRC_ALPHA)
         }else G.glDisable(G.GL_BLEND)
         G.glUseProgram(program)
         G.glActiveTexture(G.GL_TEXTURE0)
