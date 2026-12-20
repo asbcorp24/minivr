@@ -677,7 +677,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(epoch!=sceneEducationEpoch||groupId!=group||tour?.id!=tourId||current?.id!=sceneId)return@runOnUiThread
                 sceneEducationLoading=false
                 val payload=result.getOrNull()
-                if(payload==null){if(sceneEducationDue&&autoplay&&groupId==0)moveScene(1);return@runOnUiThread}
+                if(payload==null){if(renderer.cardboard&&sceneEducationDue&&autoplay&&groupId==0)moveScene(1);return@runOnUiThread}
                 val lesson=payload.optString("lesson")
                 if(group>0&&lesson.isBlank())return@runOnUiThread
                 val raw=payload.optJSONArray("items")
@@ -693,7 +693,7 @@ class MainActivity : Activity(), SensorEventListener {
                 sceneEducationCorrect=0
                 sceneEducationCompleted.clear()
                 syncSceneEducationButton()
-                if(sceneEducationDue&&sceneEducationItems.isEmpty()&&autoplay&&groupId==0){moveScene(1)}
+                if(renderer.cardboard&&sceneEducationDue&&sceneEducationItems.isEmpty()&&autoplay&&groupId==0){moveScene(1)}
             }
         }
     }
@@ -709,7 +709,7 @@ class MainActivity : Activity(), SensorEventListener {
         val item=sceneEducationItems[index]
         sceneEducationCurrentItem=item
         val voice=item.optString("audio").takeIf{it.isNotBlank()&&it!="null"}
-        if(voice!=null)audio.playPoint(voice)
+        audio.playPoint(voice)
         val replay:(()->Unit)?=voice?.let{path->{runOnUiThread{if(sceneEducationActive)audio.playPoint(path)}}}
         val prompt=item.optString("prompt")
         when(item.optString("kind")){
@@ -754,6 +754,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun submitSceneFind(item:JSONObject,yaw:Float,pitch:Float){
         if(sceneEducationBusy||!sceneEducationActive)return
+        audio.playPoint(null)
         val epoch=sceneEducationEpoch
         val group=groupId
         val tourId=sceneEducationTour
@@ -1134,7 +1135,7 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.classroomWaiting=false
         classroomCover.visibility=View.GONE
         syncViewerInterface()
-        audio.setPaused(!s.optBoolean("audio")||s.optString("status")!="running"||teacherSpeaking)
+        audio.setPaused((!sceneEducationActive&&!s.optBoolean("audio"))||s.optString("status")!="running"||teacherSpeaking)
         val vr=s.optBoolean("cardboard")
         val previousVr=cardboardRequested
         cardboardRequested=vr
@@ -2010,6 +2011,7 @@ class MainActivity : Activity(), SensorEventListener {
         foreground=false;ui.removeCallbacks(classroomPoll);stopVoice(false)
         renderer.education.resetDwell()
         ui.removeCallbacks(nextScene)
+        ui.removeCallbacks(sceneEducationTimer)
         ui.removeCallbacks(rotationTick)
         touchingPanorama = false
         sensors.unregisterListener(this)
@@ -2029,6 +2031,7 @@ class MainActivity : Activity(), SensorEventListener {
         rotationClock = android.os.SystemClock.uptimeMillis()
         ui.removeCallbacks(rotationTick)
         ui.post(rotationTick)
+        if(rotationReady&&sceneEducationDeadline>0&&!sceneEducationDue){ui.postDelayed(sceneEducationTimer,(sceneEducationDeadline-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))}
         if (autoplay && rotationReady) current?.let { scheduleNext(it) }
         tileStreamer?.setPaused(false)
         if (gyro) setGyro(true)
