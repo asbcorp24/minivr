@@ -338,7 +338,7 @@ internal object QuestClassroom {
         val hit=if(item.optString("kind")=="find"){
             if(gazeSince==0L){gazeSince=now;gazeLastYaw=yaw;gazeLastPitch=pitch}
             val move=kotlin.math.hypot(wrapAngle(yaw-gazeLastYaw).toDouble(),(pitch-gazeLastPitch).toDouble())
-            if(move>2.75f){gazeSince=now;gazeLastYaw=yaw;gazeLastPitch=pitch}
+            if(move>2.75){gazeSince=now;gazeLastYaw=yaw;gazeLastPitch=pitch}
             educationFocus=-1;educationProgress=((now-gazeSince)/2000f).coerceIn(0f,1f)
             if(educationProgress>=1f){submitEducation(item,null,Pair(yaw,pitch));return}
             0
