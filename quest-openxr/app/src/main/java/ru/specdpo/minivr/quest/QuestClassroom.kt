@@ -200,14 +200,14 @@ internal object QuestClassroom {
         }
         val currentScene=s.optJSONArray("scenes")?.optJSONObject(s.optInt("index"))?.optInt("id")?:0
         val tour=s.optInt("tour")
-        val pinned=educationVisible&&educationTour==tour&&educationLesson==next&&educationQueue.isNotEmpty()
+        val pinned=educationVisible&&educationPinnedScene>0&&educationTour==tour&&educationLesson==next
         if(tour!=educationTour||next!=educationLesson||(currentScene!=educationScene&&!pinned)){
             educationTour=tour;educationScene=currentScene;educationLesson=next;educationTriggered=false;narrationSeen=false
             educationVisible=false;educationPinnedScene=-1;educationOptions=emptyList();educationChanged()
             loadEducation(tour,currentScene,next)
         }
         val mode=s.optString("test_mode","auto")
-        if(phase=="finished"&&s.optBoolean("has_final_quiz")&&(mode!="manual"||s.optBoolean("quiz_started"))&&!educationFinal){
+        if(phase=="finished"&&s.optBoolean("has_final_quiz")&&(mode!="manual"||s.optBoolean("quiz_started"))&&!educationFinal&&!educationVisible){
             if(!educationLoading)loadFinalEducation(tour,next)
         }else if(phase=="running"||phase=="paused"){
             if(educationFinal){clearEducation();educationTour=tour;educationScene=scene;educationLesson=next;loadEducation(tour,scene,next)}
@@ -217,9 +217,10 @@ internal object QuestClassroom {
             val now=data.optLong("now",android.os.SystemClock.uptimeMillis())
             val endedByTimer=deadline>0L&&deadline-now in 0L..2500L
             val endedByAudio=phase=="running"&&s.optBoolean("audio")&&narrationSeen&&narration<0f&&!voiceBusy
-            if(!educationTriggered&&(endedByTimer||endedByAudio)&&!educationLoading){
+            if(!educationTriggered&&(endedByTimer||endedByAudio)){
                 educationTriggered=true
                 if(educationQueue.isNotEmpty())showCurrentEducation(false)
+                else if(educationLoading)showEducation("Загрузка учебных заданий…","Пожалуйста, подождите.")
             }
         }
     }
@@ -323,7 +324,8 @@ internal object QuestClassroom {
         }
     }
     private fun wrapAngle(v:Float):Float=((v+540f)%360f)-180f
-    @JvmStatic fun educationGaze(yaw:Float,pitch:Float){
+    @JvmStatic fun educationGaze(yaw:Float,pitch:Float){ui.post{educationGazeOnUi(yaw,pitch)}}
+    private fun educationGazeOnUi(yaw:Float,pitch:Float){
         if(!educationVisible||answerBusy||educationOptions.isEmpty())return
         val now=android.os.SystemClock.uptimeMillis()
         if(feedbackNext!=null){if(now>=feedbackUntil){val f=feedbackNext;feedbackNext=null;f?.invoke()};return}
