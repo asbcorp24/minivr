@@ -46,6 +46,9 @@ jobs:
           for dex in "$TMP"/classes*.dex; do "$DEXDUMP" "$dex"; done > "$TMP/classes.txt"
           grep -F "Lru/specdpo/minivr/quest/QuestBridge;" "$TMP/classes.txt"
           grep -F "Lru/specdpo/minivr/quest/QuestAudio;" "$TMP/classes.txt"
+          grep -F "educationGaze" "$TMP/classes.txt"
+          grep -F "educationSelect" "$TMP/classes.txt"
+          grep -F "classroomEducationVisible" "$TMP/classes.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: MiniVR-Quest3-OpenXR-debug
