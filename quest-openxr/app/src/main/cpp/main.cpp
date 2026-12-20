@@ -107,6 +107,7 @@ struct App {
     bool menuAnchored{false};
     int menuLayout{0};
     int menuCardCount{0};
+    int educationMode{0};
     float menuHover{0.f};
     bool hasDepthMap{false};
     bool hasMenuTexture{false};
@@ -643,6 +644,35 @@ static jclass bridgeClass(App& a, JNIEnv* env) {
     return result;
 }
 
+static void educationSceneChanged(App& a,int index,int scene,bool isTour){
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){auto m=env->GetStaticMethodID(bridge,"educationSceneChanged","(Landroid/content/Context;IIZ)V");
+        if(m)env->CallStaticVoidMethod(bridge,m,a.android->activity->clazz,(jint)index,(jint)scene,(jboolean)isTour);
+        if(env->ExceptionCheck()){LOGE("educationSceneChanged JNI exception");env->ExceptionDescribe();env->ExceptionClear();}
+        env->DeleteLocalRef(bridge);}
+    if(attached)vm->DetachCurrentThread();
+}
+static void educationGaze(App& a,float yaw,float pitch){
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){auto m=env->GetStaticMethodID(bridge,"educationGaze","(FF)V");
+        if(m)env->CallStaticVoidMethod(bridge,m,(jfloat)yaw,(jfloat)pitch);
+        if(env->ExceptionCheck())env->ExceptionClear();env->DeleteLocalRef(bridge);}
+    if(attached)vm->DetachCurrentThread();
+}
+static void educationStartFinal(App& a,int index,int group){
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){auto m=env->GetStaticMethodID(bridge,"educationStartFinal","(Landroid/content/Context;II)V");
+        if(m)env->CallStaticVoidMethod(bridge,m,a.android->activity->clazz,(jint)index,(jint)group);
+        if(env->ExceptionCheck())env->ExceptionClear();env->DeleteLocalRef(bridge);}
+    if(attached)vm->DetachCurrentThread();
+}
+
 static void loadEmitters(App& a, JNIEnv* env, jclass bridge, int index) {
     for(auto& b:a.particleBatches)glDeleteBuffers(1,&b.vbo);
     a.particleBatches.clear();
@@ -847,9 +877,6 @@ static bool updateDepthTexture(App& a, int index) {
     bool success = false;
     if (bridge) {
         loadEmitters(a,env,bridge,index);
-        auto audio=env->GetStaticMethodID(bridge,"enterAudioScene","(IIZ)V");
-        if(audio)env->CallStaticVoidMethod(bridge,audio,(jint)index,(jint)a.tourSceneIndex,(jboolean)a.browsingTours);
-        if(env->ExceptionCheck())env->ExceptionClear();
         jmethodID method = env->GetStaticMethodID(bridge, "loadCatalogDepthMap",
             "(Landroid/content/Context;IIZ)Landroid/graphics/Bitmap;");
         jobject bitmap = method ? env->CallStaticObjectMethod(bridge, method,
@@ -976,6 +1003,19 @@ static void drawDiagnosticPanel(const EyeSwapchain& eye) {
 struct MenuRect {float x,y,w,h;};
 static std::vector<MenuRect> menuCards(const App& a){
     std::vector<MenuRect> result;
+    if(a.menuLayout==7){
+        if(a.educationMode==1){
+            for(int i=0;i<a.menuCardCount&&i<2;i++)result.push_back({i==0?846.f:924.f,31.f,62.f,58.f});
+        }else if(a.educationMode==2){
+            if(a.menuCardCount==1)result.push_back({924.f,31.f,62.f,58.f});
+            else for(int i=0;i<a.menuCardCount&&i<2;i++)result.push_back({i==0?846.f:924.f,31.f,62.f,58.f});
+        }else if(a.educationMode==3){
+            const int options=std::max(0,a.menuCardCount-1);
+            for(int i=0;i<options&&i<8;i++)result.push_back({i%2==0?32.f:520.f,250.f+(i/2)*62.f,472.f,54.f});
+            if(a.menuCardCount>options)result.push_back({924.f,31.f,62.f,58.f});
+        }else if(a.educationMode==4&&a.menuCardCount>0)result.push_back({410.f,370.f,204.f,58.f});
+        return result;
+    }
     if(a.menuLayout==6){for(int i=0;i<20;i++)result.push_back({22.f+i%5*198.f,122.f+i/5*68.f,184.f,58.f});return result;}
     if(a.menuLayout==5){for(int i=0;i<a.menuCardCount&&i<12;i++)result.push_back({18.f+i%4*249.f,84.f+i/4*108.f,240.f,102.f});result.insert(result.end(),{{850,37,156,32},{18,466,90,35},{116,466,90,35}});return result;}
     if(a.menuLayout==3)return {{830,6,176,32},{18,460,125,38},{151,460,125,38}};
@@ -1176,8 +1216,13 @@ static int menuCall(App& a,const char* name,int arg=0){
             auto m=env->GetStaticMethodID(bridge,name,"(IIZ)V");if(m)env->CallStaticVoidMethod(bridge,m,(jint)(a.inTour?a.activeTourIndex:-1),(jint)a.tourSceneIndex,(jboolean)a.tourMenu);
         }else if(!std::strcmp(name,"tourMenuAction")||!std::strcmp(name,"extraMenuAction")){
             auto m=env->GetStaticMethodID(bridge,name,"(I)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jint)arg);
-        }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")||!std::strcmp(name,"tourDuration")||!std::strcmp(name,"classroomMode")){
-            auto m=env->GetStaticMethodID(bridge,name,"()I");if(m)result=env->CallStaticIntMethod(bridge,m);
+        }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")||!std::strcmp(name,"tourDuration")||!std::strcmp(name,"classroomMode")||!std::strcmp(name,"educationMode")||!std::strcmp(name,"tourSceneCount")||!std::strcmp(name,"educationReturnCode")){
+            auto m=env->GetStaticMethodID(bridge,name,!std::strcmp(name,"tourSceneCount")?"(I)I":"()I");
+            if(m)result=!std::strcmp(name,"tourSceneCount")?env->CallStaticIntMethod(bridge,m,(jint)arg):env->CallStaticIntMethod(bridge,m);
+        }else if(!std::strcmp(name,"educationBlocksAdvance")){
+            auto m=env->GetStaticMethodID(bridge,name,"()Z");if(m)result=env->CallStaticBooleanMethod(bridge,m)?1:0;
+        }else if(!std::strcmp(name,"educationSelect")){
+            auto m=env->GetStaticMethodID(bridge,name,"(I)V");if(m)env->CallStaticVoidMethod(bridge,m,(jint)arg);
         }else if(!std::strcmp(name,"visibleCount")){
             auto m=env->GetStaticMethodID(bridge,name,"(Z)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jboolean)a.browsingTours);
         }else if(!std::strcmp(name,"visibleIndex")){
@@ -1216,7 +1261,11 @@ static void pollMedia(App& a){
     a.browsingTours=a.progressiveTour;a.tourSceneIndex=a.pendingScene;
     if(state==1){
         if(loadPanorama(a,a.pendingIndex)){
-            if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.autoRotationPhase=0.f;a.lookYaw=0.f;a.lookPitch=0.f;loadStartGaze(a,a.pendingIndex);loadCameraTrack(a,a.pendingIndex);a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");if(a.menuVisible)updateMenuTexture(a);}
+            if(a.mediaPending){loadMotionEffects(a,a.pendingIndex);a.hasDepthMap=false;a.headOriginSet=false;a.mediaPending=false;a.menuVisible=a.progressiveTour;a.virtualOffset={0.f,0.f,0.f};a.autoRotationPhase=0.f;a.lookYaw=0.f;a.lookPitch=0.f;loadStartGaze(a,a.pendingIndex);loadCameraTrack(a,a.pendingIndex);a.grabActive=false;a.lookMotion={0.f,0.f,0.f};a.inTour=a.progressiveTour;a.activeTourIndex=a.pendingIndex;a.tourMenu=a.inTour;a.sceneStarted=std::chrono::steady_clock::now();menuCall(a,"setTourMenu");{
+            JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+            if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)==JNI_OK)attached=true;}
+            if(env){jclass bridge=bridgeClass(a,env);if(bridge){auto m=env->GetStaticMethodID(bridge,"enterAudioScene","(IIZ)V");if(m)env->CallStaticVoidMethod(bridge,m,(jint)a.pendingIndex,(jint)a.pendingScene,(jboolean)a.progressiveTour);if(env->ExceptionCheck())env->ExceptionClear();env->DeleteLocalRef(bridge);}if(attached)vm->DetachCurrentThread();}
+        }educationSceneChanged(a,a.pendingIndex,a.pendingScene,a.progressiveTour);if(a.menuVisible)updateMenuTexture(a);}
         }else if(a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;}
     }else if(state<0&&a.mediaPending){a.mediaPending=false;a.progressiveActive=false;a.menuVisible=true;updateMenuTexture(a);}
     if(!a.mediaPending&&a.progressiveActive&&!a.progressiveDepthApplied&&menuCall(a,"depthState")==1){
@@ -1343,6 +1392,22 @@ static void updateController(App& a) {
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
     if(a.editor){editorControls(a,toggle,select);return;}
+    a.educationMode=menuCall(a,"educationMode");
+    if(a.educationMode>0){
+        if(!a.menuVisible||a.tourMenu||a.extraPanel!=0){a.menuVisible=true;a.tourMenu=false;a.extraPanel=0;a.menuAnchored=false;updateMenuTexture(a);}
+        if(select&&a.menuCursorValid){
+            const float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
+            const auto cards=menuCards(a);
+            for(int i=0;i<(int)cards.size();++i)if(menuContains(cards[i],a.menuCursor.x,a.menuCursor.y)){
+                menuCall(a,"educationSelect",i);updateMenuTexture(a);break;
+            }
+        }
+        return;
+    }
+    if(menuCall(a,"educationReturnCode")==1){
+        a.inTour=false;a.tourMenu=false;a.progressiveActive=false;a.menuVisible=true;a.hasPanorama=false;a.extraPanel=0;
+        menuCall(a,"setTourMenu");startCatalog(a);updateMenuTexture(a);return;
+    }
     if(a.classroomMode!=0){
         if(toggle&&a.classroomActive&&!a.classroomHide){a.menuVisible=!a.menuVisible;a.menuAnchored=false;if(a.menuVisible)updateMenuTexture(a);}
         if(select&&a.menuVisible&&a.menuCursorValid){float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;if(x>=40&&x<=490&&y>=280&&y<=350)menuCall(a,"action",30);}
@@ -1356,7 +1421,18 @@ static void updateController(App& a) {
         XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
         if(XR_SUCCEEDED(xrGetActionStateVector2f(a.session,&g,&v))&&v.isActive){a.stickX=v.currentState.x;a.stickY=v.currentState.y;}
         }
-    if(a.inTour){int duration=menuCall(a,"tourDuration");if(duration>0&&std::chrono::steady_clock::now()-a.sceneStarted>=std::chrono::seconds(duration)){a.browsingTours=true;requestMedia(a,a.activeTourIndex,a.tourSceneIndex+1);a.sceneStarted=std::chrono::steady_clock::now();return;}}
+    if(a.inTour){
+        int duration=menuCall(a,"tourDuration");
+        if(duration>0&&std::chrono::steady_clock::now()-a.sceneStarted>=std::chrono::seconds(duration)){
+            if(menuCall(a,"educationBlocksAdvance")==1)return;
+            const int count=menuCall(a,"tourSceneCount",a.activeTourIndex);
+            if(count>0&&a.tourSceneIndex+1<count){
+                a.browsingTours=true;requestMedia(a,a.activeTourIndex,a.tourSceneIndex+1);a.sceneStarted=std::chrono::steady_clock::now();return;
+            }
+            educationStartFinal(a,a.activeTourIndex,0);
+            a.menuVisible=true;a.tourMenu=false;a.menuAnchored=false;updateMenuTexture(a);return;
+        }
+    }
     if(a.menuVisible&&a.extraPanel!=0){
         if(select&&a.menuCursorValid){
             float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
@@ -1593,6 +1669,7 @@ static void renderFrame(App& a) {
         if(a.menuVisible||!a.hasDepthMap||a.mediaPending){sx=0;sy=0;}
         float stickLength=std::sqrt(sx*sx+sy*sy);
         if(stickLength>1.f){sx/=stickLength;sy/=stickLength;}
+        if(a.educationMode>0)a.menuAnchored=false;
         if(a.menuVisible&&!a.menuAnchored){
             a.menuCenter=headCenter;a.menuOrientation=views[0].pose.orientation;a.menuAnchored=true;
         }
@@ -1641,6 +1718,12 @@ static void renderFrame(App& a) {
         XrQuaternionf yaw{0.f,std::sin(a.lookYaw*.5f),0.f,std::cos(a.lookYaw*.5f)};
         XrQuaternionf pitch{std::sin(a.lookPitch*.5f),0.f,0.f,std::cos(a.lookPitch*.5f)};
         auto sceneRotation=multiplyQuat(yaw,pitch);
+        if(a.educationMode==2){
+            auto gazeRay=rotateVector(sceneRotation,rotateVector(views[0].pose.orientation,{0.f,0.f,-1.f}));
+            const float yawDeg=std::atan2(gazeRay.x,-gazeRay.z)*57.2957795f;
+            const float pitchDeg=std::asin(std::clamp(gazeRay.y,-1.f,1.f))*57.2957795f;
+            educationGaze(a,yawDeg,pitchDeg);
+        }
         if(a.editor){
             a.sceneRotationSpeed=0;a.motionParams.fill(0.f);a.editorBrushVisible=false;
             if(!a.menuVisible&&!a.mediaPending&&!a.editorSaving&&a.editorAimValid&&a.editorDepth.valid()){

@@ -114,6 +114,9 @@ internal object QuestClassroom {
     private fun leave(){
         epoch++;group=0;state=null;pollBusy=false;lesson="";ui.removeCallbacks(poll);stopVoice(true);QuestAudio.pauseByUser(false)
     }
+    fun educationItems(groupId:Int,tourId:Int):JSONObject = session.educationItems(groupId,tourId)
+    fun educationAnswer(groupId:Int,tourId:Int,lessonId:String,itemId:Int,answer:Int):JSONObject = session.educationAnswer(group=groupId,tour=tourId,lesson=lessonId,item=itemId,answer=answer)
+    fun educationFindAnswer(groupId:Int,tourId:Int,lessonId:String,itemId:Int,yaw:Float,pitch:Float):JSONObject = session.educationFindAnswer(group=groupId,tour=tourId,lesson=lessonId,item=itemId,yaw=yaw,pitch=pitch)
     fun focus(value:Boolean){ui.post{
         focused=value
         ui.removeCallbacks(poll)

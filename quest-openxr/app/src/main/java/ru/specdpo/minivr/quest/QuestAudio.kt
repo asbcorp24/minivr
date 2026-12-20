@@ -19,7 +19,28 @@ internal object QuestAudio {
  fun teacherVoice(value:Boolean){ui.post{teacherActive=value;sync()}}
  private var gain=1f
  @Volatile private var narrationPosition=-1f
+ @Volatile private var narrationPresent=false
+ @Volatile private var narrationComplete=false
+ private var taskPlayer:MediaPlayer?=null
  fun sceneTime():Float=narrationPosition
+ fun hasNarration():Boolean=narrationPresent
+ fun narrationFinished():Boolean=narrationPresent&&narrationComplete
+ fun stopTask(){ui.post{val p=taskPlayer;taskPlayer=null;runCatching{p?.stop()};release(p)}}
+ fun playTask(path:String?){
+  ui.post{
+   val old=taskPlayer;taskPlayer=null;runCatching{old?.stop()};release(old)
+   val url=QuestBridge.audioUrl(path)?:return@post
+   val p=MediaPlayer();taskPlayer=p
+   try{
+    p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+    p.setDataSource(url)
+    p.setOnPreparedListener{if(taskPlayer===p)runCatching{p.start()}}
+    p.setOnCompletionListener{if(taskPlayer===p){taskPlayer=null;release(p)}}
+    p.setOnErrorListener{_,_,_->if(taskPlayer===p){taskPlayer=null;release(p)};true}
+    p.prepareAsync()
+   }catch(_:Exception){if(taskPlayer===p)taskPlayer=null;release(p)}
+  }
+ }
  private fun updateClock(){
   narrationPosition=if(active&&!userPaused&&!teacherActive&&voiceReady)runCatching{
    val p=voice
@@ -51,7 +72,7 @@ internal object QuestAudio {
   val p=MediaPlayer()
   if(narration){release(voice);voice=p;voiceReady=false}else{release(music);music=p;musicReady=false}
   fun current()=if(narration)voice===p else music===p
-  fun end(){if(!current())return;if(narration){voice=null;voiceReady=false;startClock()}else{music=null;musicReady=false;trackId=0};release(p);volume()}
+  fun end(){if(!current())return;if(narration){voice=null;voiceReady=false;narrationComplete=true;startClock()}else{music=null;musicReady=false;trackId=0};release(p);volume()}
   try{
    p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(if(narration)AudioAttributes.CONTENT_TYPE_SPEECH else AudioAttributes.CONTENT_TYPE_MUSIC).build())
    p.setDataSource(url);p.isLooping=!narration
@@ -59,16 +80,16 @@ internal object QuestAudio {
    p.setOnCompletionListener{end()};p.setOnErrorListener{_,_,_->end();true};p.prepareAsync()
   }catch(_:Exception){end()}
  }
- fun enter(path:String?,id:Int){narrationPosition=-1f;ui.post{
+ fun enter(path:String?,id:Int){narrationPosition=-1f;val narrationUrl=QuestBridge.audioUrl(path);narrationPresent=narrationUrl!=null;narrationComplete=!narrationPresent;ui.post{
   release(voice);voice=null;voiceReady=false;startClock();volume()
-  QuestBridge.audioUrl(path)?.let{load(it,true)}
+  narrationUrl?.let{load(it,true)}
   if(id>0&&id!=trackId){trackId=id;val token=++request
    worker.execute{val url=QuestBridge.audioUrl(QuestBridge.soundtrack(id));ui.post{if(token==request){if(url!=null)load(url,false)else trackId=0}}}
   }
  }}
  fun state(state:Int){ui.post{
   active=state==1
-  if(state==2){request++;trackId=0;release(music);release(voice);music=null;voice=null;musicReady=false;voiceReady=false;startClock()}
+  if(state==2){request++;trackId=0;release(music);release(voice);music=null;voice=null;musicReady=false;voiceReady=false;narrationPresent=false;narrationComplete=false;val t=taskPlayer;taskPlayer=null;release(t);startClock()}
   else sync()
  }}
 }

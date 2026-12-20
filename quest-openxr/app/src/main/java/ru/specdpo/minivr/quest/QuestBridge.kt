@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  * It deliberately reads only published entries returned by the existing MiniVR mobile API.
  */
 object QuestBridge {
-    @JvmStatic fun editorEnabled(context:Context):Boolean {cache(context);if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context) else QuestClassroom.init(context);return BuildConfig.DEPTH_EDITOR}
+    @JvmStatic fun editorEnabled(context:Context):Boolean {cache(context);if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.init(context) else {QuestClassroom.init(context);QuestEducation.init(context)};return BuildConfig.DEPTH_EDITOR}
     @JvmStatic fun editorUI(radius:Float,strength:Int,mode:Int,dirty:Boolean,panel:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.ui(radius,strength,mode,dirty,panel)}
     @JvmStatic fun editorReady(ready:Boolean){if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.markReady(ready)}
     @JvmStatic fun editorSave(w:Int,h:Int,pixels:ByteArray):Boolean=BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.save(w,h,pixels)
@@ -542,6 +542,25 @@ object QuestBridge {
         URL(URL(BASE),path).takeIf{allowedMedia(it)}?.toString()?.let{disk?.cached(it)?.absolutePath?:if(offlinePlayback)null else it}
     }.getOrNull()
     @JvmStatic fun audioState(state:Int){QuestAudio.state(state);if(!BuildConfig.DEPTH_EDITOR)QuestClassroom.focus(state==1)}
+    @JvmStatic fun educationSceneChanged(context:Context,index:Int,sceneIndex:Int,isTour:Boolean){
+        if(BuildConfig.DEPTH_EDITOR)return
+        val selected=if(isTour)runCatching{tourScene(index,sceneIndex)}.getOrNull() else null
+        if(selected==null)QuestEducation.sceneChanged(context,0,JSONObject())
+        else QuestEducation.sceneChanged(context,selected.first,selected.second)
+    }
+    @JvmStatic fun educationMode():Int=if(BuildConfig.DEPTH_EDITOR)0 else QuestEducation.mode()
+    @JvmStatic fun educationActionCount():Int=if(BuildConfig.DEPTH_EDITOR)0 else QuestEducation.actionCount()
+    @JvmStatic fun educationBlocksAdvance():Boolean=!BuildConfig.DEPTH_EDITOR&&QuestEducation.blocksAdvance()
+    @JvmStatic fun educationSelect(action:Int){if(!BuildConfig.DEPTH_EDITOR)QuestEducation.select(action)}
+    @JvmStatic fun educationGaze(yaw:Float,pitch:Float){if(!BuildConfig.DEPTH_EDITOR)QuestEducation.gaze(yaw,pitch)}
+    @JvmStatic fun educationStartFinal(context:Context,index:Int,group:Int){
+        if(BuildConfig.DEPTH_EDITOR)return
+        val id=tourIds().getOrNull(index)?:return
+        val lesson=QuestClassroom.state?.optString("lesson").orEmpty()
+        QuestEducation.startFinal(id,group,lesson)
+    }
+    @JvmStatic fun educationReturnCode():Int=if(BuildConfig.DEPTH_EDITOR)0 else QuestEducation.consumeReturnCatalog()
+    @JvmStatic fun tourSceneCount(index:Int):Int=runCatching{tourIds().getOrNull(index)?.let{tourJson(it).optJSONArray("scenes")?.length()?:0}?:0}.getOrDefault(0)
 
     @JvmStatic
     fun emitterData(index:Int, sceneIndex:Int, isTour:Boolean):FloatArray = runCatching {
@@ -746,11 +765,11 @@ object QuestBridge {
     @Volatile private var activeTourIndex=-1
     @Volatile private var activeTourScene=0
     @Volatile private var tourPanel=false
-    @Volatile private var autoTour=false
+    @Volatile private var autoTour=true
     @Volatile private var audioPaused=false
     @Volatile private var tourPage=0
     @JvmStatic fun setTourMenu(index:Int,scene:Int,show:Boolean){
-        if(activeTourIndex!=index){autoTour=false;tourPage=0}
+        if(activeTourIndex!=index){autoTour=true;tourPage=0}
         activeTourIndex=index;activeTourScene=scene;tourPanel=show
         if(show)tourPage=Math.floorMod(scene,maxOf(1,tourRows().size))/8
     }
@@ -796,7 +815,7 @@ object QuestBridge {
     private var menuVersion=0
     @Volatile private var deliveredGeometry=0
     @JvmStatic fun menuContentStamp():String =
-        "${QuestClassroom.signedIn}|${QuestClassroom.group}|${QuestClassroom.status}|${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else 0}"
+        "${QuestClassroom.signedIn}|${QuestClassroom.group}|${QuestClassroom.status}|${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else QuestEducation.stamp()}"
     @JvmStatic fun requestMenuBitmap(context:Context,selected:Int,tour:Boolean){
         synchronized(menuLock){
             menuRequested=MenuRequest(context.applicationContext,selected,tour,++menuVersion)
@@ -1019,6 +1038,7 @@ object QuestBridge {
     }
     // Geometry metadata uses the same page and layout as the menu texture.
     @JvmStatic fun menuGeometry(selectedIndex:Int,isTour:Boolean):Int {
+        if(!BuildConfig.DEPTH_EDITOR&&QuestEducation.mode()>0)return 700+QuestEducation.actionCount()
         if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0))return 0
         if(BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.panel)return 600
         if(BuildConfig.DEPTH_EDITOR)return 500+minOf(12,(visibleRows(false).size-(selectedIndex/12)*12).coerceAtLeast(0))
@@ -1032,6 +1052,7 @@ object QuestBridge {
 
     @JvmStatic
     fun menuBitmap(context: Context, selectedIndex: Int, visible: Boolean, isTour: Boolean): Bitmap {
+        if(!BuildConfig.DEPTH_EDITOR&&QuestEducation.mode()>0)return QuestEducation.bitmap()
         if(BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.panel)return QuestDepthEditor.makePanel()
         val bitmap=Bitmap.createBitmap(2048,1024,Bitmap.Config.ARGB_8888)
         if(!visible)return bitmap
