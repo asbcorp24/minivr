@@ -51,8 +51,8 @@ internal object QuestClassroom {
     private var educationLoading=false
     private var educationTriggered=false
     private var narrationSeen=false
-    private var gazeOriginYaw=0f
-    private var gazeOriginPitch=0f
+    private var gazeOriginYaw=Float.NaN
+    private var gazeOriginPitch=Float.NaN
     private var gazeSince=0L
     private var gazeLastYaw=0f
     private var gazeLastPitch=0f
@@ -72,7 +72,7 @@ internal object QuestClassroom {
     private fun showEducation(title:String,subtitle:String="",options:List<String> = emptyList(),final:Boolean=false){
         educationVisible=true;educationTitle=title;educationSubtitle=subtitle;educationOptions=options
         educationProgress=0f;educationFocus=-1;educationFinal=final;educationPinnedScene=educationScene
-        gazeSince=0L;gazeLastSent=0L;educationChanged()
+        gazeSince=0L;gazeLastSent=0L;gazeOriginYaw=Float.NaN;gazeOriginPitch=Float.NaN;educationChanged()
     }
     fun init(context:Context){
         if(::session.isInitialized)return
@@ -318,7 +318,8 @@ internal object QuestClassroom {
                     feedbackNext={educationIndex++;showCurrentEducation(educationFinal)}
                 }.onFailure{
                     educationTitle="Не удалось отправить ответ";educationSubtitle=it.message.orEmpty()
-                    educationOptions=listOf("Повторить","Пропустить");educationFocus=-1;educationChanged()
+                    educationOptions=if(item.optString("kind")=="quiz"){val opts=item.optJSONArray("options")?:org.json.JSONArray();(0 until opts.length()).map{opts.optString(it)}}else listOf("Пропустить")
+                    educationFocus=-1;gazeSince=0L;educationChanged()
                 }
             }
         }
@@ -336,7 +337,7 @@ internal object QuestClassroom {
         val x=(512f+dx*23f).coerceIn(0f,1024f);val y=(256f-dy*23f).coerceIn(0f,512f)
         val hit=if(item.optString("kind")=="find"){
             if(gazeSince==0L){gazeSince=now;gazeLastYaw=yaw;gazeLastPitch=pitch}
-            val move=kotlin.math.hypot(wrapAngle(yaw-gazeLastYaw),pitch-gazeLastPitch)
+            val move=kotlin.math.hypot(wrapAngle(yaw-gazeLastYaw).toDouble(),(pitch-gazeLastPitch).toDouble())
             if(move>2.75f){gazeSince=now;gazeLastYaw=yaw;gazeLastPitch=pitch}
             educationFocus=-1;educationProgress=((now-gazeSince)/2000f).coerceIn(0f,1f)
             if(educationProgress>=1f){submitEducation(item,null,Pair(yaw,pitch));return}
