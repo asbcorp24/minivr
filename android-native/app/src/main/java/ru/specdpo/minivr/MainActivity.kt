@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Typeface
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -324,6 +325,25 @@ class MainActivity : Activity(), SensorEventListener {
         setOnClickListener { action() }
     }
 
+    private fun styleVrIconButton(target:Button,description:String){
+        target.apply{
+            minWidth=0;minHeight=0;minimumWidth=0;minimumHeight=0
+            textSize=25f
+            typeface=Typeface.create("sans-serif",Typeface.NORMAL)
+            gravity=Gravity.CENTER
+            setPadding(0,0,0,0)
+            setTextColor(Color.WHITE)
+            background=GradientDrawable().apply{
+                shape=GradientDrawable.OVAL
+                setColor(0xd90a1722.toInt())
+                setStroke(dp(1),0x9955d6c2.toInt())
+            }
+            elevation=dp(3).toFloat()
+            contentDescription=description
+            stateListAnimator=null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         renderer.quality=qualityPrefs.getInt("level",2).coerceIn(0,2)
@@ -464,11 +484,11 @@ class MainActivity : Activity(), SensorEventListener {
             rightMargin = dp(9)
             bottomMargin = dp(10)
         })
-        exitVr = button("✕ УДЕРЖИВАТЬ ДЛЯ ВЫХОДА") {
-            Toast.makeText(this,"Для выхода из VR удерживайте кнопку",Toast.LENGTH_SHORT).show()
+        exitVr = button("×") {
+            Toast.makeText(this,"Удерживайте крестик для выхода из VR",Toast.LENGTH_SHORT).show()
         }.apply {
             visibility = View.GONE
-            contentDescription="Выход из VR: удерживайте кнопку"
+            styleVrIconButton(this,"Выход из Cardboard: удерживайте")
             setOnLongClickListener {
                 if(renderer.cardboard && !isFinishing){
                     android.app.AlertDialog.Builder(this@MainActivity)
@@ -481,15 +501,16 @@ class MainActivity : Activity(), SensorEventListener {
                 true
             }
         }
-        root.addView(exitVr, FrameLayout.LayoutParams(-2, dp(50), Gravity.TOP or Gravity.RIGHT).apply {
-            topMargin = dp(10)
-            rightMargin = dp(10)
+        root.addView(exitVr, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.TOP or Gravity.RIGHT).apply {
+            topMargin = dp(12)
+            rightMargin = dp(12)
         })
-        vrOpticsButton=button("⚙ VR"){Toast.makeText(this,"Удерживайте для настроек VR",Toast.LENGTH_SHORT).show()}.apply{
+        vrOpticsButton=button("⚙"){Toast.makeText(this,"Удерживайте шестерёнку для настроек VR",Toast.LENGTH_SHORT).show()}.apply{
             visibility=View.GONE
+            styleVrIconButton(this,"Настройки Cardboard")
             setOnLongClickListener{if(renderer.cardboard&&groupId==0)showCardboardControls();true}
         }
-        root.addView(vrOpticsButton,FrameLayout.LayoutParams(-2,dp(42),Gravity.TOP or Gravity.LEFT).apply{topMargin=dp(10);leftMargin=dp(10)})
+        root.addView(vrOpticsButton,FrameLayout.LayoutParams(dp(42),dp(42),Gravity.TOP or Gravity.LEFT).apply{topMargin=dp(12);leftMargin=dp(12)})
         interfaceToggle=button("−"){interfaceHidden=!interfaceHidden;syncViewerInterface()}.apply{textSize=18f;setPadding(0,0,0,0);alpha=.78f;contentDescription="Скрыть интерфейс"}
         root.addView(interfaceToggle,FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER_VERTICAL or Gravity.LEFT).apply{leftMargin=dp(6)})
         classroomCover=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setBackgroundColor(0xff091923.toInt());setPadding(dp(24),dp(24),dp(24),dp(24))}
