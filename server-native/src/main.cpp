@@ -111,6 +111,26 @@ class App{
    for(auto&v:rows){J b=parse(str(v["body"]),J::object());if(!b.is_object())continue;if(str(v["kind"])=="quiz")b.erase("answer");J item={{"id",v["id"]},{"scene_id",v["scene_id"]},{"kind",v["kind"]}};item.update(b);items.push_back(std::move(item));}
    return {{"items",items},{"csrf",u["csrf"]},{"student",u["role"]=="student"},{"lesson",s.is_null()?std::string():str(s["lesson"])}};
   }
+  if(action=="report"&&r.method=="GET"){
+   check(g>0&&u["role"]=="teacher","Только преподаватель",403);
+   check(!s.is_null()&&integer(s["tour"])==tour,"Занятие не найдено",404);
+   auto rows=db.query(
+    "SELECT u.id student_id,u.display_name,"
+    "COUNT(DISTINCT e.id) total,"
+    "COUNT(DISTINCT a.item_id) answered,"
+    "COALESCE(SUM(CASE WHEN a.correct=1 THEN 1 ELSE 0 END),0) correct,"
+    "COALESCE(SUM(a.points),0) points "
+    "FROM teaching_members m JOIN users u ON u.id=m.student_id "
+    "LEFT JOIN edu_items e ON e.tour_id=? AND e.scene_id=0 AND e.kind='quiz' "
+    "LEFT JOIN (SELECT item_id,student_id,group_id,tour_id,lesson,MAX(correct) correct,MAX(points) points "
+    "FROM edu_attempts WHERE group_id=? AND tour_id=? AND lesson=? "
+    "GROUP BY item_id,student_id,group_id,tour_id,lesson) a "
+    "ON a.item_id=e.id AND a.student_id=u.id AND a.group_id=m.group_id "
+    "WHERE m.group_id=? AND u.role='student' "
+    "GROUP BY u.id,u.display_name ORDER BY u.display_name",
+    {tour,g,tour,str(s["lesson"]),g});
+   return {{"lesson",s["lesson"]},{"tour",tour},{"status",s["status"]},{"rows",rows}};
+  }
   if(action=="answer"&&r.method=="POST"){
    check(g>0&&u["role"]=="student","Только ученик может отвечать",403);
    auto in=J::parse(r.body);check(in.is_object()&&in.value("lesson",J())==s["lesson"],"Занятие изменилось",409);
