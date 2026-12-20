@@ -128,7 +128,7 @@ class App{
   try{std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);
    auto index=fs::path(cfg.value("web_index",std::string("web/index.html")));auto dir=index.parent_path();
    std::map<std::string,std::string> v{{"TRACKS",safeJson(musicTracks())}};std::string file="index.html";
-   if(r.path=="/classroom"||r.path=="/classroom.php"||r.path=="/login"||r.path=="/login.php")file="classroom.html";
+   if(r.path=="/classroom"||r.path=="/classroom.php"||r.path=="/login"||r.path=="/login.php")file="classroom.html";else if(r.path=="/student"||r.path=="/student.php")file="student.html";
    else if(r.path=="/tour"||r.path=="/tour.php"||r.path=="/viewer"||r.path=="/viewer.php"){
     bool isTour=r.path.starts_with("/tour");I id=param(r,"id");I tid=isTour?id:(r.has_param("tour")?param(r,"tour"):0);J data,p,hot=J::array(),scenes=J::array();I sid=0,idx=-1;
     if(tid){httplib::Request q;q.params.emplace("action","tour");q.params.emplace("id",std::to_string(tid));data=catalog(q);scenes=data["scenes"];check(!scenes.empty(),"Экскурсия пуста",404);}
@@ -159,7 +159,7 @@ public:
   return lesson(r).dump(-1,' ',false,J::error_handler_t::replace);
  }
  void setup(httplib::Server&server){
-  for(auto path:{"/","/index.php","/classroom","/classroom.php","/login","/login.php","/tour","/tour.php","/viewer","/viewer.php"})server.Get(path,[this](const auto&r,auto&res){page(r,res);});
+  for(auto path:{"/","/index.php","/classroom","/classroom.php","/login","/login.php","/student","/student.php","/tour","/tour.php","/viewer","/viewer.php"})server.Get(path,[this](const auto&r,auto&res){page(r,res);});
   auto webDir=fs::path(cfg.value("web_index",std::string("web/index.html"))).parent_path();
   for(auto folder:{"assets","native"})if(fs::is_directory(webDir/folder))server.set_mount_point(std::string("/")+folder,(webDir/folder).string());
   server.Get("/api/server-info",[this](const httplib::Request&r,httplib::Response&res){if(!lan(r.remote_addr)){res.status=403;return;}reply(res,{{"ws_port",cfg.value("ws_port",8081)}});});
