@@ -32,6 +32,7 @@ jobs:
             mingw-w64-ucrt-x86_64-nlohmann-json
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-nodejs
       - name: Synchronize website viewer and education assets
         run: python server-native/tools/sync_site_assets.py
       - name: Check native classroom JavaScript
