@@ -70,6 +70,7 @@ if($tour&&$sceneId){
 <?php if($embedded):?><a href="/viewer.php?id=<?=$id?><?=$tour?'&amp;tour='.$tour.'&amp;scene='.$sceneId:''?>" target="_blank" rel="noopener noreferrer">↗ ОТКРЫТЬ ОТДЕЛЬНО</a>
 <?php else:?><a href="<?=htmlspecialchars($tour?'/tour.php?id='.$tour:'/',ENT_QUOTES,'UTF-8')?>">← НАЗАД</a><?php endif;?>
 <b><?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?> · <?=strtoupper(htmlspecialchars($p['projection']??'360',ENT_QUOTES,'UTF-8'))?> <?=strtoupper(htmlspecialchars($p['stereo']??'mono',ENT_QUOTES,'UTF-8'))?></b></div>
+<?php if(!$startPicker&&!$classroom):?><button id="minivr-interface-toggle" type="button" aria-label="Скрыть интерфейс" aria-pressed="false" title="Скрыть интерфейс">−</button><?php endif;?>
 <div id="viewer-help"><b>ОСМОТРИТЕСЬ ВОКРУГ</b><span>Перетаскивайте изображение или выберите режим VR</span></div>
 <div id="controls">
 <?php if(!$embedded):?><button id="offline-save" type="button" title="Сохранить панораму для просмотра без интернета">↓ OFFLINE</button><?php endif;?>
