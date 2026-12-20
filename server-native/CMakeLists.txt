@@ -1,16 +1,74 @@
 cmake_minimum_required(VERSION 3.16)
 project(minivr_server LANGUAGES CXX)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 find_package(SQLite3 REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 find_package(Boost REQUIRED COMPONENTS system)
 find_package(nlohmann_json REQUIRED)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
-find_library(CRYPT_LIBRARY crypt REQUIRED)
+
+if(WIN32)
+  include(FetchContent)
+
+  # cpp-httplib is not packaged in the MSYS2 UCRT64 repository.
+  set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE ON CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(httplib
+    GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
+    GIT_TAG v0.20.1
+    GIT_SHALLOW TRUE
+  )
+  FetchContent_MakeAvailable(httplib)
+
+  # Portable bcrypt implementation: verifies PHP-compatible $2y$ hashes.
+  FetchContent_Declare(minivr_bcrypt_src
+    GIT_REPOSITORY https://github.com/trusch/libbcrypt.git
+    GIT_TAG d6523c370de6e724ce4ec703e2449b5b028ea3b1
+  )
+  FetchContent_GetProperties(minivr_bcrypt_src)
+  if(NOT minivr_bcrypt_src_POPULATED)
+    FetchContent_Populate(minivr_bcrypt_src)
+  endif()
+
+  add_library(minivr_bcrypt STATIC
+    ${minivr_bcrypt_src_SOURCE_DIR}/src/bcrypt.c
+    ${minivr_bcrypt_src_SOURCE_DIR}/src/crypt_blowfish.c
+    ${minivr_bcrypt_src_SOURCE_DIR}/src/crypt_gensalt.c
+    ${minivr_bcrypt_src_SOURCE_DIR}/src/wrapper.c
+  )
+  target_include_directories(minivr_bcrypt PUBLIC
+    ${minivr_bcrypt_src_SOURCE_DIR}/include
+    PRIVATE ${minivr_bcrypt_src_SOURCE_DIR}/src
+  )
+  target_link_libraries(minivr_bcrypt PUBLIC advapi32)
+
+  set(MINIVR_HTTP_TARGET httplib::httplib)
+  set(MINIVR_PASSWORD_TARGET minivr_bcrypt)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
+  find_library(CRYPT_LIBRARY crypt REQUIRED)
+  set(MINIVR_HTTP_TARGET PkgConfig::HTTPLIB)
+  set(MINIVR_PASSWORD_TARGET ${CRYPT_LIBRARY})
+endif()
+
 add_executable(minivr-server src/main.cpp)
-target_link_libraries(minivr-server PRIVATE SQLite::SQLite3 OpenSSL::Crypto Threads::Threads Boost::system nlohmann_json::nlohmann_json PkgConfig::HTTPLIB ${CRYPT_LIBRARY})
+target_link_libraries(minivr-server PRIVATE
+  SQLite::SQLite3
+  OpenSSL::Crypto
+  Threads::Threads
+  Boost::system
+  nlohmann_json::nlohmann_json
+  ${MINIVR_HTTP_TARGET}
+  ${MINIVR_PASSWORD_TARGET}
+)
+if(WIN32)
+  target_link_libraries(minivr-server PRIVATE ws2_32 crypt32)
+endif()
 target_compile_options(minivr-server PRIVATE -Wall -Wextra)
 install(TARGETS minivr-server DESTINATION bin)
