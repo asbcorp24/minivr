@@ -41,7 +41,7 @@ try{
   if(!$u||(!$group&&$u['role']!=='student')||($group&&$u['role']==='student'))throw new RuntimeException('Отчёт недоступен.');
   $out=['rows'=>eduReport($db,$group,$group?0:(int)$u['id'])];
  }elseif($action==='gaze'&&$method==='POST'){
-  if(!$group||$u['role']!=='student'||!$state||!eduSceneAllowed($state,(int)($in['scene']??0))||($in['lesson']??'')!==$state['lesson']])throw new RuntimeException('Занятие не активно.');
+  if(!$group||$u['role']!=='student'||!$state||!eduSceneAllowed($state,(int)($in['scene']??0))||($in['lesson']??'')!==$state['lesson'])throw new RuntimeException('Занятие не активно.');
   $yaw=eduNumber($in['yaw']??null,-180,180);$pitch=eduNumber($in['pitch']??null,-90,90);
   $sql=dbIsMysql($db)?'INSERT INTO edu_gaze(group_id,student_id,lesson,scene_id,yaw,pitch,seen) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE lesson=VALUES(lesson),scene_id=VALUES(scene_id),yaw=VALUES(yaw),pitch=VALUES(pitch),seen=VALUES(seen)':'INSERT INTO edu_gaze(group_id,student_id,lesson,scene_id,yaw,pitch,seen) VALUES(?,?,?,?,?,?,?) ON CONFLICT(group_id,student_id) DO UPDATE SET lesson=excluded.lesson,scene_id=excluded.scene_id,yaw=excluded.yaw,pitch=excluded.pitch,seen=excluded.seen';
   groupQuery($db,$sql,[$group,$u['id'],$state['lesson'],(int)$in['scene'],$yaw,$pitch,$now]);$out=['ok'=>true];
