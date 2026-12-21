@@ -186,7 +186,7 @@ class App{
   fs::create_directories(syncDataDir);
   auto configTmp=syncConfig;configTmp+=".tmp";
   {std::ofstream f(configTmp,std::ios::binary|std::ios::trunc);check(bool(f),"Не удалось сохранить настройки синхронизации",500);f<<J{{"site",site},{"token",token},{"database",cfg.value("database",std::string("data/minivr.sqlite"))},{"media_root",cfg.value("media_root",std::string("public"))}}.dump(2);f.close();check(bool(f),"Не удалось сохранить настройки синхронизации",500);}
-  std::error_code ec;fs::rename(configTmp,syncConfig,ec);if(ec){fs::remove(syncConfig,ec);ec.clear();fs::rename(configTmp,syncConfig,ec);}check(!ec,"Не удалось заменить настройки синхронизации",500);
+  std::error_code ec;fs::rename(configTmp,syncConfig,ec);if(ec){fs::remove(syncConfig,ec);ec.clear();fs::rename(configTmp,syncConfig,ec);}check(!ec,"Не удалось заменить настройки синхронизации",500);std::error_code permError;fs::permissions(syncConfig,fs::perms::owner_read|fs::perms::owner_write,fs::perm_options::replace,permError);
   auto schema=fs::path(cfg.value("schema",std::string("schema.sql")));if(schema.is_relative())schema=appDir/schema;
   std::string command;
 #ifdef _WIN32
