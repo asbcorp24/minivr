@@ -6,3 +6,11 @@
 /data/mysql.php
 /data/mysql-migration.php
 /data/*.sqlite-*
+
+# Local MiniVR website-sync credentials, logs, locks and database backups
+**/site-sync.json
+**/site-sync.json.tmp
+**/site-sync.log
+**/site-sync.lock
+**/site-snapshot-*.sqlite
+**/minivr-before-site-sync-*.sqlite

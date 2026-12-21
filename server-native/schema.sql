@@ -17,3 +17,6 @@ CREATE TABLE IF NOT EXISTS native_sessions(token_hash TEXT PRIMARY KEY,user_id I
 CREATE INDEX IF NOT EXISTS native_sessions_user ON native_sessions(user_id);
 CREATE TABLE IF NOT EXISTS classroom_voice(id INTEGER PRIMARY KEY AUTOINCREMENT,group_id INTEGER NOT NULL,lesson TEXT NOT NULL,token TEXT UNIQUE NOT NULL,mime TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS native_voice_group ON classroom_voice(group_id,lesson,created);
+
+CREATE TABLE IF NOT EXISTS edu_items(id INTEGER PRIMARY KEY AUTOINCREMENT,tour_id INTEGER NOT NULL,scene_id INTEGER NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS edu_tour_settings(tour_id INTEGER PRIMARY KEY,launch_mode TEXT NOT NULL DEFAULT 'auto');
