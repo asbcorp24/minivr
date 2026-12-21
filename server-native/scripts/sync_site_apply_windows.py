@@ -140,8 +140,8 @@ def merge_snapshot(local_path, snapshot_path, backup_dir):
                 name = column[1]
                 if name not in lcols:
                     declaration = qi(name) + ((" " + column[2]) if column[2] else "")
-                    if column[4] is not None:
-                        declaration += " DEFAULT " + str(column[4])
+                    # Do not copy a server default expression into ALTER TABLE:
+                    # SQLite rejects non-constant defaults on populated tables.
                     local.execute("ALTER TABLE " + qi(table) + " ADD COLUMN " + declaration)
                     lcols.add(name)
             cols = [c for c in rcols if c in lcols]
