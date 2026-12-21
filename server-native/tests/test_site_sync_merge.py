@@ -68,6 +68,7 @@ with tempfile.TemporaryDirectory() as td:
     check(backup.is_file(), 'backup created')
     db = sqlite3.connect(local_path)
     check(db.execute("SELECT title FROM panoramas WHERE slug='kremlin'").fetchone()[0]=='Кремль', 'existing site panorama updated')
+    check(db.execute("SELECT image FROM panoramas WHERE slug='kremlin'").fetchone()[0]=='/uploads/new.webp', 'improved panorama image reference updated')
     remote_new = db.execute("SELECT id FROM panoramas WHERE slug='site-new'").fetchone()[0]
     check(remote_new != 2, 'remote ID collision remapped')
     check('quality_note' in {r[1] for r in db.execute('PRAGMA table_info(panoramas)')}, 'new website column added locally')
