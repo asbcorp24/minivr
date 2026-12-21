@@ -3,7 +3,7 @@
 import zipfile, argparse, base64, getpass, json, os, pathlib, shutil, sqlite3, tempfile, time
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlencode, urlsplit
-TABLES=('panoramas','tour_categories','tours','tour_scenes','hotspots','music_tracks','panorama_3d_objects','users','teaching_groups','teaching_members')
+TABLES=('panoramas','tour_categories','tours','tour_scenes','hotspots','music_tracks','panorama_3d_objects','users','teaching_groups','teaching_members','edu_items','edu_tour_settings')
 def qi(s): return '"'+s.replace('"','""')+'"'
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
@@ -44,7 +44,7 @@ def snapshot_db(site,token,db,schema):
                 print(current,count,flush=True); current=None
             elif t=='end' and current is None: ended=True
             else: raise ValueError('Unexpected database record')
-    if not ended or not set(TABLES[:3]+TABLES[6:]).issubset(seen): raise ValueError('Incomplete database snapshot')
+    if not ended or not {'panoramas','tour_categories','tours','tour_scenes','panorama_3d_objects','music_tracks','users','teaching_groups','teaching_members'}.issubset(seen): raise ValueError('Incomplete database snapshot')
     for table,col,ref in [('tour_scenes','tour_id','tours'),('tour_scenes','panorama_id','panoramas'),('teaching_members','student_id','users'),('teaching_members','group_id','teaching_groups')]:
         n=db.execute(f'SELECT COUNT(*) FROM {table} t LEFT JOIN {ref} r ON r.id=t.{col} WHERE r.id IS NULL').fetchone()[0]
         if n: print(f'WARNING: {table}: {n} orphaned rows retained in snapshot',flush=True)
