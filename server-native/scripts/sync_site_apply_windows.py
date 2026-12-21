@@ -145,7 +145,7 @@ def merge_snapshot(local_path, snapshot_path, backup_dir):
                 target = None
                 if mapped:
                     target_key = json.loads(mapped[0])
-                    target = target_key[0] if len(target_key) == 1 else target_key
+                    target = target_key[0] if isinstance(target_key, list) and len(target_key) == 1 else target_key
                 else:
                     pk_where = " AND ".join(qi(k) + " IS ?" for k in rpk)
                     current = local.execute("SELECT * FROM " + qi(table) + " WHERE " + pk_where,
