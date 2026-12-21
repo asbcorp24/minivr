@@ -10,6 +10,10 @@ from urllib.parse import urlsplit
 
 import sync_site_windows as transport
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, 'reconfigure'):
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+
 CONTENT_TABLES = (
     "tour_categories", "panoramas", "tours", "tour_scenes", "hotspots",
     "music_tracks", "panorama_3d_objects", "edu_items", "edu_tour_settings",
