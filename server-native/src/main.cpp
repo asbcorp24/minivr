@@ -21,6 +21,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdlib>
+#include <thread>
 using J=nlohmann::json;
 namespace fs=std::filesystem;
 using I=long long;
@@ -60,7 +61,7 @@ static std::string safeJson(const J&j){auto s=j.dump(-1,' ',false,J::error_handl
 static std::string renderTemplate(const std::string&s,const std::map<std::string,std::string>&v){static const std::regex token("@@([A-Z]+)@@");std::string out;size_t pos=0;for(std::sregex_iterator it(s.begin(),s.end(),token),end;it!=end;++it){out+=s.substr(pos,it->position()-pos);auto f=v.find((*it)[1].str());if(f!=v.end())out+=f->second;pos=it->position()+it->length();}return out+s.substr(pos);}
 
 class App{
- DB db;std::mutex mutex;J cfg;fs::path root,voiceDir;
+ DB db;std::mutex mutex;J cfg;fs::path root,voiceDir,appDir,syncDataDir,syncConfig,syncLog;std::mutex syncMutex;std::thread syncThread;bool syncRunning=false;int syncExitCode=-1;
  J auth(const httplib::Request&r){auto t=credential(r);check(std::regex_match(t,std::regex("[a-f0-9]{64}")),"Сессия недоступна",401);auto u=db.one("SELECT u.id,u.display_name,u.role,s.csrf FROM native_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1 AND u.session_version=s.session_version",{hash(t),now()});check(!u.is_null(),"Сессия недоступна",401);return u;}
  void csrf(const httplib::Request&r,const J&u){check(u["role"]=="teacher"&&r.get_header_value("X-CSRF-Token")==str(u["csrf"]),"Доступ запрещён",403);}
  J groups(const J&u){return u["role"]=="teacher"?db.query("SELECT id,name FROM teaching_groups WHERE owner_id=? ORDER BY name",{u["id"]}):db.query("SELECT g.id,g.name FROM teaching_groups g JOIN teaching_members m ON m.group_id=g.id WHERE m.student_id=? ORDER BY g.name",{u["id"]});}
@@ -160,6 +161,48 @@ class App{
  }
  void voice(const httplib::Request&r,httplib::Response&res){auto u=auth(r);I g=param(r,"group"),t=now();access(g,u);auto s=state(g,t);check(active(s),"Нет активной экскурсии",404);if(r.method=="POST"){csrf(r,u);check(r.get_param_value("lesson")==str(s["lesson"]));auto&b=r.body;check(b.size()>=12&&b.size()<=1048576);std::string mime;if(b.starts_with("OggS"))mime="audio/ogg";else if(b.substr(4,4)=="ftyp")mime="audio/mp4";else if(b.substr(0,4)==std::string("\x1a\x45\xdf\xa3",4))mime="audio/webm";else throw Error(400,"Неверный формат");auto recent=db.one("SELECT COUNT(*) n,MAX(created) last FROM classroom_voice WHERE group_id=? AND created>=?",{g,t-600000});check(integer(recent["n"])<60&&(recent["last"].is_null()||t-integer(recent["last"])>=1500),"Слишком частая отправка",429);for(auto&old:db.query("SELECT token FROM classroom_voice WHERE created<? LIMIT 100",{t-600000})){auto token=str(old["token"]);if(std::regex_match(token,std::regex("[a-f0-9]{48}")))fs::remove(voiceDir/token);}db.query("DELETE FROM classroom_voice WHERE created<?",{t-600000});auto token=randomToken(24);std::ofstream f(voiceDir/token,std::ios::binary);f.write(b.data(),b.size());f.close();check(bool(f),"Ошибка записи",500);try{db.query("INSERT INTO classroom_voice(group_id,lesson,token,mime,created) VALUES(?,?,?,?,?)",{g,s["lesson"],token,mime,t});}catch(...){fs::remove(voiceDir/token);throw;}reply(res,{{"id",sqlite3_last_insert_rowid(db.p)}});}else{auto v=db.one("SELECT token,mime FROM classroom_voice WHERE id=? AND group_id=? AND lesson=? AND created>=?",{param(r,"id"),g,s["lesson"],t-600000});check(!v.is_null(),"not_found",404);auto token=str(v["token"]);check(std::regex_match(token,std::regex("[a-f0-9]{48}")),"not_found",404);res.set_header("Cache-Control","no-store");res.set_content(read(voiceDir/token),str(v["mime"]));}}
  J musicTracks(){auto t=db.query("SELECT id,title,artist,file_path FROM music_tracks WHERE is_active=1 ORDER BY sort_order,id");for(auto&v:t)field(v,"file_path");return t;}
+ fs::path syncScript()const{
+  std::vector<fs::path> candidates={appDir/"scripts"/"sync_site_apply_windows.py",appDir.parent_path()/"scripts"/"sync_site_apply_windows.py",appDir.parent_path().parent_path()/"server-native"/"scripts"/"sync_site_apply_windows.py"};
+  for(const auto&p:candidates)if(fs::is_regular_file(p))return fs::canonical(p);
+  return {};
+ }
+ static std::string quoteCommandPath(const fs::path&p){return "\""+fs::absolute(p).string()+"\"";}
+ void siteSync(const httplib::Request&r,httplib::Response&res){
+  auto u=auth(r);check(u["role"]=="teacher","Только преподаватель может запускать синхронизацию",403);
+  auto action=r.get_param_value("action");
+  if(r.method=="GET"&&action=="status"){
+   std::lock_guard guard(syncMutex);std::string logText;
+   if(fs::is_regular_file(syncLog)){std::ifstream f(syncLog,std::ios::binary);if(f){f.seekg(0,std::ios::end);auto n=f.tellg();if(n>65536)f.seekg(n-65536);else f.seekg(0);logText.assign(std::istreambuf_iterator<char>(f),{});}}
+   reply(res,{{"configured",fs::is_regular_file(syncConfig)},{"running",syncRunning},{"exit_code",syncExitCode<0?J(nullptr):J(syncExitCode)},{"log",logText}});return;
+  }
+  check(r.method=="POST"&&action=="start","Method not allowed",405);csrf(r,u);
+  J in=parse(r.body,J::object());check(in.is_object(),"Invalid request");
+  std::string site=in.value("site",std::string("https://vr.specdpo.ru"));while(!site.empty()&&site.back()=='/')site.pop_back();
+  std::string token=in.value("token",std::string());
+  if(token.empty()&&fs::is_regular_file(syncConfig)){auto saved=parse(read(syncConfig),J::object());token=str(saved.value("token",J()));if(site=="https://vr.specdpo.ru")site=str(saved.value("site",J(site)));}
+  check(std::regex_match(site,std::regex("https://[A-Za-z0-9.-]+(:[0-9]{1,5})?")),"Укажите HTTPS-адрес сайта без пути");
+  check(std::regex_match(token,std::regex("[a-f0-9]{64}")),"Введите токен синхронизации с сайта");
+  auto script=syncScript();check(!script.empty(),"Не найден scripts/sync_site_apply_windows.py. Обновите папку server-native/scripts.",500);
+  fs::create_directories(syncDataDir);
+  auto configTmp=syncConfig;configTmp+=".tmp";
+  {std::ofstream f(configTmp,std::ios::binary|std::ios::trunc);check(bool(f),"Не удалось сохранить настройки синхронизации",500);f<<J{{"site",site},{"token",token},{"database",cfg.value("database",std::string("data/minivr.sqlite"))},{"media_root",cfg.value("media_root",std::string("public"))}}.dump(2);f.close();check(bool(f),"Не удалось сохранить настройки синхронизации",500);}
+  std::error_code ec;fs::rename(configTmp,syncConfig,ec);if(ec){fs::remove(syncConfig,ec);ec.clear();fs::rename(configTmp,syncConfig,ec);}check(!ec,"Не удалось заменить настройки синхронизации",500);
+  auto schema=fs::path(cfg.value("schema",std::string("schema.sql")));if(schema.is_relative())schema=appDir/schema;
+  std::string command;
+#ifdef _WIN32
+  command="py -3 ";
+#else
+  command="python3 ";
+#endif
+  command+=quoteCommandPath(script)+" --config "+quoteCommandPath(syncConfig)+" --root "+quoteCommandPath(appDir)+" --schema "+quoteCommandPath(schema)+" --delay 20 > "+quoteCommandPath(syncLog)+" 2>&1";
+  {
+   std::lock_guard guard(syncMutex);check(!syncRunning,"Синхронизация уже выполняется",409);
+   if(syncThread.joinable())syncThread.join();
+   syncExitCode=-1;syncRunning=true;
+   syncThread=std::thread([this,command](){int code=std::system(command.c_str());std::lock_guard done(syncMutex);syncExitCode=code;syncRunning=false;std::ofstream f(syncLog,std::ios::binary|std::ios::app);if(f)f<<"\n[SYNC_EXIT_CODE] "<<code<<"\n";});
+  }
+  reply(res,{{"ok",true},{"running",true},{"site",site}});
+ }
  void page(const httplib::Request&r,httplib::Response&res){
   try{std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);
    auto index=fs::path(cfg.value("web_index",std::string("web/index.html")));auto dir=index.parent_path();
@@ -182,12 +225,13 @@ class App{
  }
 
 public:
- explicit App(J conf):db(conf.at("database").get<std::string>()),cfg(std::move(conf)),root(fs::canonical(cfg.at("media_root").get<std::string>())),voiceDir(cfg.value("voice_dir",std::string("voice"))){db.exec(read(cfg.value("schema",std::string("schema.sql"))));auto columns=db.query("PRAGMA table_info(tours)");bool hasCategory=false;for(const auto&column:columns)if(str(column.value("name",J()))=="category_id")hasCategory=true;if(!hasCategory)db.exec("ALTER TABLE tours ADD COLUMN category_id INTEGER DEFAULT NULL");db.exec("CREATE INDEX IF NOT EXISTS native_tour_category ON tours(category_id,published)");
+ explicit App(J conf):db(conf.at("database").get<std::string>()),cfg(std::move(conf)),root(fs::canonical(cfg.at("media_root").get<std::string>())),voiceDir(cfg.value("voice_dir",std::string("voice"))),appDir(fs::current_path()){auto dbPath=fs::path(cfg.at("database").get<std::string>());if(dbPath.is_relative())dbPath=appDir/dbPath;syncDataDir=dbPath.parent_path();syncConfig=syncDataDir/"site-sync.json";syncLog=syncDataDir/"site-sync.log";db.exec(read(cfg.value("schema",std::string("schema.sql"))));auto columns=db.query("PRAGMA table_info(tours)");bool hasCategory=false;for(const auto&column:columns)if(str(column.value("name",J()))=="category_id")hasCategory=true;if(!hasCategory)db.exec("ALTER TABLE tours ADD COLUMN category_id INTEGER DEFAULT NULL");db.exec("CREATE INDEX IF NOT EXISTS native_tour_category ON tours(category_id,published)");
   db.exec("CREATE TABLE IF NOT EXISTS edu_items(id INTEGER PRIMARY KEY AUTOINCREMENT,tour_id INTEGER NOT NULL,scene_id INTEGER NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL)");
   db.exec("CREATE TABLE IF NOT EXISTS edu_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,item_id INTEGER NOT NULL,student_id INTEGER NOT NULL,group_id INTEGER NOT NULL,tour_id INTEGER NOT NULL,lesson TEXT NOT NULL,correct INTEGER NOT NULL,points INTEGER NOT NULL,created_at INTEGER NOT NULL)");
   db.exec("CREATE TABLE IF NOT EXISTS edu_gaze(group_id INTEGER NOT NULL,student_id INTEGER NOT NULL,lesson TEXT NOT NULL,scene_id INTEGER NOT NULL,yaw REAL NOT NULL,pitch REAL NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(group_id,student_id))");
   db.exec("CREATE TABLE IF NOT EXISTS edu_tour_settings(tour_id INTEGER PRIMARY KEY,launch_mode TEXT NOT NULL DEFAULT 'auto')");
   fs::create_directories(voiceDir);}
+ ~App(){if(syncThread.joinable())syncThread.join();}
  std::string liveSnapshot(std::string ip,std::string target,std::string cookieHeader){
   std::lock_guard l(mutex);check(lan(ip),"LAN only",403);
   std::smatch m;check(std::regex_match(target,m,std::regex("/ws\\?group=([1-9][0-9]{0,17})")));
@@ -199,14 +243,14 @@ public:
   auto webDir=fs::path(cfg.value("web_index",std::string("web/index.html"))).parent_path();
   for(auto folder:{"assets","native"})if(fs::is_directory(webDir/folder))server.set_mount_point(std::string("/")+folder,(webDir/folder).string());
   server.Get("/api/server-info",[this](const httplib::Request&r,httplib::Response&res){if(!lan(r.remote_addr)){res.status=403;return;}reply(res,{{"ws_port",cfg.value("ws_port",8081)}});});
-  auto handler=[this](const httplib::Request&r,httplib::Response&res){try{std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);if(r.path=="/api/mobile.php"){check(r.method=="GET","Method not allowed",405);reply(res,catalog(r));}else if(r.path=="/api/group-lesson.php"){reply(res,lesson(r));}else if(r.path=="/api/classroom-voice.php"){voice(r,res);}else if(r.path=="/api/education.php"){reply(res,education(r));}else{auto a=r.get_param_value("action");bool student=r.path=="/api/student.php";if(a=="local"&&student&&r.method=="POST"){reply(res,enroll(r,J::parse(r.body),res));return;}if(a=="login"&&r.method=="POST"){auto in=J::parse(r.body);auto u=db.one("SELECT * FROM users WHERE username=?",{str(in.at("username"))});auto pw=str(in.at("password"));check(!pw.empty()&&pw.size()<=1024&&!u.is_null()&&u["active"]==1&&u["role"]==(student?J("student"):in.at("role")),"Неверный логин или пароль",401);auto h=str(u["password_hash"]);
+  auto handler=[this](const httplib::Request&r,httplib::Response&res){try{std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);if(r.path=="/api/site-sync.php"){siteSync(r,res);return;}else if(r.path=="/api/mobile.php"){check(r.method=="GET","Method not allowed",405);reply(res,catalog(r));}else if(r.path=="/api/group-lesson.php"){reply(res,lesson(r));}else if(r.path=="/api/classroom-voice.php"){voice(r,res);}else if(r.path=="/api/education.php"){reply(res,education(r));}else{auto a=r.get_param_value("action");bool student=r.path=="/api/student.php";if(a=="local"&&student&&r.method=="POST"){reply(res,enroll(r,J::parse(r.body),res));return;}if(a=="login"&&r.method=="POST"){auto in=J::parse(r.body);auto u=db.one("SELECT * FROM users WHERE username=?",{str(in.at("username"))});auto pw=str(in.at("password"));check(!pw.empty()&&pw.size()<=1024&&!u.is_null()&&u["active"]==1&&u["role"]==(student?J("student"):in.at("role")),"Неверный логин или пароль",401);auto h=str(u["password_hash"]);
 #ifdef _WIN32
       check(h.size()==60 && (h.rfind("$2y$",0)==0 || h.rfind("$2b$",0)==0 || h.rfind("$2a$",0)==0) && bcrypt_checkpw(pw.c_str(),h.c_str())==0,"Неверный логин или пароль",401);
 #else
       crypt_data cd{};const char* result=crypt_r(pw.c_str(),h.c_str(),&cd);check(result&&h==result,"Неверный логин или пароль",401);
 #endif
       reply(res,issue(u,res,student));return;}auto u=auth(r);if(a=="logout"&&r.method=="POST"){if(!student)csrf(r,u);db.query("DELETE FROM native_sessions WHERE token_hash=?",{hash(credential(r))});res.set_header("Set-Cookie","MINIVR=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict");reply(res,{{"ok",true}});}else if(r.method=="GET"&&(a.empty()||a=="groups"||a=="session"))reply(res,{{"name",u["display_name"]},{"role",u["role"]},{"groups",groups(u)},{"csrf",u["csrf"]}});else throw Error(405,"Method not allowed");}}catch(const Error&e){reply(res,{{"error",e.what()},{"code",e.status==401?"session_invalid":"request_failed"}},e.status);}catch(const J::exception&){reply(res,{{"error","Invalid JSON or parameters"}},400);}catch(const std::exception&e){std::cerr<<e.what()<<'\n';reply(res,{{"error","Server error"}},500);}};
-  for(auto path:{"/api/mobile.php","/api/student.php","/api/desktop-session.php","/api/group-lesson.php","/api/classroom-voice.php","/api/education.php"}){server.Get(path,handler);server.Post(path,handler);}
+  for(auto path:{"/api/mobile.php","/api/student.php","/api/desktop-session.php","/api/group-lesson.php","/api/classroom-voice.php","/api/education.php","/api/site-sync.php"}){server.Get(path,handler);server.Post(path,handler);}
   // Serve media explicitly instead of relying on cpp-httplib mount points.
   // This is reliable with Windows drive paths and nested tile directories.
   server.Get(R"(/(uploads|tiles)/(.+))",[this](const httplib::Request&r,httplib::Response&res){
