@@ -134,6 +134,16 @@ def merge_snapshot(local_path, snapshot_path, backup_dir):
                 continue
             rcols = [x[1] for x in rinfo]
             lcols = {x[1] for x in linfo}
+            # Evolve the local catalog schema additively. New website fields are
+            # nullable locally so existing local-only rows remain valid.
+            for column in rinfo:
+                name = column[1]
+                if name not in lcols:
+                    declaration = qi(name) + ((" " + column[2]) if column[2] else "")
+                    if column[4] is not None:
+                        declaration += " DEFAULT " + str(column[4])
+                    local.execute("ALTER TABLE " + qi(table) + " ADD COLUMN " + declaration)
+                    lcols.add(name)
             cols = [c for c in rcols if c in lcols]
             if not set(rpk).issubset(cols):
                 continue
