@@ -60,12 +60,18 @@ with tempfile.TemporaryDirectory() as td:
     local_path, remote_path = root/'local.sqlite', root/'remote.sqlite'
     make_db(local_path)
     make_db(remote_path, remote=True)
+    remote_db = sqlite3.connect(remote_path)
+    remote_db.execute('ALTER TABLE panoramas ADD COLUMN quality_note TEXT')
+    remote_db.execute("UPDATE panoramas SET quality_note='Обновлённое качество' WHERE slug='site-new'")
+    remote_db.commit(); remote_db.close()
     counts, backup = merge_snapshot(local_path, remote_path, root/'backups')
     check(backup.is_file(), 'backup created')
     db = sqlite3.connect(local_path)
     check(db.execute("SELECT title FROM panoramas WHERE slug='kremlin'").fetchone()[0]=='Кремль', 'existing site panorama updated')
     remote_new = db.execute("SELECT id FROM panoramas WHERE slug='site-new'").fetchone()[0]
     check(remote_new != 2, 'remote ID collision remapped')
+    check('quality_note' in {r[1] for r in db.execute('PRAGMA table_info(panoramas)')}, 'new website column added locally')
+    check(db.execute("SELECT quality_note FROM panoramas WHERE id=?", (remote_new,)).fetchone()[0]=='Обновлённое качество', 'new website column value merged')
     check(db.execute("SELECT title FROM panoramas WHERE slug='local-panorama'").fetchone()[0]=='Локальная панорама', 'local-only panorama retained')
     local_tour = db.execute("SELECT id FROM tours WHERE slug='site-tour'").fetchone()[0]
     check(local_tour != 2, 'remote tour collision remapped')
