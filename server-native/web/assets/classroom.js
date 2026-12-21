@@ -69,6 +69,7 @@ async function refreshSiteSync(){
  try{
   const d=await api('/api/site-sync.php?action=status');
   $('site-sync-start').disabled=!!d.running;
+  if(d.site)$('site-sync-url').value=d.site;
   $('site-sync-progress').hidden=!d.running;
   $('site-sync-log').textContent=d.log||'Ожидание запуска.';
   if(d.configured)$('site-sync-token').placeholder='Токен уже сохранён. Оставьте пустым, чтобы использовать его.';
