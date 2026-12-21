@@ -179,7 +179,7 @@ class App{
   J in=parse(r.body,J::object());check(in.is_object(),"Invalid request");
   std::string site=in.value("site",std::string("https://vr.specdpo.ru"));while(!site.empty()&&site.back()=='/')site.pop_back();
   std::string token=in.value("token",std::string());
-  if(token.empty()&&fs::is_regular_file(syncConfig)){auto saved=parse(read(syncConfig),J::object());token=str(saved.value("token",J()));if(site=="https://vr.specdpo.ru")site=str(saved.value("site",J(site)));}
+  if(token.empty()&&fs::is_regular_file(syncConfig)){auto saved=parse(read(syncConfig),J::object());token=str(saved.value("token",J()));}
   check(std::regex_match(site,std::regex("https://[A-Za-z0-9.-]+(:[0-9]{1,5})?")),"Укажите HTTPS-адрес сайта без пути");
   check(std::regex_match(token,std::regex("[a-f0-9]{64}")),"Введите токен синхронизации с сайта");
   auto script=syncScript();check(!script.empty(),"Не найден scripts/sync_site_apply_windows.py. Обновите папку server-native/scripts.",500);
