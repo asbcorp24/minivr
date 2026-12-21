@@ -172,7 +172,7 @@ class App{
   auto action=r.get_param_value("action");
   if(r.method=="GET"&&action=="status"){
    std::lock_guard guard(syncMutex);std::string logText;
-   if(fs::is_regular_file(syncLog)){std::ifstream f(syncLog,std::ios::binary);if(f){f.seekg(0,std::ios::end);auto n=f.tellg();if(n>65536)f.seekg(n-65536);else f.seekg(0);logText.assign(std::istreambuf_iterator<char>(f),{});}}
+   if(fs::is_regular_file(syncLog)){std::ifstream f(syncLog,std::ios::binary);if(f){f.seekg(0,std::ios::end);auto n=static_cast<std::streamoff>(f.tellg());if(n>65536)f.seekg(n-std::streamoff(65536),std::ios::beg);else f.seekg(0);logText.assign(std::istreambuf_iterator<char>(f),{});}}
    std::string savedSite="https://vr.specdpo.ru";if(fs::is_regular_file(syncConfig)){auto saved=parse(read(syncConfig),J::object());savedSite=str(saved.value("site",J(savedSite)));}reply(res,{{"configured",fs::is_regular_file(syncConfig)},{"site",savedSite},{"running",syncRunning},{"exit_code",syncExitCode<0?J(nullptr):J(syncExitCode)},{"log",logText}});return;
   }
   check(r.method=="POST"&&action=="start","Method not allowed",405);csrf(r,u);
