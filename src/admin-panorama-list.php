@@ -12,6 +12,7 @@ function adminPanoramaPage(PDO $db,array $input):array {
     $stereo=$str('stereo');
     if(!in_array($stereo,['mono','sbs','tb'],true))$stereo='';
     $tag=max(0,(int)$str('tag'));
+    $tourRaw=$str('tour');$tour=$tourRaw===''?'':(string)max(0,(int)$tourRaw);
     $limit=(int)$str('limit','25');if(!in_array($limit,[10,25,50,100],true))$limit=25;
     $sorts=['new'=>'p.id DESC','old'=>'p.id ASC','name'=>'p.title COLLATE NOCASE ASC,p.id ASC','name_desc'=>'p.title COLLATE NOCASE DESC,p.id DESC','published'=>'p.published DESC,p.id DESC','projection'=>'p.projection ASC,p.id DESC','resolution_asc'=>'minivr_pixels(p.image) IS NULL,minivr_pixels(p.image) ASC,p.id ASC','resolution_desc'=>'minivr_pixels(p.image) IS NULL,minivr_pixels(p.image) DESC,p.id DESC','width_asc'=>'minivr_width(p.image) IS NULL,minivr_width(p.image) ASC,p.id ASC','width_desc'=>'minivr_width(p.image) IS NULL,minivr_width(p.image) DESC,p.id DESC','bytes_asc'=>'minivr_bytes(p.image) IS NULL,minivr_bytes(p.image) ASC,p.id ASC','bytes_desc'=>'minivr_bytes(p.image) IS NULL,minivr_bytes(p.image) DESC,p.id DESC'];
     $sort=$str('sort','new');if(!isset($sorts[$sort]))$sort='new';
@@ -51,6 +52,10 @@ function adminPanoramaPage(PDO $db,array $input):array {
     }
     foreach(['published'=>$published,'projection'=>$projection,'stereo'=>$stereo] as $col=>$value)if($value!==''){$where[]='p.'.$col.'=?';$args[]=$col==='published'?(int)$value:$value;}
     if($tag){$where[]='EXISTS(SELECT 1 FROM panorama_tag_map m WHERE m.panorama_id=p.id AND m.tag_id=?)';$args[]=$tag;}
+    if($tour!==''){
+        if($tour==='0')$where[]='NOT EXISTS(SELECT 1 FROM tour_scenes ts WHERE ts.panorama_id=p.id)';
+        else{$where[]='EXISTS(SELECT 1 FROM tour_scenes ts WHERE ts.panorama_id=p.id AND ts.tour_id=?)';$args[]=(int)$tour;}
+    }
     $clause=$where?' WHERE '.implode(' AND ',$where):'';
     $stmt=$db->prepare('SELECT COUNT(*) FROM panoramas p'.$clause);$stmt->execute($args);$total=(int)$stmt->fetchColumn();
     $pages=max(1,(int)ceil($total/$limit));$page=min($pages,max(1,(int)$str('page','1')));$offset=($page-1)*$limit;
@@ -69,13 +74,15 @@ function adminPanoramaPage(PDO $db,array $input):array {
         });
         $items=array_slice($items,$offset,$limit);
     }
-    $params=compact('q','published','projection','stereo','tag','sort','limit','page');
+    $tourOptions=$db->query('SELECT id,title FROM tours ORDER BY '.($mysql?'LOWER(title) COLLATE utf8mb4_unicode_ci':'minivr_fold(title)').',id')->fetchAll();
+    $params=compact('q','published','projection','stereo','tag','tour','sort','limit','page');
     return ['items'=>$items,'total'=>$total,'pages'=>$pages,'page'=>$page,'limit'=>$limit,'offset'=>$offset,'params'=>$params,
         'tags'=>$db->query('SELECT id,name FROM panorama_tags ORDER BY '.($mysql?'LOWER(name) COLLATE utf8mb4_unicode_ci':'minivr_fold(name)').',id')->fetchAll(),
+        'tours'=>$tourOptions,
         'all'=>(int)$db->query('SELECT COUNT(*) FROM panoramas')->fetchColumn(),
         'online'=>(int)$db->query('SELECT COUNT(*) FROM panoramas WHERE published=1')->fetchColumn()];
 }
 function adminPanoramaListUrl(array $params,array $changes=[]):string{
-    $params=array_intersect_key(array_replace($params,$changes),array_flip(['q','published','projection','stereo','tag','sort','limit','page']));
+    $params=array_intersect_key(array_replace($params,$changes),array_flip(['q','published','projection','stereo','tag','tour','sort','limit','page']));
     return '/admin/?'.http_build_query($params,'','&',PHP_QUERY_RFC3986).'#panorama-list';
 }
