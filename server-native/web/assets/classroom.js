@@ -62,4 +62,49 @@ viewer.addEventListener('load',()=>{frameReady=true;sceneKey='';syncFrame()});
 setInterval(()=>{if(state&&(pointerOn||follow))postFrame('get-view')},450);setInterval(updateGaze,1500);
 window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==viewer.contentWindow||!e.data?.classroom)return;const d=e.data;if(d.type==='ready'){frameReady=true;syncFrame()}if(d.type==='ink'&&state&&Number(d.scene)===state.scenes[state.index].id){const lesson=state.lesson,scene=d.scene;inkQueue=inkQueue.catch(()=>{}).then(async()=>{if(!state||state.lesson!==lesson||Number(state.scenes[state.index].id)!==Number(scene))return;const result=await api('/api/group-lesson.php?group='+group,{action:'ink',lesson,scene,stroke:d.stroke});paint(result);}).catch(error);}if(d.type==='view'&&state&&Number(d.scene)===state.scenes[state.index].id){lastView={yaw:d.yaw,pitch:d.pitch,fov:d.fov};if(d.force){cmd('view',{scene:d.scene,...lastView});return}if(pointerOn&&Date.now()-lastViewAt>650){lastViewAt=Date.now();cmd('pointer',{scene:d.scene,yaw:d.yaw,pitch:d.pitch,enabled:true})}else if(follow&&Date.now()-lastViewAt>400){lastViewAt=Date.now();cmd('view',{scene:d.scene,...lastView})}}});
 voiceAudio.addEventListener('ended',()=>{voicePlaying=false;playVoice()});
+
+let siteSyncPoll=0,siteSyncWasRunning=false,siteSyncDone=false;
+async function refreshSiteSync(){
+ clearTimeout(siteSyncPoll);
+ try{
+  const d=await api('/api/site-sync.php?action=status');
+  $('site-sync-start').disabled=!!d.running;
+  $('site-sync-progress').hidden=!d.running;
+  $('site-sync-log').textContent=d.log||'Ожидание запуска.';
+  if(d.configured)$('site-sync-token').placeholder='Токен уже сохранён. Оставьте пустым, чтобы использовать его.';
+  else $('site-sync-token').placeholder='Вставьте токен с сайта (при первом подключении)';
+  if(d.running){
+   siteSyncWasRunning=true;siteSyncDone=false;
+   $('site-sync-state').textContent='Синхронизация выполняется. Не закрывайте локальный сервер.';
+   siteSyncPoll=setTimeout(refreshSiteSync,1200);
+  }else if(d.exit_code!==null&&d.exit_code!==undefined){
+   $('site-sync-state').textContent=Number(d.exit_code)===0?'Синхронизация успешно завершена.':'Синхронизация завершилась с ошибкой. Подробности указаны в журнале.';
+   if(Number(d.exit_code)===0&&!siteSyncDone&&siteSyncWasRunning){
+    siteSyncDone=true;
+    try{
+     const old=String($('tour').value),c=await api('/api/mobile.php?action=catalog');tours=c.tours||[];
+     $('tour').replaceChildren(opt('','Выберите экскурсию'),...tours.map(t=>opt(t.id,t.title)));
+     if(tours.some(t=>String(t.id)===old))$('tour').value=old;
+     $('site-sync-state').textContent='Синхронизация завершена. Список экскурсий обновлён.';
+    }catch(e){$('site-sync-state').textContent='Данные обновлены, но список экскурсий не удалось перечитать: '+e.message;}
+   }
+   siteSyncWasRunning=false;
+  }else{
+   $('site-sync-state').textContent=d.configured?'Подключение настроено. Можно загружать обновления.':'Введите токен синхронизации для первого подключения.';
+  }
+ }catch(e){
+  $('site-sync-state').textContent='Не удалось получить состояние синхронизации: '+e.message;
+  $('site-sync-progress').hidden=true;
+ }
+}
+$('site-sync-open').onclick=()=>{if(!$('site-sync-dialog').open)$('site-sync-dialog').showModal();refreshSiteSync()};
+$('site-sync-close').onclick=()=>$('site-sync-dialog').close();
+$('site-sync-start').onclick=async()=>{
+ $('site-sync-start').disabled=true;$('site-sync-state').textContent='Подготовка синхронизации…';
+ try{
+  await api('/api/site-sync.php?action=start',{site:$('site-sync-url').value.trim(),token:$('site-sync-token').value.trim()});
+  $('site-sync-token').value='';siteSyncWasRunning=true;siteSyncDone=false;refreshSiteSync();
+ }catch(e){$('site-sync-state').textContent='Не удалось начать синхронизацию: '+e.message;$('site-sync-start').disabled=false;}
+};
+
 api('/api/desktop-session.php?action=session').then(j=>{if(j.role==='teacher')return enter(j)}).catch(()=>{});
