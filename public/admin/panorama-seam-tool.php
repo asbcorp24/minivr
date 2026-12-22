@@ -1,18 +1,16 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../../src/auth.php';
-authStart(); authRequire(['admin']);
 require_once __DIR__.'/../../src/db.php';
 require_once __DIR__.'/../../src/panorama-thumbnails.php';
 
 $db=db();
-$rows=$db->query("SELECT id,title,image FROM panoramas WHERE projection='360' AND stereo='mono' ORDER BY title COLLATE NOCASE,id")->fetchAll();
+$rows=$db->query("SELECT id,title,image FROM panoramas WHERE published=1 AND projection='360' AND stereo='mono' ORDER BY title COLLATE NOCASE,id")->fetchAll();
 $ids=array_map(static fn($r)=>(int)$r['id'],$rows);
 $currentId=(int)($_GET['id']??($ids[0]??0));
 $index=array_search($currentId,$ids,true);
 if($index===false&&$ids){$index=0;$currentId=$ids[0];}
 $current=null;
-if($currentId){$q=$db->prepare("SELECT id,title,image,projection,stereo FROM panoramas WHERE id=? AND projection='360' AND stereo='mono'");$q->execute([$currentId]);$current=$q->fetch()?:null;}
+if($currentId){$q=$db->prepare("SELECT id,title,image,projection,stereo FROM panoramas WHERE id=? AND published=1 AND projection='360' AND stereo='mono'");$q->execute([$currentId]);$current=$q->fetch()?:null;}
 if(!$current&&$ids){$currentId=$ids[0];$q=$db->prepare("SELECT id,title,image,projection,stereo FROM panoramas WHERE id=?");$q->execute([$currentId]);$current=$q->fetch()?:null;$index=0;}
 $prev=$index!==false&&$index>0?$ids[$index-1]:null;
 $next=$index!==false&&$index<count($ids)-1?$ids[$index+1]:null;
@@ -38,10 +36,9 @@ function seamToolEscape($v):string{return htmlspecialchars((string)$v,ENT_QUOTES
 .seam-note{color:#94acb8;font-size:13px;line-height:1.55;margin-top:12px}
 @media(max-width:700px){.seam-stage iframe{height:58vh;min-height:320px}.seam-toolbar{align-items:stretch}.seam-nav,.seam-downloads{width:100%}.seam-toolbar a{flex:1}}
 </style></head><body>
-<aside><div class="logo">MINI<span>VR</span></div>
-<a href="/admin/">◉ Панорамы</a><a href="/admin/users.php">Пользователи</a><a href="/admin/object360.php">◈ Сфероцилиндрические панорамы</a><a href="/admin/gallery.php">▣ Галерея рисунков</a><a href="/admin/panorama-seam-tool.php" class="active">⌖ Проверка шва</a><a href="/admin/panorama-shares.php">⇧ Совместное редактирование</a><a href="/admin/tours.php">◇ Экскурсии</a><a href="/admin/tour-categories.php">▦ Направления экскурсий</a><a href="/admin/education.php">◎ Задания в панорамах</a><a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a><a href="/admin/embeds.php">⇧ Встраивание</a><a href="/admin/music.php">♫ Музыка</a><a href="/admin/applications.php">↓ Приложения</a><a href="/admin/native-sync.php">⇩ Токены синхронизации</a><a href="/admin/models.php">✦ Нейросети</a><a href="/admin/ai-catalog.php">✦ ИИ-каталогизация</a><a href="/admin/storage.php">▥ Статистика</a><a href="/admin/cleanup.php">♻ Очистка файлов</a><a href="/">↗ Открыть сайт</a><a href="/admin/?logout=1">⏻ Выход</a><a href="/admin/quest-depth-editor.php">◈ Quest — редактор глубины</a></aside>
+<aside><div class="logo">MINI<span>VR</span></div><a href="/">← На главную</a><a href="/#panoramas">VR-материалы</a></aside>
 <main>
-<div class="seam-head"><div><small>IMAGE WORKBENCH</small><h1>Проверка и перенос шва</h1><div class="seam-count"><?= $current&&$index!==false?($index+1).' из '.count($ids):'Нет панорам' ?> · 360° Mono</div></div><a class="btn" href="/admin/">← К списку панорам</a></div>
+<div class="seam-head"><div><small>IMAGE WORKBENCH</small><h1>Проверка и перенос шва</h1><div class="seam-count"><?= $current&&$index!==false?($index+1).' из '.count($ids):'Нет панорам' ?> · 360° Mono</div></div><a class="btn" href="/">← На главную</a></div>
 <?php if($current): ?>
 <h2><?=seamToolEscape($current['title'])?></h2>
 <div class="seam-stage"><iframe src="/viewer.php?id=<?=$currentId?>" title="Просмотр панорамы 360 градусов" allow="fullscreen; gyroscope; accelerometer" allowfullscreen></iframe></div>

@@ -1,14 +1,12 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../../src/auth.php';
-authStart();authRequire(['admin']);
 require_once __DIR__.'/../../src/db.php';
 require_once __DIR__.'/../../src/upload.php';
 
 try{
     $id=filter_input(INPUT_GET,'id',FILTER_VALIDATE_INT);
     if(!$id||$id<1)throw new RuntimeException('Некорректный ID панорамы.');
-    $db=db();$q=$db->prepare("SELECT title,image,projection,stereo FROM panoramas WHERE id=?");$q->execute([$id]);$p=$q->fetch();
+    $db=db();$q=$db->prepare("SELECT title,image,projection,stereo FROM panoramas WHERE id=? AND published=1");$q->execute([$id]);$p=$q->fetch();
     if(!$p||($p['projection']??'')!=='360'||($p['stereo']??'mono')!=='mono')throw new RuntimeException('Доступны только моно-панорамы 360°.');
     if(!extension_loaded('imagick'))throw new RuntimeException('На сервере не установлен PHP Imagick.');
     $name=basename((string)$p['image']);
