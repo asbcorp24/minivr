@@ -281,6 +281,247 @@ JSON временно хранится в текущей сессии админ
 
 Отказ в разрешении может запоминаться самим браузером: в таком случае сначала разрешите датчики в настройках сайта/браузера. При неподвижном планшете браузер может временно переставать отправлять новые значения; MiniVR не отключает уже работающий GYRO только из-за отсутствия новых событий. Cardboard и WebXR используют собственные режимы управления и не зависят от этого ожидания.
 
+## Сборка и запуск нативного MiniVR Server
+
+Нативный сервер — отдельное приложение на C++20. Он использует общую для платформ SQLite-схему, HTTP API и WebSocket для синхронизации класса. Для работы по локальной сети используются порты **8080/TCP (HTTP)** и **8081/TCP (WebSocket)**.
+
+Перед сборкой получите исходный код:
+
+```bash
+git clone https://github.com/asbcorp24/minivr.git
+cd minivr
+```
+
+### Windows 10/11 x64
+
+**Требуется:** Python 3.10 или новее, PowerShell и MSYS2. Скрипт сборки использует среду MSYS2 UCRT64 и Ninja. Если MSYS2 ещё не установлен, для автоматической установки через winget выполните из корня репозитория:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\\server-native\\build_windows_local.ps1 -InstallMSYS2
+```
+
+Если MSYS2 уже установлен в `C:\\msys64`, достаточно:
+
+```powershell
+.\\server-native\\build_windows_local.ps1
+```
+
+Скрипт установит необходимые UCRT64-пакеты, синхронизирует веб-ресурсы с сайтом, настроит CMake/Ninja и соберёт Release x64.
+
+**Результат:** `server-native\\build-windows\\minivr-server.exe` (дополнительная копия — `server-native\\minivr-server.exe`).
+
+Для пробного запуска откройте **MSYS2 UCRT64**, перейдите в каталог `server-native` и выполните:
+
+```bash
+cp config.windows.example.json config.local.json
+mkdir -p data/voice public/uploads public/tiles
+./build-windows/minivr-server.exe config.local.json
+```
+
+Запуск из UCRT64 нужен, чтобы DLL библиотек из `C:\\msys64\\ucrt64\\bin` были доступны программе. Откройте `http://127.0.0.1:8080/`; с других устройств локальной сети используйте IP-адрес компьютера.
+
+Для подготовки отдельной переносимой папки сервера (по умолчанию `%ProgramData%\\MiniVR Server`) выполните в PowerShell:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\\server-native\\setup_windows.ps1 -OpenFirewall
+```
+
+Затем добавьте каталог UCRT64 в `PATH` текущего окна PowerShell и запустите сервер:
+
+```powershell
+$env:Path = "C:\\msys64\\ucrt64\\bin;$env:Path"
+Set-Location "$env:ProgramData\\MiniVR Server"
+.\\start_windows.bat
+```
+
+Перед первым запуском перенесите существующую базу в `data\\minivr.sqlite`, а медиаданные — в `public\\uploads` и `public\\tiles`. Не заменяйте базу, пока сервер работает. Подробности: [server-native/WINDOWS.md](server-native/WINDOWS.md).
+
+### Ubuntu 22.04 / 24.04
+
+Поддерживаются Ubuntu 22.04 и 24.04 LTS на x86-64, а также Ubuntu 24.04 на ARM64.
+
+Из корня клонированного репозитория запустите установщик:
+
+```bash
+sudo sh server-native/scripts/install.sh
+```
+
+Установщик сам установит системные библиотеки и инструменты сборки, синхронизирует веб-ресурсы, соберёт сервер и установит его вместе с веб-интерфейсом и службой systemd.
+
+Перед первым запуском при переносе существующей установки скопируйте базу в `/var/lib/minivr/minivr.sqlite`, а медиаданные — в `/srv/minivr/public/` (включая `uploads/` и `tiles/`). Проверьте параметр `group_id` в `/opt/minivr-server/config.json`, затем запустите службу:
+
+```bash
+sudo systemctl start minivr
+sudo systemctl status minivr
+```
+
+Посмотреть журнал:
+
+```bash
+sudo journalctl -u minivr -f
+```
+
+Откройте `http://IP_АДРЕС_UBUNTU:8080/` с устройства в той же сети. Для WebSocket используется порт `8081`.
+
+При обновлении:
+
+```bash
+cd ~/minivr
+git pull
+sudo sh server-native/scripts/install.sh
+sudo systemctl restart minivr
+```
+
+Установщик сохраняет существующий `/opt/minivr-server/config.json`, базу и медиаданные. Перед обновлением рекомендуется сделать резервную копию SQLite и каталога с медиа.
+
+Основные каталоги установленного сервера:
+
+| Назначение | Путь |
+|---|---|
+| Исполняемый файл и веб-интерфейс | `/opt/minivr-server/` |
+| Конфигурация | `/opt/minivr-server/config.json` |
+| SQLite, настройки синхронизации и резервные копии | `/var/lib/minivr/` |
+| Панорамы, тайлы, аудио и 3D-модели | `/srv/minivr/public/` |
+
+### Radxa ZERO 3E — Debian 12 Bookworm, ARM64
+
+Инструкция предназначена для **Radxa ZERO 3E на RK3566 с Debian 12 (aarch64)**. На плате можно собрать сервер непосредственно из исходников. Из-за ограниченного объёма оперативной памяти используйте одну задачу компиляции (`JOBS=1`).
+
+Установите зависимости:
+
+```bash
+sudo apt update
+sudo apt install -y \\
+  git build-essential cmake pkg-config \\
+  libcpp-httplib-dev libsqlite3-dev libssl-dev libcrypt-dev \\
+  nlohmann-json3-dev libboost-system-dev \\
+  python3 ca-certificates
+```
+
+Склонируйте проект и соберите сервер:
+
+```bash
+git clone https://github.com/asbcorp24/minivr.git
+cd ~/minivr/server-native
+JOBS=1 sh scripts/build.sh
+```
+
+Скрипт сначала обновит локальные веб-ресурсы из сайта, затем выполнит настройку CMake и сборку Release. Готовый исполняемый файл:
+
+```text
+server-native/build/minivr-server
+```
+
+#### Быстрый запуск из каталога исходников
+
+Для проверки сервера без установки systemd-службы:
+
+```bash
+cd ~/minivr/server-native
+mkdir -p data/voice public/uploads public/tiles
+cp config.windows.example.json config.local.json
+nano config.local.json
+./build/minivr-server config.local.json
+```
+
+В `config.local.json` используются относительные пути к базе, схеме, веб-интерфейсу и медиа; они отсчитываются от каталога самого файла конфигурации. Проверьте `group_id`: он должен указывать на существующую группу в импортированной базе. Сервер работает в открытом терминале; для остановки нажмите `Ctrl+C`.
+
+Проверка локального HTTP API:
+
+```bash
+curl http://127.0.0.1:8080/health
+```
+
+Ожидаемый ответ:
+
+```json
+{"ok":true,"server":"minivr-native"}
+```
+
+#### Установка как системной службы (автозапуск)
+
+Установщик `server-native/scripts/install.sh` предназначен только для Ubuntu 22.04/24.04. **На Debian 12 Radxa его запускать не нужно**: после сборки выполните ручное развёртывание ниже.
+
+Находясь в `~/minivr/server-native`, создайте системного пользователя и каталоги:
+
+```bash
+sudo useradd --system --home-dir /var/lib/minivr --shell /usr/sbin/nologin minivr
+sudo install -d -o root -g root -m 0755 \\
+  /opt/minivr-server /opt/minivr-server/web /opt/minivr-server/scripts
+sudo install -d -o minivr -g minivr -m 0750 \\
+  /var/lib/minivr /var/lib/minivr/voice /var/lib/minivr/backups
+sudo install -d -o minivr -g minivr -m 0755 \\
+  /srv/minivr/public/uploads /srv/minivr/public/tiles
+```
+
+Если пользователь `minivr` уже создан, повторную команду `useradd` выполнять не нужно.
+
+Установите исполняемый файл, схему, веб-интерфейс, синхронизацию и конфигурацию:
+
+```bash
+sudo install -m 0755 build/minivr-server /opt/minivr-server/minivr-server
+sudo install -m 0644 schema.sql /opt/minivr-server/schema.sql
+sudo cp -a web/. /opt/minivr-server/web/
+sudo install -m 0644 scripts/sync_site_apply_windows.py scripts/sync_site_windows.py \\
+  /opt/minivr-server/scripts/
+sudo install -m 0640 config.example.json /opt/minivr-server/config.json
+sudo chown -R root:root /opt/minivr-server
+sudo chown root:minivr /opt/minivr-server/config.json
+sudo chmod 0640 /opt/minivr-server/config.json
+sudo install -m 0644 systemd/minivr.service /etc/systemd/system/minivr.service
+```
+
+До запуска перенесите существующую базу в `/var/lib/minivr/minivr.sqlite`, а медиа — в `/srv/minivr/public/`. Проверьте `group_id` и остальные параметры `/opt/minivr-server/config.json`. Затем включите автозапуск:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now minivr
+sudo systemctl status minivr
+```
+
+Журнал службы:
+
+```bash
+sudo journalctl -u minivr -f
+```
+
+Проверка с самой платы и открытие с других устройств:
+
+```bash
+curl http://127.0.0.1:8080/health
+hostname -I
+```
+
+В браузере другого устройства откройте `http://IP_АДРЕС_RADXA:8080/`. Если на плате включён UFW, разрешите локальные подключения к портам:
+
+```bash
+sudo ufw allow 8080/tcp
+sudo ufw allow 8081/tcp
+```
+
+Для повторной сборки после обновления исходников:
+
+```bash
+cd ~/minivr
+git pull
+cd server-native
+JOBS=1 sh scripts/build.sh
+sudo install -m 0755 build/minivr-server /opt/minivr-server/minivr-server
+sudo systemctl restart minivr
+```
+
+При повторной установке веб-ресурсов также обновите `/opt/minivr-server/web/` из `server-native/web/`. База, настройки, резервные копии и медиаданные при обновлении исполняемого файла не удаляются.
+
+### Общие замечания
+
+- Не запускайте два экземпляра сервера одновременно с одной SQLite-базой.
+- Не заменяйте SQLite-файл во время работы сервера.
+- Для доступа с других устройств сервер должен слушать `0.0.0.0`; это значение уже задано в примерах конфигурации.
+- Не публикуйте порты `8080` и `8081` напрямую в интернет: нативный сервер рассчитан на доверенную локальную сеть.
+- Синхронизация контента выполняется в направлении **сайт → локальный сервер**. Инструкция по настройке токена и синхронизации: [server-native/SYNC.md](server-native/SYNC.md).
+
 ## Структура
 
 ```text
