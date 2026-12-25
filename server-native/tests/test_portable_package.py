@@ -30,7 +30,6 @@ start = (SERVER / "start_windows.bat").read_text(encoding="utf-8")
 assert '"%~dp0minivr-server.exe" "%~dp0config.json"' in start
 panel = (SERVER / "control-panel.ps1").read_text(encoding="utf-8")
 assert "param([string]$InstallDir = $PSScriptRoot)" in panel
-assert """-ArgumentList ('"' + $config + '"' )""" not in panel if False else True
 assert "-ArgumentList ('\"' + $config + '\"')" in panel
 launcher = (SERVER / "open-control-panel.bat").read_text(encoding="utf-8")
 assert 'set "INSTALL=%~dp0"' in launcher
