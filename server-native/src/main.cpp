@@ -190,7 +190,7 @@ class App{
   auto schema=fs::path(cfg.value("schema",std::string("schema.sql")));if(schema.is_relative())schema=appDir/schema;
   std::string command;
 #ifdef _WIN32
-  command="py -3 ";
+  command=(std::system("where py >nul 2>nul")==0?"py -3 ":"python ");
 #else
   command="python3 ";
 #endif
