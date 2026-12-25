@@ -41,6 +41,7 @@ jobs:
           node --check server-native/web/assets/student.js
           python server-native/tests/test_education_report.py
           python server-native/tests/test_site_sync_merge.py
+          python server-native/tests/test_portable_package.py
           python -m py_compile server-native/scripts/sync_site_windows.py server-native/scripts/sync_site_apply_windows.py
       - name: Configure
         run: cmake -S server-native -B server-native/build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -69,6 +70,7 @@ jobs:
           node --check server-native/web/assets/student.js
           python3 server-native/tests/test_education_report.py
           python3 server-native/tests/test_site_sync_merge.py
+          python3 server-native/tests/test_portable_package.py
           python3 -m py_compile server-native/scripts/sync_site_windows.py server-native/scripts/sync_site_apply_windows.py
       - name: Configure and build Linux server
         run: |
