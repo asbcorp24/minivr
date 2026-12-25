@@ -13,6 +13,8 @@ config = json.loads((SERVER / "config.example.json").read_text(encoding="utf-8")
 for version in ("22.04", "24.04"):
     assert version in installer, f"Ubuntu {version} is not declared supported"
 
+assert "x86_64|aarch64" in installer
+
 for package in ("libcpp-httplib-dev", "libsqlite3-dev", "libssl-dev",
                 "libcrypt-dev", "nlohmann-json3-dev", "libboost-system-dev",
                 "python3", "ca-certificates"):
