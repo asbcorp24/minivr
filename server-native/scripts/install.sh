@@ -89,6 +89,34 @@ fi
 chown root:minivr "$APP_DIR/config.json"
 chmod 0640 "$APP_DIR/config.json"
 
+# Migrate only known legacy defaults; keep custom database/media locations.
+python3 - "$APP_DIR/config.json" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+cfg = json.loads(p.read_text(encoding="utf-8-sig"))
+defaults = {
+    "database": "/var/lib/minivr/minivr.sqlite",
+    "schema": "/opt/minivr-server/schema.sql",
+    "media_root": "/srv/minivr/public",
+    "voice_dir": "/var/lib/minivr/voice",
+    "web_index": "/opt/minivr-server/web/index.html",
+}
+for key, value in defaults.items():
+    if key not in cfg or not cfg[key]:
+        cfg[key] = value
+legacy = {
+    "schema": {"schema.sql", "web/index.html", "/etc/minivr/schema.sql", "/etc/minivr/web/index.html"},
+    "media_root": {"public", "/etc/minivr/public"},
+    "voice_dir": {"voice", "data/voice", "/etc/minivr/voice"},
+    "web_index": {"index.html", "web/index.html", "/etc/minivr/index.html", "/etc/minivr/web/index.html"},
+    "database": {"data/minivr.sqlite", "minivr.sqlite", "/etc/minivr/minivr.sqlite"},
+}
+for key, values in legacy.items():
+    if str(cfg.get(key, "")) in values:
+        cfg[key] = defaults[key]
+p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
+
 # Create the first local teacher during a fresh installation. Existing accounts
 # are never overwritten and upgrades do not ask for credentials again.
 echo "[3.5/5] Проверка учётной записи преподавателя..."
@@ -124,34 +152,6 @@ else:
     encoded = "pbkdf2_sha256$310000$" + salt.hex() + "$" + derived.hex()
     subprocess.run([server, "--bootstrap-teacher", config, username, display_name, encoded, group_name], check=True)
     del password, confirm, raw, derived, encoded
-
-# Migrate only known legacy defaults; keep custom database/media locations.
-python3 - "$APP_DIR/config.json" <<'PY'
-import json, pathlib, sys
-p = pathlib.Path(sys.argv[1])
-cfg = json.loads(p.read_text(encoding="utf-8-sig"))
-defaults = {
-    "database": "/var/lib/minivr/minivr.sqlite",
-    "schema": "/opt/minivr-server/schema.sql",
-    "media_root": "/srv/minivr/public",
-    "voice_dir": "/var/lib/minivr/voice",
-    "web_index": "/opt/minivr-server/web/index.html",
-}
-for key, value in defaults.items():
-    if key not in cfg or not cfg[key]:
-        cfg[key] = value
-legacy = {
-    "schema": {"schema.sql", "web/index.html", "/etc/minivr/schema.sql", "/etc/minivr/web/index.html"},
-    "media_root": {"public", "/etc/minivr/public"},
-    "voice_dir": {"voice", "data/voice", "/etc/minivr/voice"},
-    "web_index": {"index.html", "web/index.html", "/etc/minivr/index.html", "/etc/minivr/web/index.html"},
-    "database": {"data/minivr.sqlite", "minivr.sqlite", "/etc/minivr/minivr.sqlite"},
-}
-for key, values in legacy.items():
-    if str(cfg.get(key, "")) in values:
-        cfg[key] = defaults[key]
-p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-PY
 
 # Atomic media replacement needs write access to directories, not ownership
 # of every potentially large panorama file.
