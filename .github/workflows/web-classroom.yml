@@ -44,3 +44,4 @@ jobs:
           node --input-type=module --check < public/assets/viewer.js
           node --input-type=module --check < public/assets/education-player.js
           node --input-type=module --check < public/assets/education-stereo.js
+          node tests/hotspot-navigation.mjs
