@@ -472,7 +472,13 @@ sudo chmod 0640 /opt/minivr-server/config.json
 sudo install -m 0644 systemd/minivr.service /etc/systemd/system/minivr.service
 ```
 
-До запуска перенесите существующую базу в `/var/lib/minivr/minivr.sqlite`, а медиа — в `/srv/minivr/public/`. Проверьте `group_id` и остальные параметры `/opt/minivr-server/config.json`. Затем включите автозапуск:
+До запуска перенесите существующую базу в `/var/lib/minivr/minivr.sqlite`, а медиа — в `/srv/minivr/public/`. После копирования назначьте владельца файлов служебному пользователю (это важно для записи SQLite и синхронизации):
+
+```bash
+sudo chown -R minivr:minivr /var/lib/minivr /srv/minivr/public
+```
+
+Проверьте `group_id` и остальные параметры `/opt/minivr-server/config.json`. Затем включите автозапуск:
 
 ```bash
 sudo systemctl daemon-reload
@@ -508,6 +514,7 @@ git pull
 cd server-native
 JOBS=1 sh scripts/build.sh
 sudo install -m 0755 build/minivr-server /opt/minivr-server/minivr-server
+sudo cp -a web/. /opt/minivr-server/web/
 sudo systemctl restart minivr
 ```
 
