@@ -1,5 +1,19 @@
 # MiniVR LAN synchronization
 
+## First installation and teacher account
+
+Both native installers create the initial local teacher account as part of setup:
+
+- Ubuntu: `sudo sh server-native/scripts/install.sh` asks for the teacher login, full name, password and the initial group name.
+- Windows: run `setup_windows.ps1`; it asks for the same details and hides password input.
+
+The password is confirmed and stored as a salted PBKDF2-HMAC-SHA256 hash. The installer creates the teacher's first teaching group using `group_id` from the server configuration (default: 1). It never writes the plain-text password to the configuration.
+
+On an upgrade, the installer detects an existing teacher and leaves all local accounts and groups untouched. To add more teachers later, use the normal local account-management workflow; the bootstrap prompt is only for the first local teacher.
+
+After installation, open `/classroom` on the local server and sign in with the credentials just created. The local catalogue starts empty by design: create a website sync token at `/admin/native-sync.php` on the main website, then use **⇅ С сайта** in the local classroom to download the published catalogue and media. Website synchronization is one-way and preserves local teachers, students, groups and lesson data.
+
+
 Deploy the new PHP endpoint on the main website first. Open `/admin/native-sync.php` as an administrator, create a named token, select its lifetime and copy it once. Only token hashes are stored outside the public directory. Tokens can be revoked individually. The PHP worker needs write access to `data`. The legacy SSH setup below remains optional. On that website (not Radxa), from the repository root run:
 
     umask 077
@@ -56,7 +70,7 @@ The installer installs the compiler and libraries, synchronizes the website view
 - Panorama originals, tiles, audio, music and 3D files: `/srv/minivr/public`
 - systemd unit: `minivr.service`
 
-Before starting for the first time, copy an existing local SQLite database to `/var/lib/minivr/minivr.sqlite` if one is available, and copy any existing media to `/srv/minivr/public`. Review `group_id`, `port` and other settings in the config file. Then run:
+During installation, the installer asks for the first teacher's login, full name, password and the initial group name. It creates the local SQLite database, teacher account and group automatically. If you are migrating an existing local installation, place its database and media in the target directories before running the installer; an existing teacher account is detected and preserved. Review `group_id`, `port` and other settings in the config file. Then run:
 
 ```bash
 sudo systemctl start minivr

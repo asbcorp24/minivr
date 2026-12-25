@@ -54,6 +54,52 @@ if (-not (Test-Path $configPath)) {
   }
   if ($changed) { $config | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 $configPath }
 }
+# On a fresh installation, create the first teacher and their default group.
+# The native server checks for an existing teacher, so upgrades never reset accounts.
+$teacherState = & $exeSource --has-teacher $configPath
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось проверить локальную базу MiniVR.' }
+if (($teacherState | Select-Object -Last 1).Trim() -ne 'yes') {
+  Write-Host ''
+  Write-Host 'Первоначальная настройка локального преподавателя'
+  do { $teacherLogin = (Read-Host 'Логин преподавателя').Trim() } until ($teacherLogin -match '^[A-Za-z0-9_.-]{3,64}$')
+  $teacherName = (Read-Host 'ФИО преподавателя').Trim()
+  if ([string]::IsNullOrWhiteSpace($teacherName) -or [Text.Encoding]::UTF8.GetByteCount($teacherName) -gt 400) { throw 'Укажите ФИО преподавателя (не более 400 байт).' }
+  $groupName = (Read-Host 'Название группы [Основная группа]').Trim()
+  if ([string]::IsNullOrWhiteSpace($groupName)) { $groupName = 'Основная группа' }
+
+  $securePassword = Read-Host 'Пароль преподавателя (не менее 10 символов)' -AsSecureString
+  $secureConfirm = Read-Host 'Повторите пароль' -AsSecureString
+  $ptr1 = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
+  $ptr2 = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureConfirm)
+  try {
+    $plainPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr1)
+    $confirmPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr2)
+  } finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr1)
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr2)
+  }
+  $passwordBytes = [Text.Encoding]::UTF8.GetBytes($plainPassword)
+  if ($plainPassword -cne $confirmPassword) { throw 'Пароли не совпадают.' }
+  if ($passwordBytes.Length -lt 10 -or $passwordBytes.Length -gt 72) { throw 'Пароль должен занимать от 10 до 72 байт в UTF-8.' }
+
+  $salt = New-Object byte[] 16
+  $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+  try { $rng.GetBytes($salt) } finally { $rng.Dispose() }
+  $derive = [Security.Cryptography.Rfc2898DeriveBytes]::new(
+    $passwordBytes, $salt, 310000, [Security.Cryptography.HashAlgorithmName]::SHA256
+  )
+  try { $derived = $derive.GetBytes(32) } finally { $derive.Dispose() }
+  $saltHex = [BitConverter]::ToString($salt).Replace('-', '').ToLowerInvariant()
+  $derivedHex = [BitConverter]::ToString($derived).Replace('-', '').ToLowerInvariant()
+  $passwordHash = [string]::Concat('pbkdf2_sha256$', '310000', '$', $saltHex, '$', $derivedHex)
+  & $exeSource --bootstrap-teacher $configPath $teacherLogin $teacherName $passwordHash $groupName
+  if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать локальную учётную запись преподавателя.' }
+  Write-Host "Создан преподаватель: $teacherLogin"
+  Remove-Variable plainPassword, confirmPassword, passwordBytes, derived, passwordHash -ErrorAction SilentlyContinue
+} else {
+  Write-Host 'Локальный преподаватель уже существует — учётные записи сохранены.'
+}
+
 if ($OpenFirewall) {
   foreach ($port in @(8080,8081)) {
     $rule = "MiniVR Server TCP $port"
@@ -69,7 +115,7 @@ if ($AddStartupTask) {
   Register-ScheduledTask -TaskName 'MiniVR Server' -Action $action -Trigger $trigger -Description 'Start MiniVR LAN server at user logon' -Force | Out-Null
 }
 Write-Host "MiniVR server files prepared in: $InstallDir"
-Write-Host "Edit config.json, place the site database in data\minivr.sqlite and media in public\uploads and public\tiles."
+Write-Host "Первый преподаватель и группа созданы. После запуска войдите на /classroom и синхронизируйте каталог кнопкой «С сайта»."
 if (-not (Get-Command py.exe -ErrorAction SilentlyContinue) -and -not (Get-Command python.exe -ErrorAction SilentlyContinue)) { Write-Warning 'Python 3 is not installed. The server will run, but website synchronization needs Python 3.10+.' }
 Write-Host 'All server data and synchronization settings are stored inside this installation folder.'
 Write-Host 'Run start_windows.bat to start the server. This launcher runs in the logged-in user session; it is not a Windows service.'
