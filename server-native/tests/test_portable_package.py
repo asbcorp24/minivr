@@ -41,7 +41,7 @@ assert "CONTENT_TABLES" in sync_worker and "'users'" not in sync_worker.split("C
 
 endpoint = (ROOT / "public" / "api" / "native-sync.php").read_text(encoding="utf-8")
 assert "$_SERVER['REQUEST_METHOD']??'')!=='GET'" in endpoint
-assert "site → local MiniVR" in (SERVER / "SYNC.md").read_text(encoding="utf-8")
+assert "vr.specdpo.ru → local MiniVR" in (SERVER / "SYNC.md").read_text(encoding="utf-8")
 assert "на сайт ничего не отправляется" in (SERVER / "web" / "classroom.html").read_text(encoding="utf-8")
 
 print("portable server package and one-way sync checks OK")
