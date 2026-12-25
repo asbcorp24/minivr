@@ -21,7 +21,7 @@ import {requestGyroSample,validGyroSample,GYRO_SAMPLE_TIMEOUT_MS} from '/assets/
 import {canTranslateDepthCamera,depthOffsetInWorld} from '/assets/depth-motion.js';
 import {shouldSwitchSceneInPlace} from '/assets/tour-navigation.js';
 import {viewerTargetWithEmbed} from '/assets/embed-navigation.js';
-import {resolveSceneHotspotTarget} from '/assets/hotspot-navigation.js';
+import {resolveSceneHotspotTarget} from '/assets/hotspot-navigation.mjs';
 import {tourScenePoint,tourMapEmbedUrl,tourMapExternalUrl} from '/assets/tour-geo-map.js';
 import {cameraFrames,sampleCamera} from '/assets/camera-track.js';
 import {createTourAudioGuide,isTourAudioUrl} from '/assets/tour-audio-guide.js';
