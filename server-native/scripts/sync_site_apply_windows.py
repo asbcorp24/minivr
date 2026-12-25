@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Incrementally sync website content into the active MiniVR Windows database.
+"""Incrementally sync website content into the active MiniVR Windows or Linux database.
 
 The local classroom users/groups and lesson state are deliberately not replaced.
 Website media is downloaded into the configured public directory; catalog rows are
