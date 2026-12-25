@@ -1696,6 +1696,8 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.yaw = 0f; renderer.pitch = 0f
         renderer.motionX = 0f; renderer.motionY = 0f
         baseline = null
+        latestGyro = null
+        baselineView = Pair(0f, 0f)
     }
 
     private fun qualityLabel()=arrayOf("Низкое","Среднее","Высокое")[renderer.quality.coerceIn(0,2)]
@@ -1894,6 +1896,10 @@ class MainActivity : Activity(), SensorEventListener {
         val a=dm.widthPixels/xdpi*25.4f;val b=dm.heightPixels/ydpi*25.4f
         renderer.screenWidthMm=maxOf(a,b);renderer.screenHeightMm=minOf(a,b)
         renderer.cardboard = active
+        // Enter Cardboard with the camera looking straight ahead. The next
+        // sensor sample becomes the new gyro baseline, so the current phone
+        // orientation is treated as the user's forward direction.
+        if(active) resetView()
         if(groupId!=0){
             val waiting=lessonState?.optString("status") !in listOf("running","paused") || !rotationReady || classroomLoading
             renderer.classroomWaiting=waiting
