@@ -520,6 +520,75 @@ sudo systemctl restart minivr
 
 При повторной установке веб-ресурсов также обновите `/opt/minivr-server/web/` из `server-native/web/`. База, настройки, резервные копии и медиаданные при обновлении исполняемого файла не удаляются.
 
+### Если порты 8080 или 8081 уже заняты
+
+Порты можно проверить **до запуска**. Если порт занят другим приложением, MiniVR не сможет открыть на нём HTTP- или WebSocket-сервер.
+
+**Ubuntu / Debian / Radxa:**
+
+```bash
+sudo ss -ltnp | grep -E ':(8080|8081)\b' || true
+```
+
+**Windows PowerShell:**
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 8080,8081 -ErrorAction SilentlyContinue |
+  Select-Object LocalAddress,LocalPort,OwningProcess
+```
+
+Чтобы узнать, какому приложению принадлежит PID в Windows:
+
+```powershell
+Get-Process -Id <PID>
+```
+
+Не завершайте найденный процесс, пока не выясните, что это за служба. Если порт нужен другому приложению, проще назначить MiniVR свободные порты.
+
+Откройте файл конфигурации MiniVR и измените номера независимо друг от друга. Например, если свободны 8090 и 8091:
+
+```json
+{
+  "bind": "0.0.0.0",
+  "port": 8090,
+  "ws_port": 8091
+}
+```
+
+Это только фрагмент: остальные параметры текущего `config.json` (пути к базе, схеме, медиа и веб-интерфейсу, `group_id` и другие настройки) нужно сохранить.
+
+Где находится конфигурация:
+
+- **Windows после установки:** `%ProgramData%\MiniVR Server\config.json`. При пробном запуске из исходников — `server-native/config.local.json`.
+- **Ubuntu:** `/opt/minivr-server/config.json`.
+- **Radxa:** `/opt/minivr-server/config.json` после ручной установки или `server-native/config.local.json` при пробном запуске.
+
+После изменения конфигурации перезапустите сервер:
+
+```bash
+# Ubuntu / Radxa, если сервер установлен как systemd-служба
+sudo systemctl restart minivr
+sudo systemctl status minivr
+```
+
+При пробном запуске остановите процесс сочетанием `Ctrl+C` и запустите его снова. В Windows остановите сервер в его консоли и повторно запустите `start_windows.bat`.
+
+Если используется брандмауэр, разрешите новые TCP-порты. Например, для Windows PowerShell от имени администратора:
+
+```powershell
+New-NetFirewallRule -DisplayName "MiniVR HTTP 8090" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8090 -Profile Private
+New-NetFirewallRule -DisplayName "MiniVR WebSocket 8091" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8091 -Profile Private
+```
+
+На Ubuntu / Radxa с UFW:
+
+```bash
+sudo ufw allow 8090/tcp
+sudo ufw allow 8091/tcp
+```
+
+После этого открывайте веб-интерфейс по новому HTTP-порту, например `http://IP_АДРЕС_СЕРВЕРА:8090/`. WebSocket использует отдельный порт из `ws_port`.
+
 ### Общие замечания
 
 - Не запускайте два экземпляра сервера одновременно с одной SQLite-базой.
