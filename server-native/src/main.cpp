@@ -225,7 +225,7 @@ class App{
  }
 
 public:
- explicit App(J conf):db(conf.at("database").get<std::string>()),cfg(std::move(conf)),root(fs::canonical(cfg.at("media_root").get<std::string>())),voiceDir(cfg.value("voice_dir",std::string("voice"))),appDir(fs::current_path()){auto dbPath=fs::path(cfg.at("database").get<std::string>());if(dbPath.is_relative())dbPath=appDir/dbPath;syncDataDir=dbPath.parent_path();syncConfig=syncDataDir/"site-sync.json";syncLog=syncDataDir/"site-sync.log";db.exec(read(cfg.value("schema",std::string("schema.sql"))));auto columns=db.query("PRAGMA table_info(tours)");bool hasCategory=false;for(const auto&column:columns)if(str(column.value("name",J()))=="category_id")hasCategory=true;if(!hasCategory)db.exec("ALTER TABLE tours ADD COLUMN category_id INTEGER DEFAULT NULL");db.exec("CREATE INDEX IF NOT EXISTS native_tour_category ON tours(category_id,published)");
+ explicit App(J conf):db(conf.at("database").get<std::string>()),cfg(std::move(conf)),root(fs::canonical(cfg.at("media_root").get<std::string>())),voiceDir(cfg.value("voice_dir",std::string("data/voice"))),appDir(cfg.value("_app_dir",fs::current_path().string())){auto dbPath=fs::path(cfg.at("database").get<std::string>());if(dbPath.is_relative())dbPath=appDir/dbPath;syncDataDir=dbPath.parent_path();syncConfig=syncDataDir/"site-sync.json";syncLog=syncDataDir/"site-sync.log";db.exec(read(cfg.value("schema",std::string("schema.sql"))));auto columns=db.query("PRAGMA table_info(tours)");bool hasCategory=false;for(const auto&column:columns)if(str(column.value("name",J()))=="category_id")hasCategory=true;if(!hasCategory)db.exec("ALTER TABLE tours ADD COLUMN category_id INTEGER DEFAULT NULL");db.exec("CREATE INDEX IF NOT EXISTS native_tour_category ON tours(category_id,published)");
   db.exec("CREATE TABLE IF NOT EXISTS edu_items(id INTEGER PRIMARY KEY AUTOINCREMENT,tour_id INTEGER NOT NULL,scene_id INTEGER NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL)");
   db.exec("CREATE TABLE IF NOT EXISTS edu_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,item_id INTEGER NOT NULL,student_id INTEGER NOT NULL,group_id INTEGER NOT NULL,tour_id INTEGER NOT NULL,lesson TEXT NOT NULL,correct INTEGER NOT NULL,points INTEGER NOT NULL,created_at INTEGER NOT NULL)");
   db.exec("CREATE TABLE IF NOT EXISTS edu_gaze(group_id INTEGER NOT NULL,student_id INTEGER NOT NULL,lesson TEXT NOT NULL,scene_id INTEGER NOT NULL,yaw REAL NOT NULL,pitch REAL NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(group_id,student_id))");
@@ -289,4 +289,29 @@ public:
   server.Get("/health",[](const auto&,auto&r){reply(r,{{"ok",true},{"server","minivr-native"}});});
  }
 };
-int main(int argc,char**argv){try{if(argc!=2){std::cerr<<"Usage: minivr-server config.json\n";return 2;}auto cfg=J::parse(read(argv[1]));App app(cfg);httplib::Server server;server.new_task_queue=[n=std::clamp(cfg.value("threads",8),2,32)]{return new httplib::ThreadPool(n);};server.set_payload_max_length(1048576);server.set_read_timeout(10,0);server.set_write_timeout(30,0);app.setup(server);int wsPort=cfg.value("ws_port",8081);std::unique_ptr<live::Server> liveServer;if(wsPort>0&&wsPort<=65535)liveServer=std::make_unique<live::Server>(cfg.value("bind",std::string("127.0.0.1")),wsPort,[&app](auto ip,auto target,auto cookie){return app.liveSnapshot(ip,target,cookie);});std::cerr<<"[START] cwd="<<fs::current_path().string()<<std::endl;std::cerr<<"[START] media_root="<<fs::canonical(cfg.at("media_root").get<std::string>()).string()<<std::endl;for(const auto&name:{"uploads","tiles"}){auto p=fs::path(cfg.at("media_root").get<std::string>())/name;std::cerr<<"[START] "<<name<<" exists="<<fs::is_directory(p)<<" path="<<fs::absolute(p).string()<<std::endl;}std::cout<<"MiniVR native server listening\n";return server.listen(cfg.value("bind",std::string("127.0.0.1")),cfg.value("port",8080))?0:1;}catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char**argv){try{
+ if(argc!=2){std::cerr<<"Usage: minivr-server config.json\n";return 2;}
+ const fs::path configFile=fs::absolute(fs::path(argv[1])).lexically_normal();
+ const fs::path base=configFile.parent_path();
+ auto cfg=J::parse(read(configFile));
+ check(cfg.is_object(),"Configuration must be a JSON object");
+ const std::pair<const char*,const char*> defaults[]={{"database","data/minivr.sqlite"},{"schema","schema.sql"},{"media_root","public"},{"voice_dir","data/voice"},{"web_index","web/index.html"}};
+ for(const auto&entry:defaults)if(!cfg.contains(entry.first)||!cfg[entry.first].is_string()||str(cfg[entry.first]).empty())cfg[entry.first]=entry.second;
+ for(const auto&entry:defaults){fs::path p=cfg.at(entry.first).get<std::string>();if(p.is_relative())p=base/p;cfg[entry.first]=fs::absolute(p).lexically_normal().string();}
+ cfg["_app_dir"]=base.string();
+ fs::create_directories(fs::path(cfg.at("database").get<std::string>()).parent_path());
+ const fs::path mediaRoot=cfg.at("media_root").get<std::string>();
+ fs::create_directories(mediaRoot/"uploads");fs::create_directories(mediaRoot/"tiles");
+ fs::create_directories(cfg.at("voice_dir").get<std::string>());
+ App app(cfg);httplib::Server server;
+ server.new_task_queue=[n=std::clamp(cfg.value("threads",8),2,32)]{return new httplib::ThreadPool(n);};
+ server.set_payload_max_length(1048576);server.set_read_timeout(10,0);server.set_write_timeout(30,0);app.setup(server);
+ int wsPort=cfg.value("ws_port",8081);std::unique_ptr<live::Server> liveServer;
+ if(wsPort>0&&wsPort<=65535)liveServer=std::make_unique<live::Server>(cfg.value("bind",std::string("127.0.0.1")),wsPort,[&app](auto ip,auto target,auto cookie){return app.liveSnapshot(ip,target,cookie);});
+ std::cerr<<"[START] config="<<configFile.string()<<std::endl;
+ std::cerr<<"[START] data_root="<<base.string()<<std::endl;
+ std::cerr<<"[START] media_root="<<fs::canonical(mediaRoot).string()<<std::endl;
+ for(const auto&name:{"uploads","tiles"}){auto p=mediaRoot/name;std::cerr<<"[START] "<<name<<" exists="<<fs::is_directory(p)<<" path="<<fs::absolute(p).string()<<std::endl;}
+ std::cout<<"MiniVR native server listening\n";
+ return server.listen(cfg.value("bind",std::string("127.0.0.1")),cfg.value("port",8080))?0:1;
+ }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
