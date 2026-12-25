@@ -115,7 +115,7 @@ if ($AddStartupTask) {
   Register-ScheduledTask -TaskName 'MiniVR Server' -Action $action -Trigger $trigger -Description 'Start MiniVR LAN server at user logon' -Force | Out-Null
 }
 Write-Host "MiniVR server files prepared in: $InstallDir"
-Write-Host "Edit config.json, place the site database in data\minivr.sqlite and media in public\uploads and public\tiles."
+Write-Host "Первый преподаватель и группа созданы. После запуска войдите на /classroom и синхронизируйте каталог кнопкой «С сайта»."
 if (-not (Get-Command py.exe -ErrorAction SilentlyContinue) -and -not (Get-Command python.exe -ErrorAction SilentlyContinue)) { Write-Warning 'Python 3 is not installed. The server will run, but website synchronization needs Python 3.10+.' }
 Write-Host 'All server data and synchronization settings are stored inside this installation folder.'
 Write-Host 'Run start_windows.bat to start the server. This launcher runs in the logged-in user session; it is not a Windows service.'
