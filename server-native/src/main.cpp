@@ -347,7 +347,7 @@ int main(int argc,char**argv){try{
  fs::create_directories(mediaRoot/"uploads");fs::create_directories(mediaRoot/"tiles");
  fs::create_directories(cfg.at("voice_dir").get<std::string>());
  App app(cfg);
- if(checkTeacher){std::cout<<(app.hasTeacher()?"yes":"no")<<"\\n";return 0;}
+ if(checkTeacher){std::cout<<(app.hasTeacher()?"yes":"no")<<"\n";return 0;}
  if(bootstrap){app.bootstrapTeacher(argv[3],argv[4],argv[5],argv[6]);return 0;}
  httplib::Server server;
  server.new_task_queue=[n=std::clamp(cfg.value("threads",8),2,32)]{return new httplib::ThreadPool(n);};
