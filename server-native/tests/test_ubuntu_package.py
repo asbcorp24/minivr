@@ -20,7 +20,7 @@ for package in ("libcpp-httplib-dev", "libsqlite3-dev", "libssl-dev",
 
 for required in ("web/*.html", "web/assets", "web/native",
                  "sync_site_apply_windows.py", "sync_site_windows.py",
-                 "/opt/minivr-server/config.json"):
+                 "APP_DIR=/opt/minivr-server", '"$APP_DIR/config.json"'):
     assert required in installer, f"Ubuntu package omits {required}"
 
 for key, value in {
