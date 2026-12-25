@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Incrementally sync website content into the active MiniVR Windows database.
+"""Incrementally sync website content into the active MiniVR Windows or Linux database.
 
 The local classroom users/groups and lesson state are deliberately not replaced.
 Website media is downloaded into the configured public directory; catalog rows are
@@ -244,7 +244,10 @@ def main():
         media_root = root / media_root
     if not database.is_file():
         raise FileNotFoundError("Локальная база не найдена: " + str(database))
-    lock_path = root / "data" / "site-sync.lock"
+    # Keep lock and backups beside the active database. This works for both
+    # portable Windows folders and system-wide Linux installs.
+    data_dir = database.parent
+    lock_path = data_dir / "site-sync.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as lock:
         if sys.platform == "win32":
@@ -271,7 +274,7 @@ def main():
             log("Загрузка изменённых изображений, тайлов и аудиофайлов...")
             transport.media(site, token, media_root, a.delay)
             log("Слияние данных с локальной базой (локальные пользователи и группы сохраняются)...")
-            counts, backup = merge_snapshot(database, snapshot, root / "data" / "backups")
+            counts, backup = merge_snapshot(database, snapshot, data_dir / "backups")
             log("Готово. Обновлены таблицы: " + ", ".join(k + "=" + str(v) for k,v in counts.items()))
             log("Локальная база проверена. Резервная копия: " + str(backup))
         finally:

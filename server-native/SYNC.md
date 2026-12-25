@@ -38,6 +38,36 @@ PHP must have ZipArchive (php-zip). Each tile directory is exported as one ZIP_S
 
 Install Python 3.10 or newer. Run `server-native/scripts/sync_windows.bat` or `py -3 server-native/scripts/sync_site_windows.py --output D:\\MiniVR-backup --delay 20`. Enter the same private sync token. No SSH, MySQL connection, administrator permissions or external Python libraries are required. One archive at a time, 20-second pause after each successful download and before retries; unchanged bundles are skipped immediately. The SQLite snapshot is published only after all archives finish. Previous completed media are reused on restart. Output: `minivr.sqlite`, `public/uploads`, `public/tiles`. Transfer these to Radxa with its service stopped; do not overwrite an active database. The exported DB includes user password hashes; store the folder privately. No PHP source files are exported.
 
-## Linux launcher
+## Ubuntu native server
 
-After updating the installed server configuration/schema, run `sh server-native/scripts/sync_linux.sh` from the repository root. It requests sudo and initializes the sync token if missing. By default it downloads a snapshot without replacing the live database. Run `sh server-native/scripts/sync_linux.sh --apply` to replace the live database after backup (local users/groups are replaced). Linux defaults now download one archive at a time with 20 seconds cooldown after the database and each downloaded archive. Unchanged archives do not trigger cooldown. `--delay 30` overrides the default; `--jobs` above 1 makes cooldown apply per batch instead. To update the installed command without rebuilding C++, run `sudo install -m 0755 server-native/scripts/sync_site.py /usr/local/bin/minivr-sync`.
+Supported installation targets: Ubuntu 22.04 LTS and Ubuntu 24.04 LTS on x86-64, plus Ubuntu 24.04 LTS on ARM64. The ARM64 build is included in CI for boards such as Radxa.
+
+From a full MiniVR repository checkout, install the server with:
+
+```bash
+sudo sh server-native/scripts/install.sh
+```
+
+The installer installs the compiler and libraries, synchronizes the website viewer assets, builds the native C++ server, and deploys the complete runtime:
+
+- Application and read-only web runtime: `/opt/minivr-server`
+- Configuration: `/opt/minivr-server/config.json`
+- SQLite database, sync token, logs and backups: `/var/lib/minivr`
+- Panorama originals, tiles, audio, music and 3D files: `/srv/minivr/public`
+- systemd unit: `minivr.service`
+
+Before starting for the first time, copy an existing local SQLite database to `/var/lib/minivr/minivr.sqlite` if one is available, and copy any existing media to `/srv/minivr/public`. Review `group_id`, `port` and other settings in the config file. Then run:
+
+```bash
+sudo systemctl start minivr
+sudo systemctl status minivr
+sudo journalctl -u minivr -f
+```
+
+Open `http://<Ubuntu-LAN-IP>:8080/` from a device on the same LAN. The service runs as the unprivileged `minivr` user. systemd permits writes only to the database/voice directory and the public media directory.
+
+For content updates, a teacher signs into the local classroom and uses **⇅ С сайта**. The website is the only source of published content. The local server downloads catalog changes and media over HTTPS. This merge preserves local users, teachers, students, groups, lesson state, test attempts and local-only catalog entries; nothing is uploaded to the website. The sync token is stored in `/var/lib/minivr/site-sync.json`, and database backups are stored in `/var/lib/minivr/backups`.
+
+The Ubuntu installer places both required Python sync modules in `/opt/minivr-server/scripts`. Python uses only the standard library at runtime; the C++ server itself does not depend on Python except when the teacher starts website synchronization.
+
+The older `scripts/sync_linux.sh` / `scripts/sync_site.py` flow is a legacy full-snapshot importer. Do not use its `--apply` mode for normal classroom updates: it replaces local users and groups. Use the teacher's **⇅ С сайта** action for the one-way merge that preserves local classroom data.
