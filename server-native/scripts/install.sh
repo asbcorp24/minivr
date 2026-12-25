@@ -24,6 +24,11 @@ case "${VERSION_ID:-}" in
     *) echo "Поддерживаются Ubuntu 22.04 LTS и 24.04 LTS. Обнаружена версия: ${VERSION_ID:-unknown}" >&2; exit 1 ;;
 esac
 
+case "$(uname -m)" in
+    x86_64|aarch64) ;;
+    *) echo "Поддерживаются архитектуры x86_64 и aarch64. Обнаружена: $(uname -m)" >&2; exit 1 ;;
+esac
+
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y software-properties-common
