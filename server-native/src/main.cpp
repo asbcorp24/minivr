@@ -617,7 +617,10 @@ int main(int argc,char**argv){try{
  const fs::path mediaRoot=cfg.at("media_root").get<std::string>();
  fs::create_directories(mediaRoot/"uploads");fs::create_directories(mediaRoot/"tiles");
  fs::create_directories(cfg.at("voice_dir").get<std::string>());
- App app(cfg);httplib::Server server;
+ App app(cfg);
+ if(checkTeacher){std::cout<<(app.hasTeacher()?"yes":"no")<<"\\n";return 0;}
+ if(bootstrap){app.bootstrapTeacher(argv[3],argv[4],argv[5],argv[6]);return 0;}
+ httplib::Server server;
  server.new_task_queue=[n=std::clamp(cfg.value("threads",8),2,32)]{return new httplib::ThreadPool(n);};
  server.set_payload_max_length(1048576);server.set_read_timeout(10,0);server.set_write_timeout(30,0);app.setup(server);
  int wsPort=cfg.value("ws_port",8081);std::unique_ptr<live::Server> liveServer;
