@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resolveSceneHotspotTarget } from '../public/assets/hotspot-navigation.js';
+import { resolveSceneHotspotTarget } from '../public/assets/hotspot-navigation.mjs';
 
 const scenes = [
   { id: 41, panorama_id: 82 },
