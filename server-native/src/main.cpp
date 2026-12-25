@@ -268,14 +268,14 @@ public:
   check(!groupName.empty()&&groupName.size()<=200,"Некорректное название группы");
   check(std::regex_match(passwordHash,std::regex("pbkdf2_sha256\\$[0-9]{6,7}\\$[a-f0-9]{32}\\$[a-f0-9]{64}")),"Некорректный хеш пароля");
   DB::Tx tx(db);
-  if(hasTeacher()){tx.commit();std::cout<<"Преподаватель уже существует; существующие учётные записи сохранены.\\n";return;}
+  if(hasTeacher()){tx.commit();std::cout<<"Преподаватель уже существует; существующие учётные записи сохранены.\n";return;}
   check(db.one("SELECT id FROM users WHERE username=? COLLATE NOCASE",{username}).is_null(),"Такой логин уже существует");
   I groupId=cfg.value("group_id",1LL);if(groupId<1)groupId=1;
   check(db.one("SELECT id FROM teaching_groups WHERE id=?",{groupId}).is_null(),"Группа с ID из group_id уже существует. Измените group_id в config.json и повторите.");
   db.query("INSERT INTO users(username,display_name,password_hash,role,active) VALUES(?,?,?,'teacher',1)",{username,displayName,passwordHash});
   I teacherId=integer(db.one("SELECT id FROM users WHERE username=? COLLATE NOCASE",{username})["id"]);
   db.query("INSERT INTO teaching_groups(id,owner_id,name) VALUES(?,?,?)",{groupId,teacherId,groupName});
-  tx.commit();std::cout<<"Создан преподаватель "<<username<<" и группа "<<groupName<<" (ID "<<groupId<<").\\n";
+  tx.commit();std::cout<<"Создан преподаватель "<<username<<" и группа "<<groupName<<" (ID "<<groupId<<").\n";
  }
  ~App(){if(syncThread.joinable())syncThread.join();}
  std::string liveSnapshot(std::string ip,std::string target,std::string cookieHeader){
@@ -333,7 +333,7 @@ public:
 int main(int argc,char**argv){try{
  const bool bootstrap=argc==7&&std::string(argv[1])=="--bootstrap-teacher";
  const bool checkTeacher=argc==3&&std::string(argv[1])=="--has-teacher";
- if(!bootstrap&&!checkTeacher&&argc!=2){std::cerr<<"Usage: minivr-server config.json | --has-teacher config.json | --bootstrap-teacher config.json username display_name password_hash group_name\\n";return 2;}
+ if(!bootstrap&&!checkTeacher&&argc!=2){std::cerr<<"Usage: minivr-server config.json | --has-teacher config.json | --bootstrap-teacher config.json username display_name password_hash group_name\n";return 2;}
  const fs::path configFile=fs::absolute(fs::path(argv[bootstrap||checkTeacher?2:1])).lexically_normal();
  const fs::path base=configFile.parent_path();
  auto cfg=J::parse(read(configFile));
