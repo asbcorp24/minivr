@@ -241,21 +241,21 @@ public:
   db.exec("CREATE TABLE IF NOT EXISTS edu_gaze(group_id INTEGER NOT NULL,student_id INTEGER NOT NULL,lesson TEXT NOT NULL,scene_id INTEGER NOT NULL,yaw REAL NOT NULL,pitch REAL NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(group_id,student_id))");
   db.exec("CREATE TABLE IF NOT EXISTS edu_tour_settings(tour_id INTEGER PRIMARY KEY,launch_mode TEXT NOT NULL DEFAULT 'auto')");
   fs::create_directories(voiceDir);}
- bool hasTeacher(){return !db.one("SELECT id FROM users WHERE role='teacher' AND active=1 LIMIT 1").is_null();}
+ bool hasTeacher(){return !db.one("SELECT id FROM users WHERE role='teacher' LIMIT 1").is_null();}
  void bootstrapTeacher(const std::string&username,const std::string&displayName,const std::string&passwordHash,const std::string&groupName){
   check(std::regex_match(username,std::regex("[A-Za-z0-9_.-]{3,64}")),"Некорректный логин преподавателя");
   check(!displayName.empty()&&displayName.size()<=400,"Укажите ФИО преподавателя");
   check(!groupName.empty()&&groupName.size()<=200,"Некорректное название группы");
   check(std::regex_match(passwordHash,std::regex("pbkdf2_sha256\\$[0-9]{6,7}\\$[a-f0-9]{32}\\$[a-f0-9]{64}")),"Некорректный хеш пароля");
   DB::Tx tx(db);
-  if(hasTeacher()){tx.commit();std::cout<<"Преподаватель уже существует; существующие учётные записи сохранены.\\n";return;}
+  if(hasTeacher()){tx.commit();std::cout<<"Преподаватель уже существует; существующие учётные записи сохранены.\n";return;}
   check(db.one("SELECT id FROM users WHERE username=? COLLATE NOCASE",{username}).is_null(),"Такой логин уже существует");
   I groupId=cfg.value("group_id",1LL);if(groupId<1)groupId=1;
   check(db.one("SELECT id FROM teaching_groups WHERE id=?",{groupId}).is_null(),"Группа с ID из group_id уже существует. Измените group_id в config.json и повторите.");
   db.query("INSERT INTO users(username,display_name,password_hash,role,active) VALUES(?,?,?,'teacher',1)",{username,displayName,passwordHash});
   I teacherId=integer(db.one("SELECT id FROM users WHERE username=? COLLATE NOCASE",{username})["id"]);
   db.query("INSERT INTO teaching_groups(id,owner_id,name) VALUES(?,?,?)",{groupId,teacherId,groupName});
-  tx.commit();std::cout<<"Создан преподаватель "<<username<<" и группа "<<groupName<<" (ID "<<groupId<<").\\n";
+  tx.commit();std::cout<<"Создан преподаватель "<<username<<" и группа "<<groupName<<" (ID "<<groupId<<").\n";
  }
  ~App(){if(syncThread.joinable())syncThread.join();}
  std::string liveSnapshot(std::string ip,std::string target,std::string cookieHeader){
@@ -1194,8 +1194,10 @@ public:
  }
 };
 int main(int argc,char**argv){try{
- if(argc!=2){std::cerr<<"Usage: minivr-server config.json\n";return 2;}
- const fs::path configFile=fs::absolute(fs::path(argv[1])).lexically_normal();
+ const bool bootstrap=argc==7&&std::string(argv[1])=="--bootstrap-teacher";
+ const bool checkTeacher=argc==3&&std::string(argv[1])=="--has-teacher";
+ if(!bootstrap&&!checkTeacher&&argc!=2){std::cerr<<"Usage: minivr-server config.json | --has-teacher config.json | --bootstrap-teacher config.json username display_name password_hash group_name\\n";return 2;}
+ const fs::path configFile=fs::absolute(fs::path(argv[bootstrap||checkTeacher?2:1])).lexically_normal();
  const fs::path base=configFile.parent_path();
  auto cfg=J::parse(read(configFile));
  check(cfg.is_object(),"Configuration must be a JSON object");
