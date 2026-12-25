@@ -298,18 +298,18 @@ cd minivr
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\\server-native\\build_windows_local.ps1 -InstallMSYS2
+.\server-native\build_windows_local.ps1 -InstallMSYS2
 ```
 
-Если MSYS2 уже установлен в `C:\\msys64`, достаточно:
+Если MSYS2 уже установлен в `C:\msys64`, достаточно:
 
 ```powershell
-.\\server-native\\build_windows_local.ps1
+.\server-native\build_windows_local.ps1
 ```
 
 Скрипт установит необходимые UCRT64-пакеты, синхронизирует веб-ресурсы с сайтом, настроит CMake/Ninja и соберёт Release x64.
 
-**Результат:** `server-native\\build-windows\\minivr-server.exe` (дополнительная копия — `server-native\\minivr-server.exe`).
+**Результат:** `server-native\build-windows\minivr-server.exe` (дополнительная копия — `server-native\minivr-server.exe`).
 
 Для пробного запуска откройте **MSYS2 UCRT64**, перейдите в каталог `server-native` и выполните:
 
@@ -319,24 +319,24 @@ mkdir -p data/voice public/uploads public/tiles
 ./build-windows/minivr-server.exe config.local.json
 ```
 
-Запуск из UCRT64 нужен, чтобы DLL библиотек из `C:\\msys64\\ucrt64\\bin` были доступны программе. Откройте `http://127.0.0.1:8080/`; с других устройств локальной сети используйте IP-адрес компьютера.
+Запуск из UCRT64 нужен, чтобы DLL библиотек из `C:\msys64\ucrt64\bin` были доступны программе. Откройте `http://127.0.0.1:8080/`; с других устройств локальной сети используйте IP-адрес компьютера.
 
-Для подготовки отдельной переносимой папки сервера (по умолчанию `%ProgramData%\\MiniVR Server`) выполните в PowerShell:
+Для подготовки отдельной переносимой папки сервера (по умолчанию `%ProgramData%\MiniVR Server`) выполните в PowerShell:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\\server-native\\setup_windows.ps1 -OpenFirewall
+.\server-native\setup_windows.ps1 -OpenFirewall
 ```
 
 Затем добавьте каталог UCRT64 в `PATH` текущего окна PowerShell и запустите сервер:
 
 ```powershell
-$env:Path = "C:\\msys64\\ucrt64\\bin;$env:Path"
-Set-Location "$env:ProgramData\\MiniVR Server"
-.\\start_windows.bat
+$env:Path = "C:\msys64\ucrt64\bin;$env:Path"
+Set-Location "$env:ProgramData\MiniVR Server"
+.\start_windows.bat
 ```
 
-Перед первым запуском перенесите существующую базу в `data\\minivr.sqlite`, а медиаданные — в `public\\uploads` и `public\\tiles`. Не заменяйте базу, пока сервер работает. Подробности: [server-native/WINDOWS.md](server-native/WINDOWS.md).
+Перед первым запуском перенесите существующую базу в `data\minivr.sqlite`, а медиаданные — в `public\uploads` и `public\tiles`. Не заменяйте базу, пока сервер работает. Подробности: [server-native/WINDOWS.md](server-native/WINDOWS.md).
 
 ### Ubuntu 22.04 / 24.04
 
@@ -393,17 +393,16 @@ sudo systemctl restart minivr
 
 ```bash
 sudo apt update
-sudo apt install -y \\
-  git build-essential cmake pkg-config \\
-  libcpp-httplib-dev libsqlite3-dev libssl-dev libcrypt-dev \\
-  nlohmann-json3-dev libboost-system-dev \\
+sudo apt install -y \
+  git build-essential cmake pkg-config \
+  libcpp-httplib-dev libsqlite3-dev libssl-dev libcrypt-dev \
+  nlohmann-json3-dev libboost-system-dev \
   python3 ca-certificates
 ```
 
-Склонируйте проект и соберите сервер:
+Перейдите в каталог сервера и соберите его (предполагается, что репозиторий уже склонирован в `~/minivr`):
 
 ```bash
-git clone https://github.com/asbcorp24/minivr.git
 cd ~/minivr/server-native
 JOBS=1 sh scripts/build.sh
 ```
@@ -448,11 +447,11 @@ curl http://127.0.0.1:8080/health
 
 ```bash
 sudo useradd --system --home-dir /var/lib/minivr --shell /usr/sbin/nologin minivr
-sudo install -d -o root -g root -m 0755 \\
+sudo install -d -o root -g root -m 0755 \
   /opt/minivr-server /opt/minivr-server/web /opt/minivr-server/scripts
-sudo install -d -o minivr -g minivr -m 0750 \\
+sudo install -d -o minivr -g minivr -m 0750 \
   /var/lib/minivr /var/lib/minivr/voice /var/lib/minivr/backups
-sudo install -d -o minivr -g minivr -m 0755 \\
+sudo install -d -o minivr -g minivr -m 0755 \
   /srv/minivr/public/uploads /srv/minivr/public/tiles
 ```
 
@@ -464,7 +463,7 @@ sudo install -d -o minivr -g minivr -m 0755 \\
 sudo install -m 0755 build/minivr-server /opt/minivr-server/minivr-server
 sudo install -m 0644 schema.sql /opt/minivr-server/schema.sql
 sudo cp -a web/. /opt/minivr-server/web/
-sudo install -m 0644 scripts/sync_site_apply_windows.py scripts/sync_site_windows.py \\
+sudo install -m 0644 scripts/sync_site_apply_windows.py scripts/sync_site_windows.py \
   /opt/minivr-server/scripts/
 sudo install -m 0640 config.example.json /opt/minivr-server/config.json
 sudo chown -R root:root /opt/minivr-server
