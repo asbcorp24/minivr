@@ -89,6 +89,42 @@ fi
 chown root:minivr "$APP_DIR/config.json"
 chmod 0640 "$APP_DIR/config.json"
 
+# Create the first local teacher during a fresh installation. Existing accounts
+# are never overwritten and upgrades do not ask for credentials again.
+echo "[3.5/5] Проверка учётной записи преподавателя..."
+python3 - "$APP_DIR/minivr-server" "$APP_DIR/config.json" <<'PY'
+import getpass, hashlib, re, secrets, subprocess, sys
+server, config = sys.argv[1:3]
+probe = subprocess.run([server, "--has-teacher", config], check=True, text=True, capture_output=True).stdout.strip()
+if probe == "yes":
+    print("Преподаватель уже существует — учётные записи сохранены.")
+else:
+    print("Первоначальная настройка локального преподавателя.")
+    while True:
+        username = input("Логин преподавателя: ").strip()
+        if re.fullmatch(r"[A-Za-z0-9_.-]{3,64}", username):
+            break
+        print("Логин: 3–64 латинских символа, цифры, точка, дефис или подчёркивание.")
+    display_name = input("ФИО преподавателя: ").strip()
+    if not display_name or len(display_name.encode("utf-8")) > 400:
+        raise SystemExit("Необходимо указать ФИО (не более 400 байт).")
+    group_name = input("Название группы [Основная группа]: ").strip() or "Основная группа"
+    while True:
+        password = getpass.getpass("Пароль преподавателя (не менее 10 символов): ")
+        confirm = getpass.getpass("Повторите пароль: ")
+        raw = password.encode("utf-8")
+        if password != confirm:
+            print("Пароли не совпадают.")
+        elif not 10 <= len(raw) <= 72:
+            print("Пароль должен занимать от 10 до 72 байт в UTF-8.")
+        else:
+            break
+    salt = secrets.token_bytes(16)
+    derived = hashlib.pbkdf2_hmac("sha256", raw, salt, 310000, dklen=32)
+    encoded = "pbkdf2_sha256$310000$" + salt.hex() + "$" + derived.hex()
+    subprocess.run([server, "--bootstrap-teacher", config, username, display_name, encoded, group_name], check=True)
+    del password, confirm, raw, derived, encoded
+
 # Migrate only known legacy defaults; keep custom database/media locations.
 python3 - "$APP_DIR/config.json" <<'PY'
 import json, pathlib, sys
