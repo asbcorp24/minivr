@@ -70,7 +70,7 @@ The installer installs the compiler and libraries, synchronizes the website view
 - Panorama originals, tiles, audio, music and 3D files: `/srv/minivr/public`
 - systemd unit: `minivr.service`
 
-Before starting for the first time, copy an existing local SQLite database to `/var/lib/minivr/minivr.sqlite` if one is available, and copy any existing media to `/srv/minivr/public`. Review `group_id`, `port` and other settings in the config file. Then run:
+During installation, the installer asks for the first teacher's login, full name, password and the initial group name. It creates the local SQLite database, teacher account and group automatically. If you are migrating an existing local installation, place its database and media in the target directories before running the installer; an existing teacher account is detected and preserved. Review `group_id`, `port` and other settings in the config file. Then run:
 
 ```bash
 sudo systemctl start minivr
