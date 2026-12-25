@@ -40,7 +40,7 @@ Install Python 3.10 or newer. Run `server-native/scripts/sync_windows.bat` or `p
 
 ## Ubuntu native server
 
-Supported installation targets: Ubuntu 22.04 LTS and Ubuntu 24.04 LTS (x86-64 and ARM64 when the Ubuntu packages and compiler toolchain are available).
+Supported installation targets: Ubuntu 22.04 LTS and Ubuntu 24.04 LTS on x86-64, plus Ubuntu 24.04 LTS on ARM64. The ARM64 build is included in CI for boards such as Radxa.
 
 From a full MiniVR repository checkout, install the server with:
 
