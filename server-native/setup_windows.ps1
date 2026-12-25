@@ -61,25 +61,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Не удалось проверить лок�
 if (($teacherState | Select-Object -Last 1).Trim() -ne 'yes') {
   Write-Host ''
   Write-Host 'Первоначальная настройка локального преподавателя'
-  do { $teacherLogin = (Read-Host 'Логин преподавателя').Trim() } until ($teacherLogin -match '^[A-Za-z0-9_.-]{3,64}
-    $rule = "MiniVR Server TCP $port"
-    if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {
-      New-NetFirewallRule -DisplayName $rule -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Profile Private | Out-Null
-    }
-  }
-}
-if ($AddStartupTask) {
-  $launcher = Join-Path $InstallDir 'start_windows.bat'
-  $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$launcher`"" -WorkingDirectory $InstallDir
-  $trigger = New-ScheduledTaskTrigger -AtLogOn
-  Register-ScheduledTask -TaskName 'MiniVR Server' -Action $action -Trigger $trigger -Description 'Start MiniVR LAN server at user logon' -Force | Out-Null
-}
-Write-Host "MiniVR server files prepared in: $InstallDir"
-Write-Host "Edit config.json, place the site database in data\minivr.sqlite and media in public\uploads and public\tiles."
-if (-not (Get-Command py.exe -ErrorAction SilentlyContinue) -and -not (Get-Command python.exe -ErrorAction SilentlyContinue)) { Write-Warning 'Python 3 is not installed. The server will run, but website synchronization needs Python 3.10+.' }
-Write-Host 'All server data and synchronization settings are stored inside this installation folder.'
-Write-Host 'Run start_windows.bat to start the server. This launcher runs in the logged-in user session; it is not a Windows service.'
-)
+  do { $teacherLogin = (Read-Host 'Логин преподавателя').Trim() } until ($teacherLogin -match '^[A-Za-z0-9_.-]{3,64}$')
   $teacherName = (Read-Host 'ФИО преподавателя').Trim()
   if ([string]::IsNullOrWhiteSpace($teacherName) -or [Text.Encoding]::UTF8.GetByteCount($teacherName) -gt 400) { throw 'Укажите ФИО преподавателя (не более 400 байт).' }
   $groupName = (Read-Host 'Название группы [Основная группа]').Trim()
@@ -109,61 +91,7 @@ Write-Host 'Run start_windows.bat to start the server. This launcher runs in the
   try { $derived = $derive.GetBytes(32) } finally { $derive.Dispose() }
   $saltHex = [BitConverter]::ToString($salt).Replace('-', '').ToLowerInvariant()
   $derivedHex = [BitConverter]::ToString($derived).Replace('-', '').ToLowerInvariant()
-  $passwordHash = [string]::Concat('pbkdf2_sha256
-    $rule = "MiniVR Server TCP $port"
-    if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {
-      New-NetFirewallRule -DisplayName $rule -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Profile Private | Out-Null
-    }
-  }
-}
-if ($AddStartupTask) {
-  $launcher = Join-Path $InstallDir 'start_windows.bat'
-  $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$launcher`"" -WorkingDirectory $InstallDir
-  $trigger = New-ScheduledTaskTrigger -AtLogOn
-  Register-ScheduledTask -TaskName 'MiniVR Server' -Action $action -Trigger $trigger -Description 'Start MiniVR LAN server at user logon' -Force | Out-Null
-}
-Write-Host "MiniVR server files prepared in: $InstallDir"
-Write-Host "Edit config.json, place the site database in data\minivr.sqlite and media in public\uploads and public\tiles."
-if (-not (Get-Command py.exe -ErrorAction SilentlyContinue) -and -not (Get-Command python.exe -ErrorAction SilentlyContinue)) { Write-Warning 'Python 3 is not installed. The server will run, but website synchronization needs Python 3.10+.' }
-Write-Host 'All server data and synchronization settings are stored inside this installation folder.'
-Write-Host 'Run start_windows.bat to start the server. This launcher runs in the logged-in user session; it is not a Windows service.'
-, '310000', '
-    $rule = "MiniVR Server TCP $port"
-    if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {
-      New-NetFirewallRule -DisplayName $rule -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Profile Private | Out-Null
-    }
-  }
-}
-if ($AddStartupTask) {
-  $launcher = Join-Path $InstallDir 'start_windows.bat'
-  $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$launcher`"" -WorkingDirectory $InstallDir
-  $trigger = New-ScheduledTaskTrigger -AtLogOn
-  Register-ScheduledTask -TaskName 'MiniVR Server' -Action $action -Trigger $trigger -Description 'Start MiniVR LAN server at user logon' -Force | Out-Null
-}
-Write-Host "MiniVR server files prepared in: $InstallDir"
-Write-Host "Edit config.json, place the site database in data\minivr.sqlite and media in public\uploads and public\tiles."
-if (-not (Get-Command py.exe -ErrorAction SilentlyContinue) -and -not (Get-Command python.exe -ErrorAction SilentlyContinue)) { Write-Warning 'Python 3 is not installed. The server will run, but website synchronization needs Python 3.10+.' }
-Write-Host 'All server data and synchronization settings are stored inside this installation folder.'
-Write-Host 'Run start_windows.bat to start the server. This launcher runs in the logged-in user session; it is not a Windows service.'
-, $saltHex, '
-    $rule = "MiniVR Server TCP $port"
-    if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {
-      New-NetFirewallRule -DisplayName $rule -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Profile Private | Out-Null
-    }
-  }
-}
-if ($AddStartupTask) {
-  $launcher = Join-Path $InstallDir 'start_windows.bat'
-  $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$launcher`"" -WorkingDirectory $InstallDir
-  $trigger = New-ScheduledTaskTrigger -AtLogOn
-  Register-ScheduledTask -TaskName 'MiniVR Server' -Action $action -Trigger $trigger -Description 'Start MiniVR LAN server at user logon' -Force | Out-Null
-}
-Write-Host "MiniVR server files prepared in: $InstallDir"
-Write-Host "Edit config.json, place the site database in data\minivr.sqlite and media in public\uploads and public\tiles."
-if (-not (Get-Command py.exe -ErrorAction SilentlyContinue) -and -not (Get-Command python.exe -ErrorAction SilentlyContinue)) { Write-Warning 'Python 3 is not installed. The server will run, but website synchronization needs Python 3.10+.' }
-Write-Host 'All server data and synchronization settings are stored inside this installation folder.'
-Write-Host 'Run start_windows.bat to start the server. This launcher runs in the logged-in user session; it is not a Windows service.'
-, $derivedHex)
+  $passwordHash = [string]::Concat('pbkdf2_sha256$', '310000', '$', $saltHex, '$', $derivedHex)
   & $exeSource --bootstrap-teacher $configPath $teacherLogin $teacherName $passwordHash $groupName
   if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать локальную учётную запись преподавателя.' }
   Write-Host "Создан преподаватель: $teacherLogin"
