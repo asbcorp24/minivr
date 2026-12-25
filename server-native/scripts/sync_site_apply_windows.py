@@ -244,7 +244,10 @@ def main():
         media_root = root / media_root
     if not database.is_file():
         raise FileNotFoundError("Локальная база не найдена: " + str(database))
-    # Keep lock and backups beside the active database. This works for both\n    # portable Windows folders and system-wide Linux installs.\n    data_dir = database.parent\n    lock_path = data_dir / "site-sync.lock"
+    # Keep lock and backups beside the active database. This works for both
+    # portable Windows folders and system-wide Linux installs.
+    data_dir = database.parent
+    lock_path = data_dir / "site-sync.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as lock:
         if sys.platform == "win32":
