@@ -283,7 +283,7 @@ public:
     res.set_header("X-Content-Type-Options","nosniff");
     res.set_content(read(file),mime.c_str());
    }catch(const Error&e){res.status=e.status;res.set_content(e.what(),"text/plain; charset=utf-8");}
-    catch(const std::exception&e){std::cerr<<e.what()<<'\\n';res.status=404;res.set_content("Media file not found","text/plain; charset=utf-8");}
+    catch(const std::exception&e){std::cerr<<e.what()<<'\n';res.status=404;res.set_content("Media file not found","text/plain; charset=utf-8");}
   });
   server.set_file_extension_and_mimetype_mapping("webp","image/webp");server.set_file_extension_and_mimetype_mapping("glb","model/gltf-binary");server.set_file_extension_and_mimetype_mapping("gltf","model/gltf+json");server.set_file_extension_and_mimetype_mapping("m4a","audio/mp4");
   server.Get("/health",[](const auto&,auto&r){reply(r,{{"ok",true},{"server","minivr-native"}});});
