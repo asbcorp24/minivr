@@ -21,17 +21,16 @@ foreach ($name in $files) {
 }
 foreach ($folder in @('scripts','tools')) {
   $folderSource = Join-Path $source $folder
-  if (Test-Path $folderSource) { Copy-Item $folderSource (Join-Path $InstallDir $folder) -Recurse -Force }
+  if (Test-Path $folderSource) { $folderTarget = Join-Path $InstallDir $folder; New-Item -ItemType Directory -Force -Path $folderTarget | Out-Null; Copy-Item (Join-Path $folderSource '*') $folderTarget -Recurse -Force }
 }
 $webSource = Join-Path $source 'web'
-if (Test-Path $webSource) { Copy-Item $webSource (Join-Path $InstallDir 'web') -Recurse -Force }
+if (Test-Path $webSource) { $webTarget = Join-Path $InstallDir 'web'; New-Item -ItemType Directory -Force -Path $webTarget | Out-Null; Copy-Item (Join-Path $webSource '*') $webTarget -Recurse -Force }
 $assetsSource = Join-Path (Split-Path -Parent $source) 'public\assets'
-if (Test-Path $assetsSource) { Copy-Item $assetsSource (Join-Path $InstallDir 'web\assets') -Recurse -Force }
+if (Test-Path $assetsSource) { $assetTarget = Join-Path $InstallDir 'web\assets'; New-Item -ItemType Directory -Force -Path $assetTarget | Out-Null; Copy-Item (Join-Path $assetsSource '*') $assetTarget -Recurse -Force }
 $panelSource = Join-Path $source 'control-panel.ps1'
 if (Test-Path $panelSource) { Copy-Item $panelSource (Join-Path $InstallDir 'control-panel.ps1') -Force }
 $launcherSource = Join-Path $source 'open-control-panel.bat'
 if (Test-Path $launcherSource) { Copy-Item $launcherSource (Join-Path $InstallDir 'open-control-panel.bat') -Force }
-$configPath = Join-Path $InstallDir 'config.json'
 $configPath = Join-Path $InstallDir 'config.json'
 if (-not (Test-Path $configPath)) {
   $config = Get-Content (Join-Path $InstallDir 'config.example.json') -Raw | ConvertFrom-Json
@@ -49,7 +48,7 @@ if (-not (Test-Path $configPath)) {
     $expected = [System.IO.Path]::GetFullPath((Join-Path $InstallDir $relativePaths[$key]))
     $current = [string]$config.$key
     if ($current) {
-      try { $resolved = [System.IO.Path]::GetFullPath((Join-Path $InstallDir $current)) } catch { $resolved = $current }
+      try { if ([System.IO.Path]::IsPathRooted($current)) { $resolved = [System.IO.Path]::GetFullPath($current) } else { $resolved = [System.IO.Path]::GetFullPath((Join-Path $InstallDir $current)) } } catch { $resolved = $current }
       if ($resolved -ieq $expected) { $config.$key = $relativePaths[$key]; $changed = $true }
     }
   }
