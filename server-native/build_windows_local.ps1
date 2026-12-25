@@ -65,7 +65,9 @@ $buildExitCode = $LASTEXITCODE
 if ($buildExitCode -ne 0) { Write-Host "Build failed with exit code $buildExitCode." -ForegroundColor Red; exit $buildExitCode }
 $exe = Join-Path $serverDir 'build-windows\minivr-server.exe'
 if (-not (Test-Path $exe)) { throw "Build command completed, but executable was not found: $exe" }
+Copy-Item -LiteralPath $exe -Destination (Join-Path $serverDir 'minivr-server.exe') -Force
 Write-Host ''
 Write-Host 'BUILD SUCCEEDED' -ForegroundColor Green
 Write-Host "Executable: $exe" -ForegroundColor Green
+Write-Host "Package executable: $(Join-Path $serverDir 'minivr-server.exe')" -ForegroundColor Green
 Write-Host 'See WINDOWS.md for deployment and configuration instructions.'

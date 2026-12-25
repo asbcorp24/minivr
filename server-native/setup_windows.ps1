@@ -1,23 +1,32 @@
 param(
-  [string]$InstallDir = "$env:ProgramData\MiniVR Server",
+  [string]$InstallDir = "",
   [switch]$OpenFirewall,
   [switch]$AddStartupTask
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ([string]::IsNullOrWhiteSpace($InstallDir)) { $InstallDir = Join-Path $env:ProgramData 'MiniVR Server' }
+$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'data'), (Join-Path $InstallDir 'data\voice'), (Join-Path $InstallDir 'public\uploads'), (Join-Path $InstallDir 'public\tiles') | Out-Null
-$files = @('minivr-server.exe','config.windows.example.json','schema.sql','start_windows.bat')
+$exeCandidates = @((Join-Path $source 'minivr-server.exe'), (Join-Path $source 'build-windows\minivr-server.exe'))
+$exeSource = $exeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $exeSource) { throw 'minivr-server.exe not found. Run build_windows_local.ps1 first.' }
+Copy-Item $exeSource (Join-Path $InstallDir 'minivr-server.exe') -Force
+$files = @('config.windows.example.json','schema.sql','start_windows.bat')
 foreach ($name in $files) {
   $candidate = Join-Path $source $name
-  if (Test-Path $candidate) {
-    $target = if ($name -eq 'config.windows.example.json') { Join-Path $InstallDir 'config.example.json' } else { Join-Path $InstallDir $name }
-    Copy-Item $candidate $target -Force
-  }
+  if (-not (Test-Path $candidate)) { throw "Required server file is missing: $candidate" }
+  $target = if ($name -eq 'config.windows.example.json') { Join-Path $InstallDir 'config.example.json' } else { Join-Path $InstallDir $name }
+  Copy-Item $candidate $target -Force
+}
+foreach ($folder in @('scripts','tools')) {
+  $folderSource = Join-Path $source $folder
+  if (Test-Path $folderSource) { $folderTarget = Join-Path $InstallDir $folder; New-Item -ItemType Directory -Force -Path $folderTarget | Out-Null; Copy-Item (Join-Path $folderSource '*') $folderTarget -Recurse -Force }
 }
 $webSource = Join-Path $source 'web'
-if (Test-Path $webSource) { Copy-Item $webSource (Join-Path $InstallDir 'web') -Recurse -Force }
+if (Test-Path $webSource) { $webTarget = Join-Path $InstallDir 'web'; New-Item -ItemType Directory -Force -Path $webTarget | Out-Null; Copy-Item (Join-Path $webSource '*') $webTarget -Recurse -Force }
 $assetsSource = Join-Path (Split-Path -Parent $source) 'public\assets'
-if (Test-Path $assetsSource) { Copy-Item $assetsSource (Join-Path $InstallDir 'web\assets') -Recurse -Force }
+if (Test-Path $assetsSource) { $assetTarget = Join-Path $InstallDir 'web\assets'; New-Item -ItemType Directory -Force -Path $assetTarget | Out-Null; Copy-Item (Join-Path $assetsSource '*') $assetTarget -Recurse -Force }
 $panelSource = Join-Path $source 'control-panel.ps1'
 if (Test-Path $panelSource) { Copy-Item $panelSource (Join-Path $InstallDir 'control-panel.ps1') -Force }
 $launcherSource = Join-Path $source 'open-control-panel.bat'
@@ -25,12 +34,25 @@ if (Test-Path $launcherSource) { Copy-Item $launcherSource (Join-Path $InstallDi
 $configPath = Join-Path $InstallDir 'config.json'
 if (-not (Test-Path $configPath)) {
   $config = Get-Content (Join-Path $InstallDir 'config.example.json') -Raw | ConvertFrom-Json
-  $config.database = (Join-Path $InstallDir 'data\minivr.sqlite').Replace('\\','/')
-  $config.schema = (Join-Path $InstallDir 'schema.sql').Replace('\\','/')
-  $config.media_root = (Join-Path $InstallDir 'public').Replace('\\','/')
-  $config.voice_dir = (Join-Path $InstallDir 'data\voice').Replace('\\','/')
-  $config.web_index = (Join-Path $InstallDir 'web\index.html').Replace('\\','/')
+  $config.database = 'data/minivr.sqlite'
+  $config.schema = 'schema.sql'
+  $config.media_root = 'public'
+  $config.voice_dir = 'data/voice'
+  $config.web_index = 'web/index.html'
   $config | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 $configPath
+} else {
+  # Convert paths created by older setup scripts to portable paths when they match this folder.
+  $relativePaths = @{ database = 'data/minivr.sqlite'; schema = 'schema.sql'; media_root = 'public'; voice_dir = 'data/voice'; web_index = 'web/index.html' }
+  $changed = $false
+  foreach ($key in $relativePaths.Keys) {
+    $expected = [System.IO.Path]::GetFullPath((Join-Path $InstallDir $relativePaths[$key]))
+    $current = [string]$config.$key
+    if ($current) {
+      try { if ([System.IO.Path]::IsPathRooted($current)) { $resolved = [System.IO.Path]::GetFullPath($current) } else { $resolved = [System.IO.Path]::GetFullPath((Join-Path $InstallDir $current)) } } catch { $resolved = $current }
+      if ($resolved -ieq $expected) { $config.$key = $relativePaths[$key]; $changed = $true }
+    }
+  }
+  if ($changed) { $config | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 $configPath }
 }
 if ($OpenFirewall) {
   foreach ($port in @(8080,8081)) {
@@ -48,4 +70,6 @@ if ($AddStartupTask) {
 }
 Write-Host "MiniVR server files prepared in: $InstallDir"
 Write-Host "Edit config.json, place the site database in data\minivr.sqlite and media in public\uploads and public\tiles."
+if (-not (Get-Command py.exe -ErrorAction SilentlyContinue) -and -not (Get-Command python.exe -ErrorAction SilentlyContinue)) { Write-Warning 'Python 3 is not installed. The server will run, but website synchronization needs Python 3.10+.' }
+Write-Host 'All server data and synchronization settings are stored inside this installation folder.'
 Write-Host 'Run start_windows.bat to start the server. This launcher runs in the logged-in user session; it is not a Windows service.'

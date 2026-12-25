@@ -12,5 +12,5 @@ if not exist minivr-server.exe (
   pause
   exit /b 1
 )
-minivr-server.exe config.json
+"%~dp0minivr-server.exe" "%~dp0config.json"
 if errorlevel 1 pause
