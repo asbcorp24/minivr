@@ -100,7 +100,7 @@ internal object QuestEducation {
         val token=synchronized(this){generation++;generation}
         ui.post{if(token!=generation)return@post;stage=NONE;items=emptyList();current=null;prompt="";subtitle="";options=emptyList();loading=false;due=false;advanceRequested=false;busy=false;resetGaze();changed()}
     }
-    fun narrationFinished(tourId:Int,sceneId:Int){ui.post{if(tour==tourId&&scene==sceneId)markDue(generation)}}
+    fun narrationFinished(tourId:Int,sceneId:Int){val token=generation;ui.post{if(token==generation&&tour==tourId&&scene==sceneId)markDue(token)}}
     fun setAutoAdvance(value:Boolean){ui.post{autoAdvance=value&&group==0;if(!autoAdvance)advanceRequested=false;if(due&&!loading&&items.isEmpty())finishWithoutTasks()}}
     fun takeAdvance():Boolean=synchronized(this){if(!advanceRequested)return false;advanceRequested=false;true}
 
@@ -153,7 +153,9 @@ internal object QuestEducation {
     private fun skipCurrent(){if(stage==NONE||stage==DONE)return;skipped++;advance()}
 
     fun action(code:Int){
+        val token=generation
         ui.post{
+            if(token!=generation)return@post
             when(stage){
                 INTRO->{if(code==0){index=0;showCurrent()}else if(code==1){skipped=items.size;finish()}}
                 QUIZ->{if(code==99)skipCurrent()else if(code in options.indices)submitQuiz(code)}
@@ -167,7 +169,8 @@ internal object QuestEducation {
         val now=android.os.SystemClock.uptimeMillis()
         if(now-lastGazePost<45L)return
         lastGazePost=now
-        ui.post{processGaze(yaw,pitch)}
+        val token=generation
+        ui.post{if(token==generation)processGaze(yaw,pitch)}
     }
     private fun processGaze(yaw:Float,pitch:Float){
         if(stage!=FIND||busy)return
