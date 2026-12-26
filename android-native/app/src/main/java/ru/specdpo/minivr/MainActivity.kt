@@ -662,7 +662,8 @@ class MainActivity : Activity(), SensorEventListener {
             if(!renderer.cardboard)setCardboard(true)
         }
         syncViewerInterface()
-        classroomCover.visibility=View.VISIBLE;classroomLabel.text="Группа: $name\nОжидание экскурсии…"
+        classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE
+        classroomLabel.text="Группа: $name\nОжидание экскурсии…"
         updateNavigationButtons();ui.post(classroomPoll)
         thread(name="MiniVR-classroom-music"){
             val tracks=runCatching{api.music()}.getOrDefault(emptyList())
