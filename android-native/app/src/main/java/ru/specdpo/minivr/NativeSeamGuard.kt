@@ -74,7 +74,11 @@ internal object NativeSeamGuard {
             if (previousDepth > threshold + EPSILON_PX) {
                 // When already in the viewport, only allow movement away from
                 // the seam. Stop at the first point where it ceases moving out.
-                if (sampleDepth >= previousDepth - EPSILON_PX) {
+                // The projected seam can have a flat-depth plateau (for
+                // example, a vertical seam whose center is limited by the
+                // top/bottom edge). Allow equal-depth steps, but never let it
+                // penetrate farther into the viewport.
+                if (sampleDepth > previousDepth + EPSILON_PX) {
                     val safeYaw = currentYaw + deltaYaw * previousT.toFloat()
                     val safePitch = currentPitch + deltaPitch * previousT.toFloat()
                     return Result(
