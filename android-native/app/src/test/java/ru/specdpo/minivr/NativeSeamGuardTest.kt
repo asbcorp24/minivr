@@ -48,7 +48,7 @@ class NativeSeamGuardTest {
     }
 
     @Test fun movingFurtherIntoAnAlreadyVisibleSeamIsStopped() {
-        val result=limit(180f,240f)
+        val result=limit(130f,180f)
         assertTrue(result.blocked)
         assertTrue(result.resultDepthPx<=result.currentDepthPx+0.3f)
     }
