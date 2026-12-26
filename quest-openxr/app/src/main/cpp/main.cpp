@@ -1366,8 +1366,8 @@ static void updateController(App& a) {
         const bool showPanel=interactive;
         const bool changed=educationStage!=a.educationStage||showPanel!=a.menuVisible||!a.educationOverlay;
         a.educationStage=educationStage;a.educationOverlay=true;
-        if(a.menuVisible!=showPanel){a.menuVisible=showPanel;a.menuAnchored=false;}
-        if(changed)updateMenuTexture(a);
+        if(a.menuVisible!=showPanel)a.menuVisible=showPanel;
+        if(changed){a.menuAnchored=false;updateMenuTexture(a);}
         if(educationStage==2&&toggle){menuCall(a,"educationAction",2);updateMenuTexture(a);}
         else if(interactive&&select&&a.menuCursorValid){
             const float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
