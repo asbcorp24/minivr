@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resolveSceneHotspotTarget } from '../public/assets/hotspot-navigation.mjs';
+const helperSource = readFileSync(new URL('../public/assets/hotspot-navigation.js', import.meta.url), 'utf8');
+const helperUrl = 'data:text/javascript;base64,' + Buffer.from(helperSource).toString('base64');
+const { resolveSceneHotspotTarget } = await import(helperUrl);
 
 const scenes = [
   { id: 41, panorama_id: 82 },
