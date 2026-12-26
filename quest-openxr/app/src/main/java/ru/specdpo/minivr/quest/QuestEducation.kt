@@ -75,7 +75,7 @@ internal object QuestEducation {
             points=0;correct=0;skipped=0;index=0;tour=tourId;scene=sceneId;lesson=""
             group=activeGroup;loading=tourId>0;due=false;autoAdvance=advance&&activeGroup==0
             advanceRequested=false;busy=false;resetGaze();changed()
-            if(!hasNarration&&durationSeconds>0)ui.postDelayed({markDue(token)},durationSeconds.coerceIn(5,600)*1000L)
+            if(!hasNarration)ui.postDelayed({markDue(token)},durationSeconds.coerceIn(5,600)*1000L)
         }
         if(tourId<=0||sceneId<=0)return
         worker.execute{
