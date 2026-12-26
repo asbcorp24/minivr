@@ -63,7 +63,7 @@ class NativeSeamGuardTest {
 
     @Test fun pitchMovementIsAlsoCheckedAgainstTheProjectedSeam() {
         val result=NativeSeamGuard.limit(
-            currentYaw=180f,currentPitch=0f,
+            currentYaw=130f,currentPitch=0f,
             candidateYaw=180f,candidatePitch=60f,
             viewportWidth=1200,viewportHeight=600,fovDegrees=75f,
             enabled=true,safeMarginPx=15f
