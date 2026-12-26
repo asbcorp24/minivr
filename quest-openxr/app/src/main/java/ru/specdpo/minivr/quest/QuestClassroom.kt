@@ -115,7 +115,7 @@ internal object QuestClassroom {
         AlertDialog.Builder(activity).setTitle("MiniVR · "+status).setItems(items){_,i->
             when(i){
                 0->setStudentMode(!studentMode,activity)
-                1->if(signedIn)groups(activity)else login(activity)
+                1->if(signedIn)groups(activity,true)else login(activity)
                 2->{setStudentMode(false,activity);autoLocal=false;leave();status="Самостоятельный просмотр"}
                 3->QuestBridge.serverSettings(activity)
             }
@@ -163,7 +163,7 @@ internal object QuestClassroom {
             }
         };d.show()
     }
-    private fun groups(activity:Activity){
+    private fun groups(activity:Activity,forcePicker:Boolean=false){
         if(groupsLoading||activity.isFinishing)return
         groupsLoading=true
         worker.execute{
@@ -171,7 +171,7 @@ internal object QuestClassroom {
             ui.post{
                 groupsLoading=false
                 if(activity.isFinishing)return@post
-                result.onSuccess{present(activity,it)}.onFailure{
+                result.onSuccess{present(activity,it,forcePicker)}.onFailure{
                     status="Нет связи · повторное подключение"
                     if(it is StudentSession.Failure&&it.sessionInvalid){
                         session.forget();signedIn=false;leave()
@@ -183,9 +183,9 @@ internal object QuestClassroom {
             }
         }
     }
-    private fun present(activity:Activity,data:JSONObject){
+    private fun present(activity:Activity,data:JSONObject,forcePicker:Boolean=false){
         val rows=data.optJSONArray("groups")?:org.json.JSONArray()
-        val selected=if(studentMode){
+        val selected=if(studentMode&&!forcePicker){
             (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.firstOrNull{it.optInt("id")==lastGroupId}
                 ?:if(rows.length()==1)rows.optJSONObject(0) else null
         }else null
