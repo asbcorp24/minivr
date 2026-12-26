@@ -1072,10 +1072,10 @@ object QuestBridge {
         rect(0f,0f,1024f,512f,Color.argb(245,5,15,24))
         text("MINI VR",18f,28f,24f,cyan)
         if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0)){
-            text("Учебная экскурсия",165f,28f,24f,cyan)
+            text(if(QuestClassroom.studentMode)"Режим ученика" else "Учебная экскурсия",165f,28f,24f,cyan)
             text(QuestClassroom.status,40f,165f,30f,Color.WHITE,940f)
-            text(preloadStatus,40f,210f,22f,cyan)
-            rect(40f,280f,450f,70f,dark);text("Вход / учебные группы",58f,325f,24f,cyan)
+            text(if(QuestClassroom.studentMode)"Автовход включён · группа "+QuestClassroom.group else preloadStatus,40f,210f,22f,cyan)
+            rect(40f,280f,450f,70f,dark);text("Настройки ученика / группы",58f,325f,24f,cyan)
             return bitmap
         }
         if(BuildConfig.DEPTH_EDITOR){
