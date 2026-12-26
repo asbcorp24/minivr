@@ -86,7 +86,7 @@ internal object QuestEducation {
                 val payload=result.getOrNull()
                 if(payload==null){items=emptyList();if(due)finishWithoutTasks();changed();return@post}
                 lesson=payload.optString("lesson")
-                if(group>0&&(lesson.isBlank()||QuestClassroom.state?.optString("status")!="running")){items=emptyList();if(due)finishWithoutTasks();changed();return@post}
+                if(group>0&&(lesson.isBlank()||QuestClassroom.state?.optString("status")!="running"||QuestClassroom.state?.optString("lesson")!=lesson)){items=emptyList();if(due)finishWithoutTasks();changed();return@post}
                 val raw=payload.optJSONArray("items")
                 items=(0 until (raw?.length()?:0)).mapNotNull{raw?.optJSONObject(it)}
                     .filter{it.optInt("scene_id")==sceneId&&it.optString("kind") in listOf("find","quiz","label")}
