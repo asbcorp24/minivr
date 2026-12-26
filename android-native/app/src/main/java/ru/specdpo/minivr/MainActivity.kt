@@ -1,6 +1,10 @@
 package ru.specdpo.minivr
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -42,6 +46,17 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var scenesButton: Button
     private lateinit var musicButton: Button
     private lateinit var exitVr: Button
+    private lateinit var batteryWarning: TextView
+    private var batteryPercent:Int?=null
+    private var batteryReceiverRegistered=false
+    private val batteryReceiver=object:BroadcastReceiver(){
+        override fun onReceive(context:Context?,intent:Intent?){
+            if(intent?.action!=Intent.ACTION_BATTERY_CHANGED)return
+            val level=intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1)
+            val scale=intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,-1)
+            updateBatteryWarning(if(level>=0&&scale>0)(level*100/scale).coerceIn(0,100) else null)
+        }
+    }
     private lateinit var vrOpticsButton: Button
     private val qualityPrefs by lazy { getSharedPreferences("graphics_quality",MODE_PRIVATE) }
     private val stereoPrefs by lazy{getSharedPreferences("cardboard_depth",MODE_PRIVATE)}
@@ -471,11 +486,17 @@ class MainActivity : Activity(), SensorEventListener {
             rightMargin = dp(9)
             bottomMargin = dp(10)
         })
-        exitVr = button("✕ УДЕРЖИВАТЬ ДЛЯ ВЫХОДА") {
-            Toast.makeText(this,"Для выхода из VR удерживайте кнопку",Toast.LENGTH_SHORT).show()
+        exitVr = button("×") {
+            Toast.makeText(this,"Удерживайте крестик для выхода из VR",Toast.LENGTH_SHORT).show()
         }.apply {
             visibility = View.GONE
-            contentDescription="Выход из VR: удерживайте кнопку"
+            textSize=18f
+            minWidth=0
+            minHeight=0
+            minimumWidth=0
+            minimumHeight=0
+            setPadding(0,0,0,0)
+            contentDescription="Выход из VR: удерживайте крестик"
             setOnLongClickListener {
                 if(renderer.cardboard && !isFinishing){
                     android.app.AlertDialog.Builder(this@MainActivity)
@@ -490,9 +511,23 @@ class MainActivity : Activity(), SensorEventListener {
                 true
             }
         }
-        root.addView(exitVr, FrameLayout.LayoutParams(-2, dp(50), Gravity.TOP or Gravity.RIGHT).apply {
-            topMargin = dp(10)
-            rightMargin = dp(10)
+        root.addView(exitVr, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.RIGHT).apply {
+            topMargin = dp(7)
+            rightMargin = dp(7)
+        })
+        batteryWarning=TextView(this).apply{
+            visibility=View.GONE
+            textSize=11f
+            typeface=Typeface.create(Typeface.MONOSPACE,Typeface.BOLD)
+            setTextColor(0xffff625d.toInt())
+            setPadding(dp(4),dp(2),dp(4),dp(2))
+            setBackgroundColor(0xaa101820.toInt())
+            gravity=Gravity.CENTER
+            contentDescription="Низкий заряд батареи"
+        }
+        root.addView(batteryWarning,FrameLayout.LayoutParams(-2,dp(24),Gravity.TOP or Gravity.RIGHT).apply{
+            topMargin=dp(11)
+            rightMargin=dp(45)
         })
         vrOpticsButton=button("⚙ VR"){Toast.makeText(this,"Удерживайте для настроек VR",Toast.LENGTH_SHORT).show()}.apply{
             visibility=View.GONE
@@ -1987,6 +2022,14 @@ class MainActivity : Activity(), SensorEventListener {
         dialog.show()
     }
 
+    private fun updateBatteryWarning(percent:Int?=batteryPercent){
+        batteryPercent=percent
+        if(!::batteryWarning.isInitialized)return
+        val low=percent!=null&&percent<10
+        batteryWarning.text=if(low)"${percent}%" else ""
+        batteryWarning.visibility=if(renderer.cardboard&&low)View.VISIBLE else View.GONE
+    }
+
     private fun syncViewerInterface(){
         val vr=renderer.cardboard
         val classroom=groupId!=0
@@ -2000,6 +2043,7 @@ class MainActivity : Activity(), SensorEventListener {
         interfaceToggle.contentDescription=if(interfaceHidden)"Показать интерфейс" else "Скрыть интерфейс"
         syncSceneEducationButton()
         syncStudentModeButton()
+        updateBatteryWarning()
     }
 
     private fun setCardboard(active: Boolean) {
@@ -2146,6 +2190,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     override fun onPause() {
+        if(batteryReceiverRegistered){runCatching{unregisterReceiver(batteryReceiver)};batteryReceiverRegistered=false}
         foreground=false;ui.removeCallbacks(classroomPoll);ui.removeCallbacks(retryStudentGroups);stopVoice(false)
         renderer.education.resetDwell()
         ui.removeCallbacks(nextScene)
@@ -2162,6 +2207,10 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onResume() {
         super.onResume()
+        if(!batteryReceiverRegistered){
+            runCatching{registerReceiver(batteryReceiver,IntentFilter(Intent.ACTION_BATTERY_CHANGED))}
+                .onSuccess{batteryReceiverRegistered=true;it?.let{intent->batteryReceiver.onReceive(this,intent)}}
+        }
         foreground=true
         if(studentMode){
             if(!renderer.cardboard)startStudentMode()
@@ -2181,6 +2230,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (gyro) setGyro(true)
     }
     override fun onDestroy() {
+        if(batteryReceiverRegistered){runCatching{unregisterReceiver(batteryReceiver)};batteryReceiverRegistered=false}
         renderer.onContextRestored=null
         prefetchEpoch.incrementAndGet();prefetchWorker.shutdownNow();api.pinMedia(emptyList())
         foreground=false;groupEpoch++;ui.removeCallbacks(retryLocal);ui.removeCallbacks(retryStudentGroups);ui.removeCallbacks(classroomPoll);stopVoice(true)
