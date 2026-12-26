@@ -146,6 +146,7 @@ class MainActivity : Activity(), SensorEventListener {
     private val student by lazy { StudentSession(serverBase, applicationContext) }
     private var signedIn=false
     private var localConnecting=false
+    private var studentGroupsLoading=false
     private var localRetry=true
     private val retryLocal=Runnable { if(foreground&&localRetry&&groupId==0) connectLocal() }
     private val retryStudentGroups=Runnable {
@@ -547,10 +548,13 @@ class MainActivity : Activity(), SensorEventListener {
         loadStudentGroupsForStartup()
     }
     private fun loadStudentGroupsForStartup(){
+        if(studentGroupsLoading)return
+        studentGroupsLoading=true
         val epoch=groupEpoch
         thread(name="MiniVR-student-start"){
             val result=runCatching{student.groups()}
             runOnUiThread{
+                studentGroupsLoading=false
                 if(isDestroyed||isFinishing||!studentMode||epoch!=groupEpoch)return@runOnUiThread
                 result.onSuccess{presentGroups(it)}.onFailure{
                     if(it is StudentSession.Failure&&it.sessionInvalid){
