@@ -45,6 +45,8 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var vrOpticsButton: Button
     private val qualityPrefs by lazy { getSharedPreferences("graphics_quality",MODE_PRIVATE) }
     private val stereoPrefs by lazy{getSharedPreferences("cardboard_depth",MODE_PRIVATE)}
+    private val studentModePrefs by lazy{getSharedPreferences("student_mode",MODE_PRIVATE)}
+    private val studentMode:Boolean get()=studentModePrefs.getBoolean("enabled",false)
     private lateinit var interfaceToggle: Button
     private var interfaceHidden=false
     private val thumbnails by lazy { NativeThumbnailLoader(this, api) }
@@ -171,6 +173,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var classroomCover:LinearLayout
     private lateinit var classroomLabel:TextView
     private lateinit var groupButton:Button
+    private lateinit var studentModeButton:Button
     private val classroomPoll=object:Runnable{
         override fun run(){
             if(!foreground||groupId==0)return
@@ -406,6 +409,12 @@ class MainActivity : Activity(), SensorEventListener {
         topRow.addView(button("ⓘ") { showDescription() }, LinearLayout.LayoutParams(dp(42), dp(46)))
         groupButton=button("Группы") { showStudentGroups() }
         topRow.addView(groupButton, LinearLayout.LayoutParams(-2, dp(46)))
+        studentModeButton=button("Ученик") { setStudentMode(!studentMode) }.apply {
+            textSize=10.5f
+            setPadding(dp(6),0,dp(6),0)
+            contentDescription="Включить или выключить режим учащегося"
+        }
+        topRow.addView(studentModeButton, LinearLayout.LayoutParams(-2, dp(46)))
         topRow.addView(button("☰ МАТЕРИАЛЫ") { if(groupId==0)openCatalog() }.apply {
             textSize = 10.5f
             setPadding(dp(7), 0, dp(7), 0)
@@ -469,7 +478,9 @@ class MainActivity : Activity(), SensorEventListener {
                         .setTitle("Выйти из Cardboard?")
                         .setMessage("Вернуться к обычному просмотру панорамы?")
                         .setNegativeButton("Остаться в VR",null)
-                        .setPositiveButton("Выйти"){_,_->setCardboard(false)}
+                        .setPositiveButton(if(studentMode)"Выключить режим ученика" else "Выйти"){_,_->
+                            if(studentMode)setStudentMode(false) else setCardboard(false)
+                        }
                         .show()
                 }
                 true
@@ -497,7 +508,57 @@ class MainActivity : Activity(), SensorEventListener {
         setContentView(root)
         signedIn=student.hasLogin()
         classroomCover.visibility=View.GONE
-        if(student.localMode)connectLocal() else openCatalog()
+        syncStudentModeButton()
+        if(studentMode)startStudentMode()
+        else if(student.localMode)connectLocal() else openCatalog()
+    }
+
+    private fun syncStudentModeButton(){
+        if(!::studentModeButton.isInitialized)return
+        studentModeButton.text=if(studentMode)"Ученик ✓" else "Ученик"
+        studentModeButton.alpha=if(studentMode)1f else .78f
+    }
+    private fun setStudentMode(enabled:Boolean){
+        if(studentMode==enabled){if(enabled)startStudentMode();return}
+        studentModePrefs.edit().putBoolean("enabled",enabled).apply()
+        syncStudentModeButton()
+        if(enabled){
+            renderer.classroomWaiting=true
+            if(!renderer.cardboard)setCardboard(true)
+            startStudentMode()
+        }else{
+            localRetry=false;ui.removeCallbacks(retryLocal)
+            if(groupId!=0)leaveClassroom()
+            renderer.classroomWaiting=false
+            if(renderer.cardboard)setCardboard(false)
+            classroomCover.visibility=View.GONE
+            openCatalog()
+        }
+    }
+    private fun startStudentMode(){
+        if(!studentMode||isFinishing||isDestroyed)return
+        renderer.classroomWaiting=true
+        if(!renderer.cardboard)setCardboard(true)
+        if(student.localMode){localRetry=true;connectLocal();return}
+        if(!signedIn){showStudentLogin();return}
+        loadStudentGroupsForStartup()
+    }
+    private fun loadStudentGroupsForStartup(){
+        val epoch=groupEpoch
+        thread(name="MiniVR-student-start"){
+            val result=runCatching{student.groups()}
+            runOnUiThread{
+                if(isDestroyed||isFinishing||!studentMode||epoch!=groupEpoch)return@runOnUiThread
+                result.onSuccess{presentGroups(it)}.onFailure{
+                    if(it is StudentSession.Failure&&it.sessionInvalid){
+                        signedIn=false;student.forget();showStudentLogin()
+                    }else{
+                        notifyUser("Не удалось загрузить учебные группы: "+(it.message?:"Нет связи"))
+                        Toast.makeText(this,"Проверьте подключение к серверу учащихся",Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
     }
 
     private fun serverSettings(){
@@ -560,6 +621,18 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun presentGroups(data:JSONObject){
         val groups=data.optJSONArray("groups")?:org.json.JSONArray()
+        if(studentMode){
+            val remembered=studentModePrefs.getInt("last_group_id",0)
+            val selected=(0 until groups.length()).mapNotNull{groups.optJSONObject(it)}
+                .firstOrNull{it.optInt("id")==remembered}
+                ?:if(groups.length()==1)groups.optJSONObject(0) else null
+            if(selected!=null){joinClassroom(selected.optInt("id"),selected.optString("name"));return}
+            if(groups.length()==0){
+                classroomLabel.text="Вы пока не добавлены в учебную группу"
+                Toast.makeText(this,"Ожидание добавления в учебную группу",Toast.LENGTH_LONG).show()
+                return
+            }
+        }
         val labels=(0 until groups.length()).map{groups.getJSONObject(it).optString("name")}
         android.app.AlertDialog.Builder(this).setTitle(data.optString("name")+" — учебные группы")
             .setItems(labels.toTypedArray()){_,i->joinClassroom(groups.getJSONObject(i).getInt("id"),labels[i])}
@@ -572,7 +645,13 @@ class MainActivity : Activity(), SensorEventListener {
         thread(name="MiniVR-logout"){runCatching{student.logout()};runOnUiThread{openCatalog()}}
     }
     private fun joinClassroom(id:Int,name:String){
-        leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false;syncViewerInterface()
+        leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false
+        if(studentMode){
+            studentModePrefs.edit().putInt("last_group_id",id).apply()
+            renderer.classroomWaiting=true
+            if(!renderer.cardboard)setCardboard(true)
+        }
+        syncViewerInterface()
         classroomCover.visibility=View.VISIBLE;classroomLabel.text="Группа: $name\nОжидание экскурсии…"
         updateNavigationButtons();ui.post(classroomPoll)
         thread(name="MiniVR-classroom-music"){
@@ -1093,8 +1172,9 @@ class MainActivity : Activity(), SensorEventListener {
         cardboardRequested=null;lessonKey="";lessonState=null;requestedScene=0;loadedLessonTour=0;classroomLoading=false;viewMotion=null;viewStamp="";inkSignature=""
         renderer.classroomInk.setStrokes(null);stopVoice(true);audio.stop();music.stop()
         tour=null;current=null;index=-1;rotationReady=false;tileStreamer?.stop();tileStreamer=null;overlay.hotspots=emptyList()
-        if(renderer.cardboard)setCardboard(false)
-        interfaceHidden=false;syncViewerInterface();classroomCover.visibility=View.VISIBLE
+        if(renderer.cardboard&&!studentMode)setCardboard(false)
+        if(studentMode)renderer.classroomWaiting=true
+        interfaceHidden=false;syncViewerInterface();classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE
         updateNavigationButtons()
     }
     private fun applyLesson(data:JSONObject){
@@ -1158,8 +1238,12 @@ class MainActivity : Activity(), SensorEventListener {
         val previousVr=cardboardRequested
         cardboardRequested=vr
         // A new lesson's default false is not an instruction to leave an existing headset session.
-        if(vr && previousVr!=true && !renderer.cardboard)setCardboard(true)
-        if(!vr && previousVr==true && renderer.cardboard)setCardboard(false)
+        if(studentMode){
+            if(!renderer.cardboard)setCardboard(true)
+        }else{
+            if(vr && previousVr!=true && !renderer.cardboard)setCardboard(true)
+            if(!vr && previousVr==true && renderer.cardboard)setCardboard(false)
+        }
         val ink=s.optJSONObject("ink")?.optJSONArray(current!!.id.toString())
         val sig=ink?.toString().orEmpty()
         if(sig!=inkSignature){inkSignature=sig;renderer.classroomInk.setStrokes(ink)}
@@ -1502,6 +1586,8 @@ class MainActivity : Activity(), SensorEventListener {
             title, detail, icon, section, enabled, active, close, tap, toggle)
 
         menus.showControls(listOf(
+            option("Режим учащегося",if(studentMode)"При запуске сразу открывается Cardboard" else "Обычный запуск приложения","VR","Подключение",
+                active={studentMode},toggle=true){setStudentMode(!studentMode)},
             option("Сервер MiniVR",serverBase,"⚙","Подключение",close=true){serverSettings()},
             option("Скачанные экскурсии", "Офлайн-библиотека", "↓", "Хранилище", enabled={groupId==0},close=true) { showOfflineTours() },
             option("Скачать экскурсию", "Сохранить все материалы", "↓", "Хранилище", enabled={groupId==0&&tour!=null&&!api.offlinePlayback},close=true) { tour?.let{downloadOffline(it.id)} },
@@ -1891,13 +1977,15 @@ class MainActivity : Activity(), SensorEventListener {
         interfaceToggle.text=if(interfaceHidden)"☰" else "−"
         interfaceToggle.contentDescription=if(interfaceHidden)"Показать интерфейс" else "Скрыть интерфейс"
         syncSceneEducationButton()
+        syncStudentModeButton()
     }
 
     private fun setCardboard(active: Boolean) {
-        if(active&&current==null){
+        if(active&&current==null&&!studentMode){
             Toast.makeText(this,"Сначала откройте панораму",Toast.LENGTH_SHORT).show()
             return
         }
+        if(active&&current==null)renderer.classroomWaiting=true
         renderer.cardboardProfile=headsetProfiles.active()
         val dm=android.util.DisplayMetrics();windowManager.defaultDisplay.getRealMetrics(dm)
         val xdpi=dm.xdpi.takeIf{it.isFinite()&&it>0f}?:dm.densityDpi.toFloat().coerceAtLeast(1f)
@@ -1913,6 +2001,8 @@ class MainActivity : Activity(), SensorEventListener {
             val waiting=lessonState?.optString("status") !in listOf("running","paused") || !rotationReady || classroomLoading
             renderer.classroomWaiting=waiting
             classroomCover.visibility=if(!active&&waiting)View.VISIBLE else View.GONE
+        }else if(active&&studentMode){
+            renderer.classroomWaiting=true
         }
         touchingPanorama=false
         if(active){renderer.motionX=0f;renderer.motionY=0f}
@@ -2050,7 +2140,10 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onResume() {
         super.onResume()
-        foreground=true;if(student.localMode&&localRetry&&groupId==0&&!localConnecting)ui.post(retryLocal);if(groupId!=0){ui.removeCallbacks(classroomPoll);ui.post(classroomPoll)}
+        foreground=true
+        if(studentMode&&!renderer.cardboard)startStudentMode()
+        else if(student.localMode&&localRetry&&groupId==0&&!localConnecting)ui.post(retryLocal)
+        if(groupId!=0){ui.removeCallbacks(classroomPoll);ui.post(classroomPoll)}
         music.resume()
         updateMusicButton()
         surface.onResume()
