@@ -516,7 +516,7 @@ object QuestBridge {
         val audioPath=scene?.optString("scene_audio")
         val sceneId=scene?.optInt("id")?:0
         val narration=QuestAudio.enter(audioPath,scene?.optJSONObject("effects")?.optInt("musicTrackId",0)?:0){
-            if(!BuildConfig.DEPTH_EDITOR&&isTour&&!offlinePlayback)QuestEducation.narrationFinished(sceneId)
+            if(!BuildConfig.DEPTH_EDITOR&&isTour&&!offlinePlayback&&selected!=null)QuestEducation.narrationFinished(selected.first,sceneId)
         }
         if(!BuildConfig.DEPTH_EDITOR&&isTour&&!offlinePlayback&&selected!=null){
             val duration=scene?.optInt("duration_seconds",20)?:20
