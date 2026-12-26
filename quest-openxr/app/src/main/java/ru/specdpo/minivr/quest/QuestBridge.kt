@@ -514,12 +514,13 @@ object QuestBridge {
         val scene=selected?.second?:runCatching{if(isTour)tourScene(index,sceneIndex)?.second else panoramaDetailForIndex(index)}.getOrNull()
         currentDescription=scene?.optString("description").orEmpty();currentDescriptionTitle=scene?.optString("title").orEmpty();descriptionPage=0
         val audioPath=scene?.optString("scene_audio")
+        val sceneId=scene?.optInt("id")?:0
         val narration=QuestAudio.enter(audioPath,scene?.optJSONObject("effects")?.optInt("musicTrackId",0)?:0){
-            if(!BuildConfig.DEPTH_EDITOR&&isTour&&!offlinePlayback)QuestEducation.narrationFinished()
+            if(!BuildConfig.DEPTH_EDITOR&&isTour&&!offlinePlayback)QuestEducation.narrationFinished(sceneId)
         }
         if(!BuildConfig.DEPTH_EDITOR&&isTour&&!offlinePlayback&&selected!=null){
             val duration=scene?.optInt("duration_seconds",20)?:20
-            QuestEducation.begin(selected.first,scene?.optInt("id")?:0,narration,duration,autoTour&&QuestClassroom.group==0)
+            QuestEducation.begin(selected.first,sceneId,narration,duration,autoTour&&QuestClassroom.group==0)
         }else QuestEducation.cancel()
     }
     @Volatile private var musicCache:List<JSONObject>?=null
