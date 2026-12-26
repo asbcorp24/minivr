@@ -49,3 +49,4 @@ jobs:
           node tests/hotspot-navigation.mjs
           node tests/vegetation-micromotion-default.mjs
           node tests/education-fullscreen-editor.mjs
+          node tests/education-prompt-fullscreen.mjs
