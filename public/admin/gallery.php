@@ -410,8 +410,8 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <hr>
 <label class="check"><input type="checkbox" name="rotation" <?=!empty($selectedEffects['rotation'])?'checked':''?>> Автоматическое вращение</label>
 <label>Скорость вращения, градусов/сек <input type="number" name="rotationSpeed" min="0" max="10" step="0.1" value="<?=galleryH((string)($selectedEffects['rotationSpeed']??1))?>"></label>
-<label class="check"><input type="checkbox" name="hideSeamDuringRotation" <?=!empty($selectedEffects['hideSeamDuringRotation'])?'checked':''?>> Не показывать шов при автоматическом вращении</label>
-<small>При включении просмотрщик разворачивает направление автоповорота у безопасной границы шва. Ручное управление сохраняется.</small>
+<label class="check"><input type="checkbox" name="hideSeamDuringRotation" <?=!empty($selectedEffects['hideSeamDuringRotation'])?'checked':''?>> Не показывать шов при ручном и автоматическом вращении</label>
+<small>Защита учитывает положение шва на экране, угол обзора и наклон камеры. При выключении вращение свободное. Настройка применяется на сайте и в нативном Android/Cardboard.</small>
 </fieldset>
 <div class="gallery-side" id="gallery-parallax-unavailable" hidden>Настройки параллакса доступны только для панорам 360° mono.</div>
 <div class="gallery-actions"><button type="submit" id="gallery-save-button">СОХРАНИТЬ ИЗМЕНЕНИЯ</button><span id="gallery-save-status" role="status" aria-live="polite" style="color:#a6d2df"></span><a class="btn" id="gallery-view-link" href="/viewer.php?id=<?=(int)$selected['id']?>" target="_blank" rel="noopener">ОТКРЫТЬ ПРОСМОТР</a></div>
