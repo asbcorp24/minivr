@@ -572,7 +572,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun connectLocal(){
         if(!student.localMode||localConnecting||isDestroyed||isFinishing)return
         localRetry=true;localConnecting=true;val epoch=groupEpoch
-        classroomCover.visibility=View.VISIBLE;classroomLabel.text="Подключение к "+serverBase
+        classroomCover.visibility=if(renderer.cardboard)View.GONE else View.VISIBLE
+        classroomLabel.text="Подключение к "+serverBase
         thread(name="MiniVR-local-login"){
             val result=runCatching{student.localLogin()}
             runOnUiThread{localConnecting=false;if(isDestroyed||isFinishing||epoch!=groupEpoch||!localRetry)return@runOnUiThread
@@ -626,7 +627,10 @@ class MainActivity : Activity(), SensorEventListener {
             val selected=(0 until groups.length()).mapNotNull{groups.optJSONObject(it)}
                 .firstOrNull{it.optInt("id")==remembered}
                 ?:if(groups.length()==1)groups.optJSONObject(0) else null
-            if(selected!=null){joinClassroom(selected.optInt("id"),selected.optString("name"));return}
+            if(selected!=null){
+                if(groupId!=selected.optInt("id"))joinClassroom(selected.optInt("id"),selected.optString("name"))
+                return
+            }
             if(groups.length()==0){
                 classroomLabel.text="Вы пока не добавлены в учебную группу"
                 Toast.makeText(this,"Ожидание добавления в учебную группу",Toast.LENGTH_LONG).show()
@@ -642,7 +646,13 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun logoutStudent(){
         localRetry=false;ui.removeCallbacks(retryLocal);leaveClassroom();signedIn=false;classroomCover.visibility=View.GONE
-        thread(name="MiniVR-logout"){runCatching{student.logout()};runOnUiThread{openCatalog()}}
+        thread(name="MiniVR-logout"){
+            runCatching{student.logout()}
+            runOnUiThread{
+                if(studentMode){renderer.classroomWaiting=true;if(!renderer.cardboard)setCardboard(true);showStudentLogin()}
+                else openCatalog()
+            }
+        }
     }
     private fun joinClassroom(id:Int,name:String){
         leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false
