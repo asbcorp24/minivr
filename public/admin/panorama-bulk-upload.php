@@ -86,7 +86,7 @@ try {
     $q->execute([
         $title, $slug, $description, $uploadedUrl, $preview,
         isset($_POST['published']) ? 1 : 0, $projection, $stereo,
-        '{}', // Default editor settings. Depth effects are configured per panorama later.
+        json_encode(['parallaxMicroMotion'=>false], JSON_THROW_ON_ERROR), // New uploads must not enable optional vegetation motion.
     ]);
     $id = (int)$db->lastInsertId();
     bulkUploadResponse(201, ['ok'=>true, 'id'=>$id, 'title'=>$title, 'preview'=>$preview]);

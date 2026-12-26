@@ -178,6 +178,8 @@ function taImport(PDO $db,string $archive,string $root):int{
             if(!is_string($r['image']??null)||!in_array($r['image'],$mapping,true))throw new RuntimeException('Оригинал панорамы отсутствует.');
             $fx=json_decode($r['effects']??'{}',true,512,JSON_THROW_ON_ERROR);
             if(!is_array($fx))throw new RuntimeException('Неверные эффекты.');
+            // Older archives may omit this option; absence must mean disabled.
+            $fx['parallaxMicroMotion']=($fx['parallaxMicroMotion']??false)===true;
             if(!empty($fx['musicTrackId']))$fx['musicTrackId']=$music[(int)$fx['musicTrackId']]??0;
             $r['effects']=taJson($fx);$r['preview']=$r['preview']?:$r['image'];
             $pid=taInsert($db,'panoramas',$r,['slug'=>'import-'.bin2hex(random_bytes(12))]);

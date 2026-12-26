@@ -758,13 +758,13 @@ function makeFoliageWindMask(original,w,h){
  return texture;
 }
 function installMicroMotion(material,band,count){
- if(effectSettings.parallaxMicroMotion===false||new URLSearchParams(location.search).get('micro_motion')==='0')return;
+ const preview=new URLSearchParams(location.search);
+ const boosted=preview.get('micro_motion_preview')==='1';
+ if((effectSettings.parallaxMicroMotion!==true&&!boosted)||preview.get('micro_motion')==='0')return;
  // Never animate every depth layer: restrict wind to the two foreground bands.
  if(!foliageWindMask)return;
  // Manual mask already defines exactly what moves; do not restrict it to depth bands.
  if(!manualFoliageMaskImage&&band<count-2)return;
- const preview=new URLSearchParams(location.search);
- const boosted=preview.get('micro_motion_preview')==='1';
  const showMask=preview.get('micro_motion_mask')==='1';
  const phase={value:0},strength={value:boosted?1:THREE.MathUtils.clamp(Number(effectSettings.parallaxMicroMotionStrength??60),0,100)/100};
  const speed=THREE.MathUtils.clamp(Number(effectSettings.parallaxMicroMotionSpeed??1),.1,5);
@@ -951,7 +951,7 @@ function makeHybridDepthGroups(source){
  const relief=desktopReliefEnabled(),nx=relief?256:128,ny=nx/2;
  const topology=adaptiveTopology(refined,0,0,1,1,nx,ny);
  foliageWindMask=null;
- if(effectSettings.parallaxMicroMotion!==false){
+ if(effectSettings.parallaxMicroMotion===true||new URLSearchParams(location.search).get('micro_motion_preview')==='1'){
   if(manualFoliageMaskImage){const maskCanvas=document.createElement('canvas');maskCanvas.width=512;maskCanvas.height=256;const maskCtx=maskCanvas.getContext('2d');maskCtx.drawImage(manualFoliageMaskImage,0,0,512,256);foliageWindMask=new THREE.CanvasTexture(maskCanvas);foliageWindMask.wrapS=THREE.RepeatWrapping;foliageWindMask.minFilter=THREE.LinearFilter;}
   else foliageWindMask=makeFoliageWindMask(original,w,h);
  }
@@ -1078,7 +1078,7 @@ let tiledPanorama=null,panoramaLoadEpoch=0;
 function tiledFoliageConfig(settings,manualMask){
  const query=new URLSearchParams(location.search);
  return {
-  enabled:settings.parallaxMicroMotion!==false&&query.get('micro_motion')!=='0',
+  enabled:(settings.parallaxMicroMotion===true||query.get('micro_motion_preview')==='1')&&query.get('micro_motion')!=='0',
   manualMask,strength:settings.parallaxMicroMotionStrength??60,
   speed:settings.parallaxMicroMotionSpeed??1,
   preview:query.get('micro_motion_preview')==='1',showMask:query.get('micro_motion_mask')==='1'
