@@ -266,6 +266,26 @@ class MainActivity : Activity(), SensorEventListener {
     private var touchingPanorama = false
     private var rotationClock = 0L
     private var lastCameraPose:FloatArray?=null
+    private fun limitSeamMovement(candidateYaw:Float,candidatePitch:Float):NativeSeamGuard.Result {
+        val scene=current
+        if(!rotationReady||scene==null||scene.projection!="360"||scene.stereo!="mono"||
+            !scene.effects.optBoolean("hideSeamDuringRotation")){
+            return NativeSeamGuard.Result(candidateYaw,candidatePitch,false,"disabled")
+        }
+        // Cardboard renders two side-by-side eye viewports. The web guard uses
+        // the dimensions of one rendered view, so use the same per-eye aspect.
+        val eyeCount=if(renderer.cardboard)2 else 1
+        val width=(renderer.viewportWidth/eyeCount).coerceAtLeast(1)
+        val height=renderer.viewportHeight.coerceAtLeast(1)
+        val fov=if(renderer.cardboard&&renderer.cardboardProfile.name!="Без коррекции")
+            renderer.cardboardProfile.fov else renderer.fieldOfView
+        val marginPx=15f*resources.displayMetrics.density
+        return NativeSeamGuard.limit(
+            renderer.yaw,renderer.pitch,candidateYaw,candidatePitch,
+            width,height,fov,enabled=true,safeMarginPx=marginPx
+        )
+    }
+
     private val rotationTick = object : Runnable {
         override fun run() {
             val now = android.os.SystemClock.uptimeMillis()
@@ -277,8 +297,11 @@ class MainActivity : Activity(), SensorEventListener {
             val pose=if(scene!=null&&time!=null&&!gyro) sampleCameraTrack(scene,time) else null
             if(pose!=null&&rotationReady){
                 val prev=lastCameraPose?:floatArrayOf(scene?.startYaw?:0f,scene?.startPitch?:0f,scene?.startFov?:75f)
-                renderer.yaw+=((pose[0]-prev[0]+540f)%360f)-180f
-                renderer.pitch=(renderer.pitch+pose[1]-prev[1]).coerceIn(-85f,85f)
+                val targetYaw=renderer.yaw+((pose[0]-prev[0]+540f)%360f)-180f
+                val targetPitch=(renderer.pitch+pose[1]-prev[1]).coerceIn(-85f,85f)
+                val limited=limitSeamMovement(targetYaw,targetPitch)
+                renderer.yaw=limited.yaw
+                renderer.pitch=limited.pitch
                 renderer.fieldOfView=(renderer.fieldOfView+pose[2]-prev[2]).coerceIn(30f,95f)
                 lastCameraPose=pose
             }
@@ -287,10 +310,14 @@ class MainActivity : Activity(), SensorEventListener {
                 val fx = scene.effects
                 val speed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
                 if (fx.optBoolean("rotation") && speed > 0f) {
-                    val step = NativeViewOrientation.rotate(renderer.yaw, rotationDirection,
-                        speed * dt, fx.optBoolean("hideSeamDuringRotation"), rotationImageWidth)
-                    renderer.yaw = step.yaw
-                    rotationDirection = step.direction
+                    val directedStep=speed*dt*rotationDirection
+                    if(fx.optBoolean("hideSeamDuringRotation")){
+                        val limited=limitSeamMovement(renderer.yaw+directedStep,renderer.pitch)
+                        renderer.yaw=limited.yaw
+                        if(limited.blocked)rotationDirection*=-1
+                    }else{
+                        renderer.yaw+=directedStep
+                    }
                 }
             }
             ui.postDelayed(this, 16L)
@@ -379,9 +406,14 @@ class MainActivity : Activity(), SensorEventListener {
                     MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1 && (!gyro || tiltOnly) && !scale.isInProgress) {
                         val dx = event.x - lastTouchX
                         val dy = event.y - lastTouchY
-                        renderer.yaw -= dx * .18f
+                        val targetYaw=renderer.yaw-dx*.18f
+                        val targetPitch=if(!gyro)
+                            (renderer.pitch+NativeViewOrientation.dragPitchDelta(dy)).coerceIn(-89f,89f)
+                            else renderer.pitch
+                        val limited=limitSeamMovement(targetYaw,targetPitch)
+                        renderer.yaw=limited.yaw
+                        renderer.pitch=limited.pitch
                         // Match MiniVR web dragging: the panorama follows the finger.
-                        if (!gyro) renderer.pitch = (renderer.pitch + NativeViewOrientation.dragPitchDelta(dy)).coerceIn(-89f, 89f)
                         renderer.motionX = (renderer.motionX + dx * .004f).coerceIn(-.8f, .8f)
                         renderer.motionY = (renderer.motionY + dy * .004f).coerceIn(-.8f, .8f)
                     }
@@ -2178,8 +2210,11 @@ class MainActivity : Activity(), SensorEventListener {
             baselineView = Pair(renderer.yaw, renderer.pitch)
         } else {
             val delta = NativeViewOrientation.relativeView(first, direction)
-            if (!tiltOnly) renderer.yaw = baselineView.first + delta.yaw
-            renderer.pitch = (baselineView.second + delta.pitch).coerceIn(-89f, 89f)
+            val targetYaw=if(!tiltOnly)baselineView.first+delta.yaw else renderer.yaw
+            val targetPitch=(baselineView.second+delta.pitch).coerceIn(-89f,89f)
+            val limited=limitSeamMovement(targetYaw,targetPitch)
+            renderer.yaw=limited.yaw
+            renderer.pitch=limited.pitch
             // Small artistic depth offset in ordinary viewing only; never filter orientation.
             if (!renderer.cardboard && previous != null) {
                 val step = NativeViewOrientation.relativeView(previous, direction)
