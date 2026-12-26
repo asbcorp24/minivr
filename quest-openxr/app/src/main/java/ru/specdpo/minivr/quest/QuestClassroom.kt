@@ -49,6 +49,18 @@ internal object QuestClassroom {
         autoLocal=true;connecting=true;val e=epoch;status="Подключение к локальному серверу"
         worker.execute{val result=runCatching{session.localLogin()};ui.post{connecting=false;if(e!=epoch||!autoLocal)return@post;result.onSuccess{data->signedIn=true;leave();group=data.getJSONArray("groups").getJSONObject(0).getInt("id");status=data.optString("name")+" · Ожидание занятия";ui.post(poll)}.onFailure{status="Нет связи: "+it.message;ui.removeCallbacks(retryLocal);if(focused)ui.postDelayed(retryLocal,5000)}}}
     }
+    fun educationItems(tour:Int):JSONObject {
+        check(::session.isInitialized){"Ученический API ещё не инициализирован"}
+        return session.educationItems(group,tour)
+    }
+    fun educationAnswer(tour:Int,lesson:String,item:Int,answer:Int):JSONObject {
+        check(::session.isInitialized){"Ученический API ещё не инициализирован"}
+        return session.educationAnswer(group,tour,lesson,item,answer)
+    }
+    fun educationFindAnswer(tour:Int,lesson:String,item:Int,yaw:Float,pitch:Float):JSONObject {
+        check(::session.isInitialized){"Ученический API ещё не инициализирован"}
+        return session.educationFindAnswer(group,tour,lesson,item,yaw,pitch)
+    }
     fun open(context:Context){
         init(context)
         val activity=context as? Activity?:return
