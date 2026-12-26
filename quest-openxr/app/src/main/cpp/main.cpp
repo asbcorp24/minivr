@@ -1373,7 +1373,7 @@ static void updateController(App& a) {
             const float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
             int action=-1;
             if(educationStage==1&&y>=380.f&&y<=432.f){if(x>=180.f&&x<=500.f)action=0;else if(x>=524.f&&x<=844.f)action=1;}
-            else if(educationStage==3&&y>=280.f&&y<=324.f){const int col=x<512.f?0:1;const int row=(int)((y-280.f)/52.f);const int candidate=row*2+col;const int count=menuCall(a,"educationButtonCount");if(candidate>=0&&candidate<count)action=candidate;}
+            else if(educationStage==3&&y>=280.f&&y<=480.f){const int row=(int)((y-280.f)/52.f);const float rowY=y-280.f-row*52.f;const int col=x<512.f?0:1;const int candidate=row*2+col;const int count=menuCall(a,"educationButtonCount");if(rowY<=44.f&&candidate>=0&&candidate<count)action=candidate;}
             else if((educationStage==4||educationStage==6)&&y>=390.f&&y<=442.f&&x>=352.f&&x<=672.f)action=0;
             if(action>=0){menuCall(a,"educationAction",action);updateMenuTexture(a);}
         }
