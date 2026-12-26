@@ -100,7 +100,7 @@ internal object QuestEducation {
         val token=synchronized(this){generation++;generation}
         ui.post{if(token!=generation)return@post;stage=NONE;items=emptyList();current=null;prompt="";subtitle="";options=emptyList();loading=false;due=false;advanceRequested=false;busy=false;resetGaze();changed()}
     }
-    fun narrationFinished(sceneId:Int){ui.post{if(scene==sceneId)markDue(generation)}}
+    fun narrationFinished(tourId:Int,sceneId:Int){ui.post{if(tour==tourId&&scene==sceneId)markDue(generation)}}
     fun setAutoAdvance(value:Boolean){ui.post{autoAdvance=value&&group==0;if(!autoAdvance)advanceRequested=false;if(due&&!loading&&items.isEmpty())finishWithoutTasks()}}
     fun takeAdvance():Boolean=synchronized(this){if(!advanceRequested)return false;advanceRequested=false;true}
 
@@ -158,7 +158,7 @@ internal object QuestEducation {
                 INTRO->{if(code==0){index=0;showCurrent()}else if(code==1){skipped=items.size;finish()}}
                 QUIZ->{if(code in options.indices)submitQuiz(code)}
                 INFO->{if(code==0)advance()}
-                DONE->{if(code==0){stage=NONE;current=null;changed()}}
+                DONE->{if(code==0){stage=NONE;current=null;if(autoAdvance)advanceRequested=true;changed()}}
                 FIND->{if(code==2)skipCurrent()}
             }
         }
