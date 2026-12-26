@@ -47,6 +47,7 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode,
   if(!hasTasks())return false;
   button.hidden=false;
   if(getMode()!=='desktop')showVRStartPrompt();
+  else if(!promptShown){promptShown=true;showList();}
   return true;
  }
  function showList(){
@@ -136,8 +137,11 @@ export function createEducationPlayer({THREE,scene,camera,renderer,root,getMode,
   }catch{}finally{if(seq===revision)loading=false;}
   if(seq!==revision)return;
   if(sceneEndedFlag){
-   if(hasTasks()){button.hidden=false;if(getMode()!=='desktop')showVRStartPrompt();}
-   else onTasksDone();
+   if(hasTasks()){
+    button.hidden=false;
+    if(getMode()!=='desktop')showVRStartPrompt();
+    else if(!promptShown){promptShown=true;showList();}
+   }else onTasksDone();
   }
  }
  refresh();
