@@ -132,9 +132,9 @@ internal object QuestEducation {
                 val a=item.optJSONArray("options")
                 options=(0 until (a?.length()?:0)).map{a?.optString(it).orEmpty()}
                 if(options.size !in 2..8){index++;showCurrent();return}
-                stage=QUIZ;subtitle+=" · выберите правильный ответ"
+                stage=QUIZ;subtitle+=" · выберите ответ, кнопка меню — пропустить"
             }
-            else->{stage=INFO;val description=item.optString("description");if(description.isNotBlank())prompt+="\n\n"+description;subtitle+=" · информационное задание";options=listOf("Продолжить")}
+            else->{stage=INFO;val description=item.optString("description");if(description.isNotBlank())prompt+="\n\n"+description;subtitle+=" · информационное задание, кнопка меню — пропустить";options=listOf("Продолжить")}
         }
         changed()
     }
@@ -156,10 +156,10 @@ internal object QuestEducation {
         ui.post{
             when(stage){
                 INTRO->{if(code==0){index=0;showCurrent()}else if(code==1){skipped=items.size;finish()}}
-                QUIZ->{if(code in options.indices)submitQuiz(code)}
-                INFO->{if(code==0)advance()}
+                QUIZ->{if(code==99)skipCurrent()else if(code in options.indices)submitQuiz(code)}
+                INFO->{if(code==99)skipCurrent()else if(code==0)advance()}
                 DONE->{if(code==0){stage=NONE;current=null;if(autoAdvance)advanceRequested=true;changed()}}
-                FIND->{if(code==2)skipCurrent()}
+                FIND->{if(code==2||code==99)skipCurrent()}
             }
         }
     }
