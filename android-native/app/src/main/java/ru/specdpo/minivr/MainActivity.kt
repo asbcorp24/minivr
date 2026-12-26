@@ -293,7 +293,15 @@ class MainActivity : Activity(), SensorEventListener {
         return floatArrayOf(((a[0]+delta*u+540f)%360f)-180f,a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u)
     }
     private var autoplay = false
+    private var sceneNarrationAvailable = false
     private val nextScene = Runnable { if (autoplay) { sceneEducationDue=true; if(sceneEducationBlocksNext()){sceneEducationAdvancePending=true;maybeStartSceneEducation()} else moveScene(1) } }
+    private fun onSceneNarrationFinished(token:Int){
+        if(token!=generation.get()||!renderer.cardboard)return
+        sceneEducationDue=true
+        if(groupId==0&&autoplay)sceneEducationAdvancePending=true
+        if(sceneEducationBlocksNext())maybeStartSceneEducation()
+        else if(groupId==0&&autoplay)moveScene(1)
+    }
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
@@ -670,7 +678,6 @@ class MainActivity : Activity(), SensorEventListener {
         clearSceneEducation()
         if(tourId<=0||api.offlinePlayback)return
         sceneEducationLoading=true
-        armSceneEducation(scene)
         val epoch=sceneEducationEpoch
         val group=groupId
         val sceneId=scene.id
@@ -1403,9 +1410,10 @@ class MainActivity : Activity(), SensorEventListener {
                     val stops = tour?.hotspots?.filter { it.sceneId == scene.id } ?: emptyList()
                     overlay.hotspots = stops
                     loadSceneEducation(scene,tour?.id?:0)
-                    audio.enterScene(scene.audio){
-                        if(token==generation.get()){sceneEducationDue=true;maybeStartSceneEducation()}
+                    sceneNarrationAvailable=audio.enterScene(scene.audio){
+                        onSceneNarrationFinished(token)
                     }
+                    if(!sceneNarrationAvailable)armSceneEducation(scene)
                     narrationPaused = false
                     if(groupId!=0){overlay.hotspots=emptyList();applyClassroomSettings()}
                     val trackId = scene.effects.optInt("musicTrackId", 0)
@@ -1571,6 +1579,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun scheduleNext(scene: SceneEntry) {
         if(groupId!=0||sceneEducationActive)return
+        if(renderer.cardboard&&sceneNarrationAvailable)return
         val seconds = (scene.durationSeconds ?: scene.effects.optInt("tourDuration", 30))
         if (seconds > 0 && tour != null)
             ui.postDelayed(nextScene, seconds.coerceIn(1, 3600) * 1000L)
