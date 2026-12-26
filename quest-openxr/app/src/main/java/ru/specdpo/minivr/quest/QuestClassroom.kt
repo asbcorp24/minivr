@@ -129,6 +129,7 @@ internal object QuestClassroom {
             status="Режим ученика · подключение"
             if(session.localMode)connectLocal()else if(signedIn)groups(activity)else login(activity)
         }else{
+            autoLocal=false
             ui.removeCallbacks(retryGroups);ui.removeCallbacks(retryLocal)
             leave();status=if(signedIn)"Самостоятельный просмотр" else "Вход учащегося"
         }
@@ -208,8 +209,8 @@ internal object QuestClassroom {
         group=row.optInt("id");lastGroupId=group
         prefs.edit().putInt("last_group_id",group).apply()
         status="Ожидание занятия"
-        if(studentMode)focused=true
-        if(focused)ui.post(poll)
+        focused=true
+        ui.post(poll)
     }
     private fun leave(){
         epoch++;group=0;state=null;pollBusy=false;lesson="";ui.removeCallbacks(poll);stopVoice(true);QuestAudio.pauseByUser(false)
@@ -243,7 +244,8 @@ internal object QuestClassroom {
                                     if(studentMode)activityRef?.get()?.let{activity->login(activity)}
                                 }
                             }else if(it is StudentSession.Failure&&it.code==403){
-                                leave();status="Группа недоступна"
+                                leave();lastGroupId=0;prefs.edit().remove("last_group_id").apply()
+                                status="Группа недоступна"
                                 if(studentMode){ui.removeCallbacks(retryGroups);ui.postDelayed(retryGroups,8000)}
                             }
                         }
