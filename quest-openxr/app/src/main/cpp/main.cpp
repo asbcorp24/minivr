@@ -105,6 +105,10 @@ struct App {
     XrQuaternionf menuOrientation{0.f,0.f,0.f,1.f};
     XrVector3f menuCenter{};
     bool menuAnchored{false};
+    bool educationOverlay{false};
+    int educationStage{0};
+    XrVector3f controllerRayDirection{0.f,0.f,-1.f};
+    bool controllerRayValid{false};
     int menuLayout{0};
     int menuCardCount{0};
     float menuHover{0.f};
@@ -893,7 +897,7 @@ static void startCatalog(App& a) {
     if(attached)vm->DetachCurrentThread();
 }
 static bool updateMenuTexture(App& a) {
-    if(!a.menuVisible)return a.hasMenuTexture;
+    if(!a.menuVisible&&!a.educationOverlay)return a.hasMenuTexture;
     JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
     if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return false;attached=true;}
     jclass bridge=bridgeClass(a,env);
@@ -908,7 +912,7 @@ static bool updateMenuTexture(App& a) {
     return a.hasMenuTexture;
 }
 static void pollMenuTexture(App& a){
-    if(!a.menuVisible)return;
+    if(!a.menuVisible&&!a.educationOverlay)return;
     JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
     if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
     jclass bridge=bridgeClass(a,env);
@@ -976,6 +980,12 @@ static void drawDiagnosticPanel(const EyeSwapchain& eye) {
 struct MenuRect {float x,y,w,h;};
 static std::vector<MenuRect> menuCards(const App& a){
     std::vector<MenuRect> result;
+    if(a.menuLayout==7){
+        if(a.educationStage==1){result.push_back({180,380,320,52});result.push_back({524,380,320,52});}
+        else if(a.educationStage==3){for(int i=0;i<a.menuCardCount&&i<8;i++)result.push_back({24.f+(i%2)*500.f,280.f+(i/2)*52.f,476.f,44.f});}
+        else if(a.educationStage==4||a.educationStage==6)result.push_back({352,390,320,52});
+        return result;
+    }
     if(a.menuLayout==6){for(int i=0;i<20;i++)result.push_back({22.f+i%5*198.f,122.f+i/5*68.f,184.f,58.f});return result;}
     if(a.menuLayout==5){for(int i=0;i<a.menuCardCount&&i<12;i++)result.push_back({18.f+i%4*249.f,84.f+i/4*108.f,240.f,102.f});result.insert(result.end(),{{850,37,156,32},{18,466,90,35},{116,466,90,35}});return result;}
     if(a.menuLayout==3)return {{830,6,176,32},{18,460,125,38},{151,460,125,38}};
@@ -1174,9 +1184,9 @@ static int menuCall(App& a,const char* name,int arg=0){
             if(m)result=env->CallStaticBooleanMethod(bridge,m,a.android->activity->clazz,(jint)arg,(jint)a.pendingScene,(jboolean)a.browsingTours)?1:0;
         }else if(!std::strcmp(name,"setTourMenu")){
             auto m=env->GetStaticMethodID(bridge,name,"(IIZ)V");if(m)env->CallStaticVoidMethod(bridge,m,(jint)(a.inTour?a.activeTourIndex:-1),(jint)a.tourSceneIndex,(jboolean)a.tourMenu);
-        }else if(!std::strcmp(name,"tourMenuAction")||!std::strcmp(name,"extraMenuAction")){
+        }else if(!std::strcmp(name,"tourMenuAction")||!std::strcmp(name,"extraMenuAction")||!std::strcmp(name,"educationAction")){
             auto m=env->GetStaticMethodID(bridge,name,"(I)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jint)arg);
-        }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")||!std::strcmp(name,"tourDuration")||!std::strcmp(name,"classroomMode")){
+        }else if(!std::strcmp(name,"mediaState")||!std::strcmp(name,"depthState")||!std::strcmp(name,"tourDuration")||!std::strcmp(name,"classroomMode")||!std::strcmp(name,"educationState")||!std::strcmp(name,"educationButtonCount")||!std::strcmp(name,"takeTourAdvance")){
             auto m=env->GetStaticMethodID(bridge,name,"()I");if(m)result=env->CallStaticIntMethod(bridge,m);
         }else if(!std::strcmp(name,"visibleCount")){
             auto m=env->GetStaticMethodID(bridge,name,"(Z)I");if(m)result=env->CallStaticIntMethod(bridge,m,(jboolean)a.browsingTours);
@@ -1198,6 +1208,13 @@ static int menuCall(App& a,const char* name,int arg=0){
         env->DeleteLocalRef(bridge);
     }
     if(attached)vm->DetachCurrentThread();return result;
+}
+static void educationGaze(App& a,float yaw,float pitch){
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){auto m=env->GetStaticMethodID(bridge,"educationGaze","(FF)V");if(m)env->CallStaticVoidMethod(bridge,m,(jfloat)yaw,(jfloat)pitch);if(env->ExceptionCheck())env->ExceptionClear();env->DeleteLocalRef(bridge);}
+    if(attached)vm->DetachCurrentThread();
 }
 static void requestMedia(App& a,int index,int scene){
     if(a.editor&&(a.editorSaving||a.editorDepth.dirty()))return;
@@ -1343,6 +1360,31 @@ static void updateController(App& a) {
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
     if(a.editor){editorControls(a,toggle,select);return;}
+    const int educationStage=menuCall(a,"educationState");
+    if(educationStage>0){
+        const bool interactive=educationStage==1||educationStage==3||educationStage==4||educationStage==6;
+        const bool showPanel=interactive;
+        const bool changed=educationStage!=a.educationStage||showPanel!=a.menuVisible||!a.educationOverlay;
+        a.educationStage=educationStage;a.educationOverlay=true;
+        if(a.menuVisible!=showPanel)a.menuVisible=showPanel;
+        if(changed){a.menuAnchored=false;updateMenuTexture(a);}
+        if((educationStage==2||educationStage==3||educationStage==4)&&toggle){menuCall(a,"educationAction",99);updateMenuTexture(a);}
+        else if(interactive&&select&&a.menuCursorValid){
+            const float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
+            int action=-1;
+            if(educationStage==1&&y>=380.f&&y<=432.f){if(x>=180.f&&x<=500.f)action=0;else if(x>=524.f&&x<=844.f)action=1;}
+            else if(educationStage==3&&y>=280.f&&y<=480.f){const int row=(int)((y-280.f)/52.f);const float rowY=y-280.f-row*52.f;const int col=x<512.f?0:1;const int candidate=row*2+col;const int count=menuCall(a,"educationButtonCount");if(rowY<=44.f&&candidate>=0&&candidate<count)action=candidate;}
+            else if((educationStage==4||educationStage==6)&&y>=390.f&&y<=442.f&&x>=352.f&&x<=672.f)action=0;
+            if(action>=0){menuCall(a,"educationAction",action);updateMenuTexture(a);}
+        }
+        return;
+    }
+    if(a.educationStage!=0||a.educationOverlay){
+        a.educationStage=0;a.educationOverlay=false;
+        if(a.menuVisible){a.menuVisible=false;a.menuAnchored=false;}
+    }
+    const int autoAdvance=menuCall(a,"takeTourAdvance");
+    if(autoAdvance>=0&&a.inTour&&!a.mediaPending){a.browsingTours=true;requestMedia(a,a.activeTourIndex,autoAdvance);return;}
     if(a.classroomMode!=0){
         if(toggle&&a.classroomActive&&!a.classroomHide){a.menuVisible=!a.menuVisible;a.menuAnchored=false;if(a.menuVisible)updateMenuTexture(a);}
         if(select&&a.menuVisible&&a.menuCursorValid){float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;if(x>=40&&x<=490&&y>=280&&y<=350)menuCall(a,"action",30);}
@@ -1448,6 +1490,7 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
     a.menuCursorValid = false;
     a.editorAimValid=false;
     a.rayValid=false;
+    a.controllerRayValid=false;
     a.grabDeltaX=a.grabDeltaY=0.f;
     if (a.controllerAimSpace == XR_NULL_HANDLE) {a.grabActive=false;return;}
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
@@ -1458,6 +1501,10 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
     (void)headPose;(void)headCenter;(void)fov;
     
     const XrVector3f rayWorld = rotateVector(location.pose.orientation, {0.f,0.f,-1.f});
+    a.controllerRayDirection=rayWorld;a.controllerRayValid=true;
+    a.rayStart=location.pose.position;
+    a.rayEnd={a.rayStart.x+rayWorld.x*3.f,a.rayStart.y+rayWorld.y*3.f,a.rayStart.z+rayWorld.z*3.f};
+    a.rayValid=true;
     if(a.editor&&!a.menuVisible){a.editorAimDirection=rayWorld;a.editorAimPosition=location.pose.position;a.editorAimValid=true;a.grabActive=false;return;}
     if(!a.menuVisible){
         if(a.selectHeld && !a.mediaPending){
@@ -1472,9 +1519,6 @@ static void updateMenuCursor(App& a, XrTime displayTime, const XrPosef& headPose
         return;
     }
     a.grabActive=false;
-    a.rayStart=location.pose.position;
-    a.rayEnd={a.rayStart.x+rayWorld.x*3.f,a.rayStart.y+rayWorld.y*3.f,a.rayStart.z+rayWorld.z*3.f};
-    a.rayValid=true;
     if(!a.menuAnchored)return;
     const XrVector3f origin=inverseRotateVector(a.menuOrientation,{a.rayStart.x-a.menuCenter.x,a.rayStart.y-a.menuCenter.y,a.rayStart.z-a.menuCenter.z});
     const XrVector3f dir=inverseRotateVector(a.menuOrientation,rayWorld);
@@ -1557,7 +1601,7 @@ static void renderFrame(App& a) {
     updateController(a);
     static auto lastMenu = std::chrono::steady_clock::now();
     auto now = std::chrono::steady_clock::now();
-    if(a.menuVisible && now-lastMenu>std::chrono::milliseconds(120)){pollMenuTexture(a);lastMenu=now;}
+    if((a.menuVisible||a.educationOverlay) && now-lastMenu>std::chrono::milliseconds(120)){pollMenuTexture(a);lastMenu=now;}
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     XrResult beginResult=xrBeginFrame(a.session, &bi);
     if (XR_FAILED(beginResult)) { LOGE("xrBeginFrame: %d",beginResult); return; }
@@ -1593,10 +1637,10 @@ static void renderFrame(App& a) {
         if(a.menuVisible||!a.hasDepthMap||a.mediaPending){sx=0;sy=0;}
         float stickLength=std::sqrt(sx*sx+sy*sy);
         if(stickLength>1.f){sx/=stickLength;sy/=stickLength;}
-        if(a.menuVisible&&!a.menuAnchored){
+        if((a.menuVisible||a.educationOverlay)&&!a.menuAnchored){
             a.menuCenter=headCenter;a.menuOrientation=views[0].pose.orientation;a.menuAnchored=true;
         }
-        if(!a.menuVisible)a.menuAnchored=false;
+        if(!a.menuVisible&&!a.educationOverlay)a.menuAnchored=false;
         updateMenuCursor(a, fs.predictedDisplayTime, views[0].pose, headCenter, views[0].fov);
         a.menuHover+=( (a.menuCursorValid?1.f:0.f)-a.menuHover)*(1.f-std::exp(-dt*14.f));
         float lx=std::abs(a.lookX)>.15f?a.lookX:0.f,ly=std::abs(a.lookY)>.15f?a.lookY:0.f;
@@ -1641,6 +1685,13 @@ static void renderFrame(App& a) {
         XrQuaternionf yaw{0.f,std::sin(a.lookYaw*.5f),0.f,std::cos(a.lookYaw*.5f)};
         XrQuaternionf pitch{std::sin(a.lookPitch*.5f),0.f,0.f,std::cos(a.lookPitch*.5f)};
         auto sceneRotation=multiplyQuat(yaw,pitch);
+        if(a.educationStage==2){
+            if(a.controllerRayValid){
+                const XrVector3f gaze=rotateVector(sceneRotation,a.controllerRayDirection);
+                const float degrees=57.2957795131f;
+                educationGaze(a,std::atan2(gaze.x,-gaze.z)*degrees,std::asin(std::clamp(gaze.y,-1.f,1.f))*degrees);
+            }else educationGaze(a,999.f,999.f);
+        }
         if(a.editor){
             a.sceneRotationSpeed=0;a.motionParams.fill(0.f);a.editorBrushVisible=false;
             if(!a.menuVisible&&!a.mediaPending&&!a.editorSaving&&a.editorAimValid&&a.editorDepth.valid()){
@@ -1724,11 +1775,11 @@ static void renderFrame(App& a) {
             if(autoRotating){auto sway=rotateVector(sceneView.pose.orientation,{std::sin(a.autoRotationPhase)*.035f*a.depthRotationGain,0.f,0.f});depthOffset.x+=sway.x;depthOffset.y+=sway.y;depthOffset.z+=sway.z;}
             drawPanorama(a,sceneView,depthOffset);
             drawEmitters(a,sceneView,shifted,(float)eye.height);
-            if (a.menuVisible && a.hasMenuTexture) {
+            if ((a.menuVisible||a.educationOverlay) && a.hasMenuTexture) {
                 drawMenu(a,views[i]);
             }
             else if (!a.hasPanorama) drawDiagnosticPanel(eye);
-            if(a.menuVisible)drawControllerRay(a,views[i]);
+            if(a.menuVisible||a.educationOverlay)drawControllerRay(a,views[i]);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             glFlush();

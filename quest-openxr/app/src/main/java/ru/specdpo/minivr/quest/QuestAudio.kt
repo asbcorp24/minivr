@@ -36,6 +36,7 @@ internal object QuestAudio {
  @Volatile private var trackId=0
  @Volatile private var musicPaused=false
  @Volatile private var musicTitle="Музыка"
+ private var narrationEnd:(()->Unit)?=null
  fun label()=musicTitle+if(musicPaused) " · пауза" else ""
  fun musicControl(delta:Int){worker.execute{val tracks=QuestBridge.musicTracks();if(tracks.isEmpty())return@execute;ui.post{
   if(delta==0 && music!=null){musicPaused=!musicPaused;sync()}else{
@@ -51,7 +52,7 @@ internal object QuestAudio {
   val p=MediaPlayer()
   if(narration){release(voice);voice=p;voiceReady=false}else{release(music);music=p;musicReady=false}
   fun current()=if(narration)voice===p else music===p
-  fun end(){if(!current())return;if(narration){voice=null;voiceReady=false;startClock()}else{music=null;musicReady=false;trackId=0};release(p);volume()}
+  fun end(){if(!current())return;val callback=if(narration)narrationEnd.also{narrationEnd=null}else null;if(narration){voice=null;voiceReady=false;startClock()}else{music=null;musicReady=false;trackId=0};release(p);volume();callback?.invoke()}
   try{
    p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(if(narration)AudioAttributes.CONTENT_TYPE_SPEECH else AudioAttributes.CONTENT_TYPE_MUSIC).build())
    p.setDataSource(url);p.isLooping=!narration
@@ -59,16 +60,22 @@ internal object QuestAudio {
    p.setOnCompletionListener{end()};p.setOnErrorListener{_,_,_->end();true};p.prepareAsync()
   }catch(_:Exception){end()}
  }
- fun enter(path:String?,id:Int){narrationPosition=-1f;ui.post{
-  release(voice);voice=null;voiceReady=false;startClock();volume()
-  QuestBridge.audioUrl(path)?.let{load(it,true)}
-  if(id>0&&id!=trackId){trackId=id;val token=++request
-   worker.execute{val url=QuestBridge.audioUrl(QuestBridge.soundtrack(id));ui.post{if(token==request){if(url!=null)load(url,false)else trackId=0}}}
+ fun enter(path:String?,id:Int,onNarrationEnd:(()->Unit)?=null):Boolean{
+  val url=QuestBridge.audioUrl(path)
+  narrationPosition=-1f
+  ui.post{
+   narrationEnd=if(url!=null)onNarrationEnd else null
+   release(voice);voice=null;voiceReady=false;startClock();volume()
+   if(url!=null)load(url,true)
+   if(id>0&&id!=trackId){trackId=id;val token=++request
+    worker.execute{val musicUrl=QuestBridge.audioUrl(QuestBridge.soundtrack(id));ui.post{if(token==request){if(musicUrl!=null)load(musicUrl,false)else trackId=0}}}
+   }
   }
- }}
+  return url!=null
+ }
  fun state(state:Int){ui.post{
   active=state==1
-  if(state==2){request++;trackId=0;release(music);release(voice);music=null;voice=null;musicReady=false;voiceReady=false;startClock()}
+  if(state==2){request++;narrationEnd=null;trackId=0;release(music);release(voice);music=null;voice=null;musicReady=false;voiceReady=false;startClock()}
   else sync()
  }}
 }
