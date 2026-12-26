@@ -101,7 +101,7 @@ internal object QuestEducation {
         ui.post{if(token!=generation)return@post;stage=NONE;items=emptyList();current=null;prompt="";subtitle="";options=emptyList();loading=false;due=false;advanceRequested=false;busy=false;resetGaze();changed()}
     }
     fun narrationFinished(sceneId:Int){ui.post{if(scene==sceneId)markDue(generation)}}
-    fun setAutoAdvance(value:Boolean){ui.post{autoAdvance=value&&group==0;if(due&&!loading&&items.isEmpty())finishWithoutTasks()}}
+    fun setAutoAdvance(value:Boolean){ui.post{autoAdvance=value&&group==0;if(!autoAdvance)advanceRequested=false;if(due&&!loading&&items.isEmpty())finishWithoutTasks()}}
     fun takeAdvance():Boolean=synchronized(this){if(!advanceRequested)return false;advanceRequested=false;true}
 
     private fun changed(){revision++}
