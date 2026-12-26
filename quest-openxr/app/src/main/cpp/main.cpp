@@ -980,6 +980,7 @@ static void drawDiagnosticPanel(const EyeSwapchain& eye) {
 struct MenuRect {float x,y,w,h;};
 static std::vector<MenuRect> menuCards(const App& a){
     std::vector<MenuRect> result;
+    if(a.menuLayout==8)return {{40.f,280.f,450.f,70.f}};
     if(a.menuLayout==7){
         if(a.educationStage==1){result.push_back({180,380,320,52});result.push_back({524,380,320,52});}
         else if(a.educationStage==3){for(int i=0;i<a.menuCardCount&&i<8;i++)result.push_back({24.f+(i%2)*500.f,280.f+(i/2)*52.f,476.f,44.f});}

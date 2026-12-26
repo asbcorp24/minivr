@@ -818,7 +818,7 @@ object QuestBridge {
     private var menuVersion=0
     @Volatile private var deliveredGeometry=0
     @JvmStatic fun menuContentStamp():String =
-        "${QuestClassroom.signedIn}|${QuestClassroom.group}|${QuestClassroom.status}|${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else QuestEducation.revision()}"
+        "${QuestClassroom.studentMode}|${QuestClassroom.signedIn}|${QuestClassroom.group}|${QuestClassroom.status}|${menuRevision.get()}|${catalogStatus}|${depthStatus}|${preloadStatus}|${QuestAudio.label()}|${if(BuildConfig.DEPTH_EDITOR)QuestDepthEditor.revision else QuestEducation.revision()}"
     @JvmStatic fun requestMenuBitmap(context:Context,selected:Int,tour:Boolean){
         synchronized(menuLock){
             menuRequested=MenuRequest(context.applicationContext,selected,tour,++menuVersion)
@@ -1042,7 +1042,7 @@ object QuestBridge {
     // Geometry metadata uses the same page and layout as the menu texture.
     @JvmStatic fun menuGeometry(selectedIndex:Int,isTour:Boolean):Int {
         if(!BuildConfig.DEPTH_EDITOR&&QuestEducation.active)return 700+QuestEducation.buttonCount()
-        if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0))return 0
+        if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0))return 801
         if(BuildConfig.DEPTH_EDITOR&&QuestDepthEditor.panel)return 600
         if(BuildConfig.DEPTH_EDITOR)return 500+minOf(12,(visibleRows(false).size-(selectedIndex/12)*12).coerceAtLeast(0))
         if(extraPanel!=0)return (extraPanel+2)*100
@@ -1072,10 +1072,10 @@ object QuestBridge {
         rect(0f,0f,1024f,512f,Color.argb(245,5,15,24))
         text("MINI VR",18f,28f,24f,cyan)
         if(!BuildConfig.DEPTH_EDITOR&&(QuestClassroom.group!=0)){
-            text("Учебная экскурсия",165f,28f,24f,cyan)
+            text(if(QuestClassroom.studentMode)"Режим ученика" else "Учебная экскурсия",165f,28f,24f,cyan)
             text(QuestClassroom.status,40f,165f,30f,Color.WHITE,940f)
-            text(preloadStatus,40f,210f,22f,cyan)
-            rect(40f,280f,450f,70f,dark);text("Вход / учебные группы",58f,325f,24f,cyan)
+            text(if(QuestClassroom.studentMode)"Автовход включён · группа "+QuestClassroom.group else preloadStatus,40f,210f,22f,cyan)
+            rect(40f,280f,450f,70f,dark);text("Настройки ученика / группы",58f,325f,24f,cyan)
             return bitmap
         }
         if(BuildConfig.DEPTH_EDITOR){
@@ -1138,7 +1138,7 @@ object QuestBridge {
             rect(660f,460f,250f,38f,dark);text("♫ Музыка",680f,486f,18f,cyan)
             return bitmap
         }
-        val tabs=listOf("Панорамы","Экскурсии","Избранное","Настройки","Группы")
+        val tabs=listOf("Панорамы","Экскурсии","Избранное","Настройки",if(QuestClassroom.studentMode)"Ученик ✓" else "Группы")
         tabs.forEachIndexed { i,s->val x=158f+i*166f;rect(x,6f,160f,32f,if((i==0&&!isTour&&!favoriteOnly&&!settings)||(i==1&&isTour&&!favoriteOnly&&!settings)||(i==2&&favoriteOnly)||(i==3&&settings))active else dark);text(s,x+9f,27f,16f,cyan,145f)}
         val rows=visibleRows(isTour);val selected=if(rows.isEmpty())0 else Math.floorMod(selectedIndex,rows.size);val page=selected/12
         if(settings){
