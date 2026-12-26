@@ -96,6 +96,10 @@ internal object QuestEducation {
         }
     }
 
+    fun cancel(){
+        val token=synchronized(this){generation++;generation}
+        ui.post{if(token!=generation)return@post;stage=NONE;items=emptyList();current=null;prompt="";subtitle="";options=emptyList();loading=false;due=false;advanceRequested=false;busy=false;resetGaze();changed()}
+    }
     fun narrationFinished(){ui.post{markDue(generation)}}
     fun setAutoAdvance(value:Boolean){ui.post{autoAdvance=value&&group==0;if(due&&!loading&&items.isEmpty())finishWithoutTasks()}}
     fun takeAdvance():Boolean=synchronized(this){if(!advanceRequested)return false;advanceRequested=false;true}
