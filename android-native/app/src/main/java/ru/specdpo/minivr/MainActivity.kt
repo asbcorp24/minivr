@@ -148,6 +148,9 @@ class MainActivity : Activity(), SensorEventListener {
     private var localConnecting=false
     private var localRetry=true
     private val retryLocal=Runnable { if(foreground&&localRetry&&groupId==0) connectLocal() }
+    private val retryStudentGroups=Runnable {
+        if(foreground&&studentMode&&signedIn&&groupId==0&&!student.localMode)loadStudentGroupsForStartup()
+    }
     private var groupId=0
     private var groupEpoch=0
     private var foreground=false
@@ -527,7 +530,7 @@ class MainActivity : Activity(), SensorEventListener {
             if(!renderer.cardboard)setCardboard(true)
             startStudentMode()
         }else{
-            localRetry=false;ui.removeCallbacks(retryLocal)
+            localRetry=false;ui.removeCallbacks(retryLocal);ui.removeCallbacks(retryStudentGroups)
             if(groupId!=0)leaveClassroom()
             renderer.classroomWaiting=false
             if(renderer.cardboard)setCardboard(false)
@@ -555,6 +558,7 @@ class MainActivity : Activity(), SensorEventListener {
                     }else{
                         notifyUser("Не удалось загрузить учебные группы: "+(it.message?:"Нет связи"))
                         Toast.makeText(this,"Проверьте подключение к серверу учащихся",Toast.LENGTH_LONG).show()
+                        ui.removeCallbacks(retryStudentGroups);ui.postDelayed(retryStudentGroups,8000)
                     }
                 }
             }
@@ -634,8 +638,10 @@ class MainActivity : Activity(), SensorEventListener {
             if(groups.length()==0){
                 classroomLabel.text="Вы пока не добавлены в учебную группу"
                 Toast.makeText(this,"Ожидание добавления в учебную группу",Toast.LENGTH_LONG).show()
+                ui.removeCallbacks(retryStudentGroups);ui.postDelayed(retryStudentGroups,8000)
                 return
             }
+            ui.removeCallbacks(retryStudentGroups)
         }
         val labels=(0 until groups.length()).map{groups.getJSONObject(it).optString("name")}
         android.app.AlertDialog.Builder(this).setTitle(data.optString("name")+" — учебные группы")
@@ -655,6 +661,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun joinClassroom(id:Int,name:String){
+        ui.removeCallbacks(retryStudentGroups)
         leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false
         if(studentMode){
             studentModePrefs.edit().putInt("last_group_id",id).apply()
@@ -2135,7 +2142,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     override fun onPause() {
-        foreground=false;ui.removeCallbacks(classroomPoll);stopVoice(false)
+        foreground=false;ui.removeCallbacks(classroomPoll);ui.removeCallbacks(retryStudentGroups);stopVoice(false)
         renderer.education.resetDwell()
         ui.removeCallbacks(nextScene)
         ui.removeCallbacks(sceneEducationTimer)
@@ -2170,7 +2177,7 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onDestroy() {
         renderer.onContextRestored=null
         prefetchEpoch.incrementAndGet();prefetchWorker.shutdownNow();api.pinMedia(emptyList())
-        foreground=false;groupEpoch++;ui.removeCallbacks(retryLocal);ui.removeCallbacks(classroomPoll);stopVoice(true)
+        foreground=false;groupEpoch++;ui.removeCallbacks(retryLocal);ui.removeCallbacks(retryStudentGroups);ui.removeCallbacks(classroomPoll);stopVoice(true)
         generation.incrementAndGet()
         ui.removeCallbacks(rotationTick)
         tileStreamer?.stop()
