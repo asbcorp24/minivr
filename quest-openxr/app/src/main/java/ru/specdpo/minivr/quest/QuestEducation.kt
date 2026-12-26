@@ -100,7 +100,7 @@ internal object QuestEducation {
         val token=synchronized(this){generation++;generation}
         ui.post{if(token!=generation)return@post;stage=NONE;items=emptyList();current=null;prompt="";subtitle="";options=emptyList();loading=false;due=false;advanceRequested=false;busy=false;resetGaze();changed()}
     }
-    fun narrationFinished(){ui.post{markDue(generation)}}
+    fun narrationFinished(sceneId:Int){ui.post{if(scene==sceneId)markDue(generation)}}
     fun setAutoAdvance(value:Boolean){ui.post{autoAdvance=value&&group==0;if(due&&!loading&&items.isEmpty())finishWithoutTasks()}}
     fun takeAdvance():Boolean=synchronized(this){if(!advanceRequested)return false;advanceRequested=false;true}
 
@@ -142,7 +142,7 @@ internal object QuestEducation {
         current=null;stage=DONE;prompt="Задания завершены";subtitle="Баллы: $points · Верно: $correct · Пропущено: $skipped";options=listOf(if(autoAdvance)"Продолжение экскурсии…" else "Закрыть");changed()
         if(autoAdvance){
             val token=generation
-            ui.postDelayed({if(token==generation&&stage==DONE){stage=NONE;advanceRequested=true;changed()}},1500L)
+            ui.postDelayed({if(token==generation&&stage==DONE){stage=NONE;advanceRequested=autoAdvance;changed()}},1500L)
         }
     }
     private fun advance(){
@@ -171,7 +171,7 @@ internal object QuestEducation {
     }
     private fun processGaze(yaw:Float,pitch:Float){
         if(stage!=FIND||busy)return
-        if(!yaw.isFinite()||!pitch.isFinite()){resetGaze();return}
+        if(!yaw.isFinite()||!pitch.isFinite()||yaw !in -180f..180f||pitch !in -90f..90f){resetGaze();return}
         val now=android.os.SystemClock.uptimeMillis()
         if(gazeSince==0L){gazeYaw=yaw;gazePitch=pitch;gazeSince=now;gazeFired=false;return}
         val dyaw=((yaw-gazeYaw+540f)%360f)-180f
