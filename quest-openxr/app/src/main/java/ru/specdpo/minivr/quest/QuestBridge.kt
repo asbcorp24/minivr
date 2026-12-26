@@ -782,7 +782,8 @@ object QuestBridge {
         return 0
     }
     @JvmStatic fun takeTourAdvance():Int{
-        if(!autoTour||QuestClassroom.group!=0||!QuestEducation.takeAdvance())return -1
+        val pending=QuestEducation.takeAdvance()
+        if(!pending||!autoTour||QuestClassroom.group!=0||activeTourIndex<0)return -1
         val count=tourRows().size
         return if(count>0)Math.floorMod(activeTourScene+1,count) else -1
     }
