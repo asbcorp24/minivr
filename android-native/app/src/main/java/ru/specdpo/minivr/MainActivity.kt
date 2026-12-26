@@ -651,7 +651,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(labels.isEmpty())classroomLabel.text="Вы пока не добавлены в учебную группу"
     }
     private fun logoutStudent(){
-        localRetry=false;ui.removeCallbacks(retryLocal);leaveClassroom();signedIn=false;classroomCover.visibility=View.GONE
+        localRetry=false;ui.removeCallbacks(retryLocal);ui.removeCallbacks(retryStudentGroups);leaveClassroom();signedIn=false;classroomCover.visibility=View.GONE
         thread(name="MiniVR-logout"){
             runCatching{student.logout()}
             runOnUiThread{
@@ -2159,8 +2159,10 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         foreground=true
-        if(studentMode&&!renderer.cardboard)startStudentMode()
-        else if(student.localMode&&localRetry&&groupId==0&&!localConnecting)ui.post(retryLocal)
+        if(studentMode){
+            if(!renderer.cardboard)startStudentMode()
+            else if(signedIn&&groupId==0&&!student.localMode)loadStudentGroupsForStartup()
+        }else if(student.localMode&&localRetry&&groupId==0&&!localConnecting)ui.post(retryLocal)
         if(groupId!=0){ui.removeCallbacks(classroomPoll);ui.post(classroomPoll)}
         music.resume()
         updateMusicButton()
