@@ -262,7 +262,6 @@ class MainActivity : Activity(), SensorEventListener {
     private var narrationPaused = false
     private var rotationReady = false
     private var rotationDirection = 1
-    private var rotationImageWidth = 4096
     private var touchingPanorama = false
     private var rotationClock = 0L
     private var lastCameraPose:FloatArray?=null
@@ -1576,7 +1575,6 @@ class MainActivity : Activity(), SensorEventListener {
                 loadDepthAndMasks(scene, token)
                 runOnUiThread {
                     if (token != generation.get()) { tiles?.stop(); return@runOnUiThread }
-                    rotationImageWidth = imageWidth
                     rotationReady = true
                     tileStreamer = tiles
                     tiles?.start()
