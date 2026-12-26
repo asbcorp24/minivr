@@ -1562,7 +1562,6 @@ class MainActivity : Activity(), SensorEventListener {
                     scene.projection, scene.stereo,
                     scene.effects.optBoolean("mirrorHorizontal", false), aspect
                 )
-                val imageWidth = bitmap.width
                 renderer.offerImage(bitmap, spec, NativeSceneEffects.from(scene.effects))
                 val nativeModels = scene.objects.mapNotNull { item ->
                     runCatching {
