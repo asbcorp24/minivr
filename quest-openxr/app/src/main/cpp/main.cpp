@@ -1209,6 +1209,13 @@ static int menuCall(App& a,const char* name,int arg=0){
     }
     if(attached)vm->DetachCurrentThread();return result;
 }
+static void educationGaze(App& a,float yaw,float pitch){
+    JavaVM* vm=a.android->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    jclass bridge=bridgeClass(a,env);
+    if(bridge){auto m=env->GetStaticMethodID(bridge,"educationGaze","(FF)V");if(m)env->CallStaticVoidMethod(bridge,m,(jfloat)yaw,(jfloat)pitch);if(env->ExceptionCheck())env->ExceptionClear();env->DeleteLocalRef(bridge);}
+    if(attached)vm->DetachCurrentThread();
+}
 static void requestMedia(App& a,int index,int scene){
     if(a.editor&&(a.editorSaving||a.editorDepth.dirty()))return;
     if(a.editor){a.editorDepth=DepthBrush{};a.editorArmed=false;a.editorPanel=false;a.editorBrushVisible=false;}
@@ -1353,6 +1360,31 @@ static void updateController(App& a) {
     bool toggle=readButton(a,a.menuToggleAction,a.menuToggleHeld);
     bool select=readButton(a,a.selectAction,a.selectHeld);
     if(a.editor){editorControls(a,toggle,select);return;}
+    const int educationStage=menuCall(a,"educationState");
+    if(educationStage>0){
+        const bool interactive=educationStage==1||educationStage==3||educationStage==4||educationStage==6;
+        const bool showPanel=interactive;
+        const bool changed=educationStage!=a.educationStage||showPanel!=a.menuVisible||!a.educationOverlay;
+        a.educationStage=educationStage;a.educationOverlay=true;
+        if(a.menuVisible!=showPanel){a.menuVisible=showPanel;a.menuAnchored=false;}
+        if(changed)updateMenuTexture(a);
+        if(educationStage==2&&toggle){menuCall(a,"educationAction",2);updateMenuTexture(a);}
+        else if(interactive&&select&&a.menuCursorValid){
+            const float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;
+            int action=-1;
+            if(educationStage==1&&y>=380.f&&y<=432.f){if(x>=180.f&&x<=500.f)action=0;else if(x>=524.f&&x<=844.f)action=1;}
+            else if(educationStage==3&&y>=280.f&&y<=324.f){const int col=x<512.f?0:1;const int row=(int)((y-280.f)/52.f);const int candidate=row*2+col;const int count=menuCall(a,"educationButtonCount");if(candidate>=0&&candidate<count)action=candidate;}
+            else if((educationStage==4||educationStage==6)&&y>=390.f&&y<=442.f&&x>=352.f&&x<=672.f)action=0;
+            if(action>=0){menuCall(a,"educationAction",action);updateMenuTexture(a);}
+        }
+        return;
+    }
+    if(a.educationStage!=0||a.educationOverlay){
+        a.educationStage=0;a.educationOverlay=false;
+        if(a.menuVisible){a.menuVisible=false;a.menuAnchored=false;}
+    }
+    const int autoAdvance=menuCall(a,"takeTourAdvance");
+    if(autoAdvance>=0&&a.inTour&&!a.mediaPending){a.browsingTours=true;requestMedia(a,a.activeTourIndex,autoAdvance);return;}
     if(a.classroomMode!=0){
         if(toggle&&a.classroomActive&&!a.classroomHide){a.menuVisible=!a.menuVisible;a.menuAnchored=false;if(a.menuVisible)updateMenuTexture(a);}
         if(select&&a.menuVisible&&a.menuCursorValid){float x=a.menuCursor.x*1024.f,y=(1.f-a.menuCursor.y)*512.f;if(x>=40&&x<=490&&y>=280&&y<=350)menuCall(a,"action",30);}
@@ -1653,6 +1685,13 @@ static void renderFrame(App& a) {
         XrQuaternionf yaw{0.f,std::sin(a.lookYaw*.5f),0.f,std::cos(a.lookYaw*.5f)};
         XrQuaternionf pitch{std::sin(a.lookPitch*.5f),0.f,0.f,std::cos(a.lookPitch*.5f)};
         auto sceneRotation=multiplyQuat(yaw,pitch);
+        if(a.educationStage==2){
+            if(a.controllerRayValid){
+                const XrVector3f gaze=rotateVector(sceneRotation,a.controllerRayDirection);
+                const float degrees=57.2957795131f;
+                educationGaze(a,std::atan2(gaze.x,-gaze.z)*degrees,std::asin(std::clamp(gaze.y,-1.f,1.f))*degrees);
+            }else educationGaze(a,999.f,999.f);
+        }
         if(a.editor){
             a.sceneRotationSpeed=0;a.motionParams.fill(0.f);a.editorBrushVisible=false;
             if(!a.menuVisible&&!a.mediaPending&&!a.editorSaving&&a.editorAimValid&&a.editorDepth.valid()){
