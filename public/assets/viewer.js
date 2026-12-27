@@ -88,6 +88,7 @@ if(new URLSearchParams(location.search).has('effects_debug')){
 let projection=root.dataset.projection||'360', stereoMode=root.dataset.stereo||'mono';
 const tour=Number(root.dataset.tour||0),backUrl=root.dataset.back||'/',embedToken=root.dataset.embedToken||'';let hotspotData=JSON.parse(document.querySelector('#hotspots-data')?.textContent||'[]');
 const tourData=JSON.parse(document.querySelector('#tour-data')?.textContent||'{"scenes":[],"current":-1}');
+const standaloneData=JSON.parse(document.querySelector('#standalone-data')?.textContent||'{"panoramas":[],"current":-1}');
 const descriptionDialog=document.querySelector('#scene-description-dialog');
 document.querySelector('#scene-description')?.addEventListener('click',()=>{
  if(!descriptionDialog)return;
@@ -294,6 +295,29 @@ function syncMobileTourNav(){
  mobileTourPrev.disabled=index<=0;mobileTourNext.disabled=index<0||index>=count-1;
  mobileTourNav.setAttribute('aria-label','Панорама '+(index+1)+' из '+count+'. Переключение панорам экскурсии');
 }
+
+/* Standalone catalogue navigation is separate from tour scene navigation. */
+const standaloneNav=document.createElement('nav');
+standaloneNav.id='minivr-standalone-nav';
+standaloneNav.setAttribute('aria-label','Переключение панорам каталога');
+const standalonePrev=document.createElement('button');
+standalonePrev.type='button';standalonePrev.textContent='‹';standalonePrev.setAttribute('aria-label','Предыдущая панорама');
+const standaloneCount=document.createElement('span');standaloneCount.setAttribute('aria-live','polite');
+const standaloneNext=document.createElement('button');
+standaloneNext.type='button';standaloneNext.textContent='›';standaloneNext.setAttribute('aria-label','Следующая панорама');
+standalonePrev.addEventListener('click',()=>goStandalonePanorama(Number(standaloneData.current)-1));
+standaloneNext.addEventListener('click',()=>goStandalonePanorama(Number(standaloneData.current)+1));
+standaloneNav.append(standalonePrev,standaloneCount,standaloneNext);
+document.body.append(standaloneNav);
+function syncStandaloneNav(){
+ const items=standaloneData.panoramas||[],count=items.length,index=Number(standaloneData.current??-1);
+ standaloneNav.hidden=!!tour||count<2||index<0;
+ standalonePrev.disabled=index<=0;
+ standaloneNext.disabled=index<0||index>=count-1;
+ standaloneCount.textContent=(index+1)+' / '+count;
+ standaloneNav.setAttribute('aria-label','Панорама '+(index+1)+' из '+count+'. Переключение панорам каталога');
+}
+syncStandaloneNav();
 
 // Real geographical map opens on demand. The right-hand rail remains the tour
 // navigator; only stops with explicit GPS coordinates receive map markers.
@@ -1128,7 +1152,22 @@ const panelW=2.6,panelH=.42,panelGeo=new THREE.ShapeGeometry(roundedRectShape(pa
 const panel=new THREE.Mesh(panelGeo,new THREE.MeshBasicMaterial({color:0x1a1a1a,opacity:0,transparent:true,side:THREE.DoubleSide,depthTest:false}));panel.position.set(0,0,-1.5);panel.renderOrder=100;hud.add(panel);
 const panelBorderGeo=new THREE.ShapeGeometry(roundedRectShape(panelW+.02,panelH+.02,.09));panelBorderGeo.translate(-(panelW+.02)/2,-(panelH+.02)/2,0);const panelBorder=new THREE.Mesh(panelBorderGeo,new THREE.MeshBasicMaterial({color:0xffffff,opacity:0,transparent:true,side:THREE.DoubleSide,depthTest:false}));panelBorder.position.z=-.001;panel.add(panelBorder);
 function hudButton(label,x,type,action,base=0x2a2a2a,hover=0x444444){const g=new THREE.Group(),m=new THREE.Mesh(new THREE.CircleGeometry(.08,32),new THREE.MeshBasicMaterial({color:base,opacity:.9,transparent:true,depthTest:false}));m.userData={interactive:true,type,action,baseColor:base,hoverColor:hover};g.add(m);const ring=new THREE.Mesh(new THREE.RingGeometry(.078,.082,32),new THREE.MeshBasicMaterial({color:0xffffff,opacity:.15,transparent:true,depthTest:false}));ring.position.z=.001;g.add(ring);const cv=document.createElement('canvas');cv.width=cv.height=64;const c=cv.getContext('2d');c.fillStyle='#fff';c.font='40px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(label,32,32);const lm=new THREE.Mesh(new THREE.PlaneGeometry(.1,.1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv),transparent:true,depthTest:false}));lm.position.z=.002;g.add(lm);g.position.set(x,0,.01);g.renderOrder=125;panel.add(g);interactive.push(m);return g}
-function goScene(i){if(classroom)return;const s=tourData.scenes[i];if(s)navigate('/viewer.php?id='+s.panorama_id+'&tour='+tour+'&scene='+s.id+(immersiveLaunch?'&immersive=1':''))}
+function standalonePanoramaUrl(index){
+ const item=standaloneData.panoramas?.[index];
+ return item?'/viewer.php?id='+item.id+(immersiveLaunch?'&immersive=1':''):null;
+}
+function goStandalonePanorama(index){
+ if(classroom)return;
+ const url=standalonePanoramaUrl(index);
+ if(url)navigate(url);
+}
+function goScene(i){
+ if(classroom)return;
+ if(tour){
+  const item=tourData.scenes[i];
+  if(item)navigate('/viewer.php?id='+item.panorama_id+'&tour='+tour+'&scene='+item.id+(immersiveLaunch?'&immersive=1':''));
+ }else goStandalonePanorama(i);
+}
 async function exitViewer(){if(renderer.xr.isPresenting){const session=renderer.xr.getSession();if(session)await session.end()}if(legacyCardboard&&legacyVRDisplay){try{await legacyVREffect.exitPresent()}catch{}}if(embedToken){location.href='/embed.php?token='+encodeURIComponent(embedToken);return}navigate(backUrl)}
 const menuGroup=new THREE.Group(),infoGroup=new THREE.Group(),contentGroup=new THREE.Group();hud.add(menuGroup,infoGroup,contentGroup);menuGroup.visible=infoGroup.visible=contentGroup.visible=false;
 function closePanels(except=null){if(except!==menuGroup)menuGroup.visible=false;if(except!==infoGroup)infoGroup.visible=false;if(except!==contentGroup){contentGroup.visible=false;clearGroup(contentGroup)}menuOpen=menuGroup.visible}
@@ -1687,6 +1726,7 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
  let nextSettings={};try{nextSettings=JSON.parse(next.dataset.effects||'{}')}catch{}
  nextSettings.timeOfDay=false;nextSettings.dayCycle=false;
  const nextTour=JSON.parse(doc.querySelector('#tour-data')?.textContent||'{}');
+ const nextStandalone=JSON.parse(doc.querySelector('#standalone-data')?.textContent||'{"panoramas":[],"current":-1}');
  const nextHotspots=JSON.parse(doc.querySelector('#hotspots-data')?.textContent||'[]');
  // Prepare the next scene before touching the one currently being viewed.
  // Depth, masks and settings must belong to the same panorama as its texture.
@@ -1722,8 +1762,13 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
   document.body.classList.remove('scene-loading');
  }else installPanorama(texture);
  tourData.current=nextTour.current??-1;
+ tourData.scenes=nextTour.scenes||[];
+ tourData.title=nextTour.title||'';
+ tourData.description=nextTour.description||'';
+ standaloneData.panoramas=nextStandalone.panoramas||[];
+ standaloneData.current=nextStandalone.current??-1;
  applySceneStartView(nextTour.scenes?.[tourData.current]);
- tourData.title=nextTour.title||'';tourData.description=nextTour.description||'';if(descriptionDialog?.open)descriptionDialog.close();
+ if(descriptionDialog?.open)descriptionDialog.close();
  trackFrames=cameraFrames(nextTour.scenes?.[tourData.current]?.camera_keyframes);trackInitial={yaw:lon,pitch:lat,fov:camera.fov};trackLast=trackInitial;
  guidedPoints=sceneNarrationPoints();
  guidedEnabled=!classroom&&!!tour&&guidedPoints.length>0;
@@ -1740,7 +1785,7 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
  const topTitle=doc.querySelector('#top b'),currentTitle=document.querySelector('#top b');
  if(topTitle&&currentTitle)currentTitle.textContent=topTitle.textContent;
  if(pushHistory)history.pushState({miniVRScene:true},'',url);
- syncTourRail();syncMobileTourNav();syncTourMap();syncMobileMotionButton();
+ syncTourRail();syncMobileTourNav();syncStandaloneNav();syncTourMap();syncMobileMotionButton();
  cardboardMenuPlaced=false;
  if(getViewerMode()===ViewerMode.CARDBOARD){cardboardMenu.visible=false;cardboardMenuPlaced=false;}
  queueNeighborPreload();
