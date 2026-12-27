@@ -40,6 +40,7 @@ $extraModels=[
  ]],
  'depth'=>['title'=>'Depth Anything V2 Small','description'=>'Генерация карт глубины панорам, стерео и Object 360 (FP32)','root'=>__DIR__.'/../models/onnx-community/depth-anything-v2-small','files'=>extraModelFiles('onnx-community/depth-anything-v2-small','709283e53fbd1183571e606f5cb37beae681336d',['config.json'=>[1,100000],'preprocessor_config.json'=>[50,100000],'onnx/model.onnx'=>[90000000,110000000]])],
  'sky'=>['title'=>'SegFormer B0','description'=>'Сегментация неба (q8, WASM)','root'=>__DIR__.'/../models/Xenova/segformer-b0-finetuned-ade-512-512','files'=>extraModelFiles('Xenova/segformer-b0-finetuned-ade-512-512','1e78fb9c976ebbac92d859ef6d7aae4253da869e',['config.json'=>[50,100000],'preprocessor_config.json'=>[50,100000],'onnx/model_quantized.onnx'=>[4000000,5000000]])],
+ 'mobileclip'=>['title'=>'MobileCLIP-S0 — ИИ-каталогизация и поиск по смыслу','description'=>'Локальный анализ панорам, смысловой поиск и поиск похожих изображений (WebGPU / WASM, q8)','root'=>__DIR__.'/../models/Xenova/mobileclip_s0','files'=>extraModelFiles('Xenova/mobileclip_s0','757d59c9c6870a76a4b0306f05f5061bca15c39f',['config.json'=>[200,2000],'preprocessor_config.json'=>[100,10000],'tokenizer.json'=>[1000000,3000000],'tokenizer_config.json'=>[100,10000],'onnx/text_model_quantized.onnx'=>[40000000,50000000],'onnx/vision_model_quantized.onnx'=>[10000000,15000000]])],
 ];
 
 function modelDownload(string $url,string $target,int $min,int $max):void {
@@ -69,7 +70,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
  if(!hash_equals($_SESSION['models_csrf'],(string)($_POST['csrf']??''))){http_response_code(403);exit('Неверный защитный токен');}
  try{
   $action=(string)($_POST['action']??'');
-  if(preg_match('/^(install|delete)_extra_(runtime|depth|sky)$/D',$action,$match)){
+  if(preg_match('/^(install|delete)_extra_(runtime|depth|sky|mobileclip)$/D',$action,$match)){
    $item=$extraModels[$match[2]];$dir=$item['root'];
    if($match[1]==='install'){
     @set_time_limit(0);
