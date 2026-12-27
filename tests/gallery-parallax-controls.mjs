@@ -34,7 +34,7 @@ assert.ok(gallery.includes("name=\"apply[<?=$key?>]\"")&&gallery.includes("tourD
  'Bulk gallery form must expose an independently selectable duration setting');
 assert.ok(gallery.includes('Время показа панорамы, секунд (0 — без автоперехода)'),
  'Bulk duration must explain that zero disables automatic advance');
-assert.ok(gallery.includes('собственное время, оно имеет приоритет'),
- 'Tour scene duration must remain higher priority than the panorama default');
+assert.ok(gallery.includes('В экскурсиях это время показа сцены по умолчанию')&&gallery.includes('для неё не задано собственное время'),
+ 'Bulk duration must be documented as the default tour-scene duration');
 
 assert.ok(generator.includes("modelPromise")&&generator.includes("expected_image"));
