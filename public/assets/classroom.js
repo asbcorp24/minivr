@@ -54,7 +54,7 @@ function syncFrame(){
 }
 function renderControls(){
  for(const id of ['audio','hide','cardboard'])$(id).checked=!!state?.[id];
- document.querySelectorAll('[data-command],#quiz-start,#prev,#next,#send-view,#release,#local-vr,#durations,#follow,#ink-mode,#ink-color,#ink-width,#ink-undo,#ink-clear').forEach(el=>el.disabled=!state);
+ document.querySelectorAll('[data-command],#quiz-start,#prev,#next,#send-view,#release,#local-vr,#durations,#apply-all-duration,#all-duration,#follow,#ink-mode,#ink-color,#ink-width,#ink-undo,#ink-clear').forEach(el=>el.disabled=!state);
  if(!state){$('scene-position').textContent='—';$('scene-position').title='Панорама не выбрана';$('scene-list').replaceChildren();signature='';return;}
  $('scene-position').textContent=(state.index+1)+' / '+state.scenes.length+' · '+state.scenes[state.index].title;
  $('scene-position').title=state.scenes[state.index].title;
@@ -123,6 +123,19 @@ if(cfg.teacher){
  $('prev').onclick=()=>command('scene',{index:state.index-1});$('next').onclick=()=>command('scene',{index:state.index+1});
  for(const id of ['audio','hide','cardboard'])$(id).onchange=()=>command(id,{value:$(id).checked});
  $('durations').onclick=()=>command('durations',{durations:[...$('scene-list').querySelectorAll('input')].map(i=>Number(i.value))});
+ $('apply-all-duration').onclick=()=>{
+  if(!state)return;
+  const raw=$('all-duration').value.trim();
+  if(raw===''){status.textContent='Укажите общее время в секундах.';return;}
+  const seconds=Number(raw);
+  if(!Number.isInteger(seconds)||seconds<0||seconds>3600){
+   status.textContent='Время должно быть целым числом от 0 до 3600 секунд.';
+   return;
+  }
+  // One group-lesson command updates every scene duration atomically.
+  // The server shares the updated state with all students on their next poll.
+  command('durations',{durations:state.scenes.map(()=>seconds)});
+ };
  $('send-view').onclick=()=>message('get-view',{force:true});
  $('follow').onchange=()=>{lastView=null;if(!$('follow').checked)command('release');else message('get-view',{force:true});};
  $('release').onclick=()=>{$('follow').checked=false;command('release');};
