@@ -38,6 +38,20 @@ internal object NativeViewOrientation {
     )
 
 
+    /** Smoothly interpolate camera yaw along the shortest route across the 360° seam. */
+    fun interpolateYaw(from:Float,to:Float,fraction:Float):Float{
+        val t=fraction.coerceIn(0f,1f)
+        val eased=t*t*(3f-2f*t)
+        return from+wrap(to-from)*eased
+    }
+
+    /** Smoothstep interpolation for pitch, zoom and other linear camera values. */
+    fun interpolateLinear(from:Float,to:Float,fraction:Float):Float{
+        val t=fraction.coerceIn(0f,1f)
+        val eased=t*t*(3f-2f*t)
+        return from+(to-from)*eased
+    }
+
     /** Legacy smoothing for Android TV only; phone tracking uses raw fused rotation. */
     fun smooth(previous: GyroAngles, current: GyroAngles, seconds: Float): GyroAngles {
         val alpha = (1.0 - kotlin.math.exp(-seconds.coerceIn(0f, .1f).toDouble() / .065)).toFloat()
