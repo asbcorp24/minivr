@@ -34,6 +34,15 @@ if(!$p){http_response_code(404);exit('Asset not found');}
 $hotspots=[];$tourScenes=[];$currentIndex=-1;
 $objectQuery=$db->prepare('SELECT id,name,file_url,format,settings FROM panorama_3d_objects WHERE panorama_id=? ORDER BY sort_order,id');$objectQuery->execute([$id]);$panoramaObjects=array_map(static function($o){$settings=json_decode($o['settings']??'{}',true)?:[];return array_merge($settings,['id'=>(int)$o['id'],'name'=>$o['name'],'url'=>$o['file_url'],'format'=>$o['format']]);},$objectQuery->fetchAll());
 
+$standalonePanoramas=[];$standaloneIndex=-1;
+if(!$tour&&!$embedded&&!$classroom){
+    $rows=$db->query('SELECT id,title FROM panoramas WHERE published=1 ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC);
+    foreach($rows as $i=>$row){
+        $standalonePanoramas[]=['id'=>(int)$row['id'],'title'=>(string)$row['title']];
+        if((int)$row['id']===$id)$standaloneIndex=$i;
+    }
+}
+
 if($tour&&$sceneId){
     $q=db()->prepare("SELECT h.*,ts.panorama_id target_panorama_id FROM hotspots h LEFT JOIN tour_scenes ts ON ts.id=h.target_scene_id WHERE h.scene_id=?");
     $q->execute([$sceneId]);$hotspots=$q->fetchAll();
@@ -65,6 +74,7 @@ if($tour&&$sceneId){
 <div id="loader"><div class="loader-ring"></div><b>MINI VR</b><span>LOADING IMMERSIVE SCENE</span></div>
 <div id="viewer" data-classroom="<?=$classroom?>" data-start-picker="<?=$startPicker?1:0?>" data-back="<?=htmlspecialchars($tour?'/tour.php?id='.$tour:'/',ENT_QUOTES,'UTF-8')?>" data-embed-token="<?=htmlspecialchars($embedToken,ENT_QUOTES,'UTF-8')?>" data-effects="<?=htmlspecialchars($p['effects']??'{}',ENT_QUOTES,'UTF-8')?>" data-3d-objects="<?=htmlspecialchars(json_encode($panoramaObjects,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),ENT_QUOTES,'UTF-8')?>" data-image="<?=htmlspecialchars($p['image'],ENT_QUOTES,'UTF-8')?>" data-tiles="<?=($p['projection']??'360')==='360'&&($p['stereo']??'mono')==='mono'&&is_file(__DIR__.'/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json')?htmlspecialchars('/tiles/'.pathinfo((string)$p['image'],PATHINFO_FILENAME).'/manifest.json',ENT_QUOTES,'UTF-8'):''?>" data-title="<?=htmlspecialchars($p['title'],ENT_QUOTES,'UTF-8')?>" data-projection="<?=htmlspecialchars($p['projection']??'360',ENT_QUOTES,'UTF-8')?>" data-stereo="<?=htmlspecialchars($p['stereo']??'mono',ENT_QUOTES,'UTF-8')?>" data-tour="<?=$tour?>" data-scene="<?=$sceneId?>" data-music-track="<?=(int)(json_decode($p['effects']??'{}',true)['musicTrackId']??0)?>"></div>
 <script id="tour-data" type="application/json"><?=json_encode(['scenes'=>$tourScenes,'current'=>$currentIndex,'title'=>$p['title'],'description'=>$p['description']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG)?></script>
+<script id="standalone-data" type="application/json"><?=json_encode(['panoramas'=>$standalonePanoramas,'current'=>$standaloneIndex],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG)?></script>
 <script id="hotspots-data" type="application/json"><?=json_encode($hotspots,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG)?></script>
 <div id="top">
 <?php if($embedded):?><a href="/viewer.php?id=<?=$id?><?=$tour?'&amp;tour='.$tour.'&amp;scene='.$sceneId:''?>" target="_blank" rel="noopener noreferrer">↗ ОТКРЫТЬ ОТДЕЛЬНО</a>
