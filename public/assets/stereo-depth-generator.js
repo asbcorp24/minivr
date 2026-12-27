@@ -5,7 +5,7 @@ const panels=document.querySelectorAll('[data-stereo-depth-panel]');
 let estimatorPromise;
 async function getEstimator(status){
   if(!estimatorPromise)estimatorPromise=(async()=>{
-    const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=1')).loadLocalAI();
+    const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=2')).loadLocalAI();
     env.allowLocalModels=true;
     const model='onnx-community/depth-anything-v2-small';
     const estimator=await pipeline('depth-estimation',model,{device:'webgpu',dtype:'fp32'}).catch(async()=>{

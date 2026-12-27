@@ -74,7 +74,7 @@ if(panel){
  let busy=false,modelPromise=null;
  async function loadModel(){
   if(!modelPromise)modelPromise=(async()=>{
-   const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=1')).loadLocalAI();
+   const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=2')).loadLocalAI();
    env.allowLocalModels=true;
    const estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'webgpu',dtype:'fp32'}).catch(()=>pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm',dtype:'fp32'}));
    return {pipeline,RawImage,estimator};

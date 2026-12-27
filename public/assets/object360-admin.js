@@ -9,7 +9,7 @@ if(form){
  let segmenterPromise;
  const blobOf=canvas=>new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Ошибка PNG')),'image/png'));
  async function removeBackground(file){
-  const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=1')).loadLocalAI();
+  const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=2')).loadLocalAI();
   env.allowLocalModels=true;
   if(!segmenterPromise)segmenterPromise=pipeline('background-removal','background-removal/ben2',{device:'webgpu',dtype:'fp16'}).catch(()=>pipeline('background-removal','background-removal/ben2',{device:'wasm',dtype:'fp16'})).catch(e=>{segmenterPromise=null;throw e;});
   const url=URL.createObjectURL(file);
@@ -80,7 +80,7 @@ if(form){
   button.disabled=true;let token=null,sceneId=null;
   try{
    setStatus('Загружаю Depth Anything V2…',1);
-   const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=1')).loadLocalAI();env.allowLocalModels=true;
+   const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=2')).loadLocalAI();env.allowLocalModels=true;
    let estimator;try{estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'webgpu',dtype:'fp32'});}catch{setStatus('WebGPU недоступен — запускаю CPU/WASM…',3);estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm',dtype:'fp32'});}
    const init=new FormData();init.set('csrf',form.elements.csrf.value);init.set('action','init');init.set('title',form.elements.title.value);init.set('description',form.elements.description.value);init.set('environment',environment,environment.name);
    setStatus('Создаю сферическое окружение…',5);
