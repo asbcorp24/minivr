@@ -74,5 +74,5 @@ internal object NativeViewOrientation {
         }
     }
 
-    private fun wrap(degrees: Float): Float = ((degrees + 540f) % 360f) - 180f
+    private fun wrap(degrees: Float): Float = ((degrees % 360f + 540f) % 360f) - 180f
 }
