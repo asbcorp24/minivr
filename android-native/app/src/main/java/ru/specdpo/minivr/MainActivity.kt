@@ -44,6 +44,8 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var previousButton: Button
     private lateinit var nextButton: Button
     private lateinit var scenesButton: Button
+    private lateinit var vrPreviousButton: Button
+    private lateinit var vrNextButton: Button
     private lateinit var musicButton: Button
     private lateinit var exitVr: Button
     private lateinit var batteryWarning: TextView
@@ -221,6 +223,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private val generation = AtomicInteger()
     private var catalog: List<CatalogEntry> = emptyList()
+    private var cachedPanoramaEntries: List<CatalogEntry> = emptyList()
     private var tour: TourEntry? = null
     private var index = -1
     private var current: SceneEntry? = null
@@ -598,7 +601,7 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         previousButton = button("◀ Назад") { moveScene(-1) }
-        scenesButton = button("▦ Сцены") { openScenes() }
+        scenesButton = button("▦ Каталог") { if(tour!=null)openScenes() else openCatalog() }
         nextButton = button("Далее ▶") { moveScene(1) }
         addPrimary(previousButton)
         addPrimary(scenesButton, 1.25f)
@@ -646,6 +649,16 @@ class MainActivity : Activity(), SensorEventListener {
             topMargin = dp(7)
             rightMargin = dp(7)
         })
+        vrPreviousButton=button("‹"){moveScene(-1)}.apply{
+            visibility=View.GONE;textSize=25f;minWidth=0;minHeight=0;minimumWidth=0;minimumHeight=0
+            setPadding(0,0,0,0);alpha=.62f;contentDescription="Предыдущая панорама"
+        }
+        root.addView(vrPreviousButton,FrameLayout.LayoutParams(dp(38),dp(52),Gravity.CENTER_VERTICAL or Gravity.LEFT).apply{leftMargin=dp(2)})
+        vrNextButton=button("›"){moveScene(1)}.apply{
+            visibility=View.GONE;textSize=25f;minWidth=0;minHeight=0;minimumWidth=0;minimumHeight=0
+            setPadding(0,0,0,0);alpha=.62f;contentDescription="Следующая панорама"
+        }
+        root.addView(vrNextButton,FrameLayout.LayoutParams(dp(38),dp(52),Gravity.CENTER_VERTICAL or Gravity.RIGHT).apply{rightMargin=dp(2)})
         batteryWarning=TextView(this).apply{
             visibility=View.GONE
             textSize=11f
@@ -1527,7 +1540,13 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showCatalogDialog() {
         thread(name = "MiniVR-cache-list") {
             val cached = api.cachedPanoramas()
-            runOnUiThread { if (!isFinishing && !isDestroyed) showCatalogEntries(cached) }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    cachedPanoramaEntries = cached
+                    showCatalogEntries(cached)
+                    updateNavigationButtons()
+                }
+            }
         }
     }
 
@@ -1560,7 +1579,9 @@ class MainActivity : Activity(), SensorEventListener {
                 val refreshedCache = runCatching { api.cachedPanoramas() }.getOrDefault(cached)
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
+                    cachedPanoramaEntries = refreshedCache
                     result.onSuccess { catalog = it }
+                    updateNavigationButtons()
                     complete(result.map { catalogItems(refreshedCache) })
                 }
             }
@@ -1748,16 +1769,48 @@ class MainActivity : Activity(), SensorEventListener {
         return "Сцена ${index + 1} из ${t.scenes.size}"
     }
 
+    private fun standaloneNavigationEntries(): List<CatalogEntry> {
+        val published = catalog.filter { !it.isTour }
+        val cached = cachedPanoramaEntries
+        val selected = selectedMaterialId
+        // Keep the server's catalogue order for published panoramas. If the
+        // current item exists only in the offline cache, browse that cache list.
+        if (selected != null && published.any { it.id == selected }) return published
+        if (selected != null && cached.any { it.id == selected }) return cached
+        return published.ifEmpty { cached }
+    }
+
     private fun updateNavigationButtons() {
         if (!::previousButton.isInitialized) return
-        val size = if(groupId!=0)0 else tour?.scenes?.size ?: 0
-        previousButton.isEnabled = size > 0 && index > 0
-        nextButton.isEnabled = size > 0 && index < size - 1
-        scenesButton.isEnabled = size > 0
+        val scenes = tour?.scenes
+        val standalone = if (scenes == null) standaloneNavigationEntries() else emptyList()
+        val size = if (groupId != 0) 0 else scenes?.size ?: standalone.size
+        val position = when {
+            groupId != 0 -> -1
+            scenes != null -> index
+            else -> standalone.indexOfFirst { it.id == selectedMaterialId }
+        }
+        previousButton.isEnabled = size > 0 && position > 0
+        nextButton.isEnabled = size > 0 && position >= 0 && position < size - 1
+        scenesButton.isEnabled = groupId == 0 && (scenes?.isNotEmpty() ?: standalone.isNotEmpty())
         previousButton.alpha = if (previousButton.isEnabled) 1f else .4f
         nextButton.alpha = if (nextButton.isEnabled) 1f else .4f
         scenesButton.alpha = if (scenesButton.isEnabled) 1f else .4f
-        scenesButton.text = if (size > 0) "▦ ${index + 1}/$size" else "▦ Сцены"
+        scenesButton.text = when {
+            scenes != null && size > 0 -> "▦ ${position + 1}/$size"
+            standalone.isNotEmpty() && position >= 0 -> "▦ ${position + 1}/$size"
+            else -> "▦ Каталог"
+        }
+        syncCardboardNavigation()
+    }
+
+    private fun syncCardboardNavigation() {
+        if (!::vrPreviousButton.isInitialized || !::vrNextButton.isInitialized) return
+        val items = if (groupId == 0 && tour == null) standaloneNavigationEntries() else emptyList()
+        val position = items.indexOfFirst { it.id == selectedMaterialId }
+        val visible = renderer.cardboard && !interfaceHidden && items.size > 1 && position >= 0
+        vrPreviousButton.visibility = if (visible && position > 0) View.VISIBLE else View.GONE
+        vrNextButton.visibility = if (visible && position < items.lastIndex) View.VISIBLE else View.GONE
     }
 
     private fun depthAvailable(): Boolean {
@@ -1862,13 +1915,27 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun moveScene(direction: Int) {
         if(groupId!=0||sceneEducationActive)return
-        val scenes = tour?.scenes ?: return
+        val activeTour = tour
+        if (activeTour == null) {
+            val panoramas = standaloneNavigationEntries()
+            val position = panoramas.indexOfFirst { it.id == selectedMaterialId }
+            val target = position + direction
+            if (target in panoramas.indices) {
+                val item = panoramas[target]
+                val cachedOnly = catalog.none { !it.isTour && it.id == item.id }
+                openPanorama(item.id, cachedOnly)
+            } else {
+                Toast.makeText(this, if(direction > 0) "Конец каталога" else "Начало каталога", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val scenes = activeTour.scenes
         val next = index + direction
         if (next in scenes.indices) {
             index = next
             displayScene(scenes[next])
-        } else if(direction>0&&tour!=null) {
-            if(soloQuizCompletedTour!=tour!!.id)startStandaloneEducation() else Toast.makeText(this,"Конец маршрута · тест уже пройден",Toast.LENGTH_SHORT).show()
+        } else if(direction>0) {
+            if(soloQuizCompletedTour!=activeTour.id)startStandaloneEducation() else Toast.makeText(this,"Конец маршрута · тест уже пройден",Toast.LENGTH_SHORT).show()
         } else Toast.makeText(this, "Начало маршрута", Toast.LENGTH_SHORT).show()
     }
 
@@ -2176,6 +2243,7 @@ class MainActivity : Activity(), SensorEventListener {
         interfaceToggle.visibility=if(classroom||vr)View.GONE else View.VISIBLE
         interfaceToggle.text=if(interfaceHidden)"☰" else "−"
         interfaceToggle.contentDescription=if(interfaceHidden)"Показать интерфейс" else "Скрыть интерфейс"
+        syncCardboardNavigation()
         syncSceneEducationButton()
         syncStudentModeButton()
         updateBatteryWarning()

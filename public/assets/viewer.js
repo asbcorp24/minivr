@@ -88,6 +88,7 @@ if(new URLSearchParams(location.search).has('effects_debug')){
 let projection=root.dataset.projection||'360', stereoMode=root.dataset.stereo||'mono';
 const tour=Number(root.dataset.tour||0),backUrl=root.dataset.back||'/',embedToken=root.dataset.embedToken||'';let hotspotData=JSON.parse(document.querySelector('#hotspots-data')?.textContent||'[]');
 const tourData=JSON.parse(document.querySelector('#tour-data')?.textContent||'{"scenes":[],"current":-1}');
+const standaloneData=JSON.parse(document.querySelector('#standalone-data')?.textContent||'{"panoramas":[],"current":-1}');
 const descriptionDialog=document.querySelector('#scene-description-dialog');
 document.querySelector('#scene-description')?.addEventListener('click',()=>{
  if(!descriptionDialog)return;
@@ -112,12 +113,20 @@ function tourSceneUrl(index){
  return target.pathname+target.search;
 }
 function scheduleNeighborScenes(){
- if(!tour||preloadSaveData||document.visibilityState==='hidden'||tourData.current<0)return;
- const index=tourData.current;
- const candidates=[index+1,index-1,index+2].filter(i=>i>=0&&i<tourData.scenes.length);
- scenePreloader.schedule(candidates.slice(0,2).map(tourSceneUrl).filter(Boolean));
+ if(preloadSaveData||document.visibilityState==='hidden')return;
+ if(tour){
+  if(tourData.current<0)return;
+  const index=tourData.current;
+  const candidates=[index+1,index-1,index+2].filter(i=>i>=0&&i<tourData.scenes.length);
+  scenePreloader.schedule(candidates.slice(0,2).map(tourSceneUrl).filter(Boolean));
+  return;
+ }
+ const index=Number(standaloneData.current??-1);
+ if(index<0)return;
+ const candidates=[index+1,index-1,index+2].filter(i=>i>=0&&i<(standaloneData.panoramas||[]).length);
+ scenePreloader.schedule(candidates.slice(0,2).map(standalonePanoramaUrl).filter(Boolean));
 }
-function queueNeighborPreload(){if(tour&&!preloadSaveData)setTimeout(scheduleNeighborScenes,700);}
+function queueNeighborPreload(){if(!preloadSaveData)setTimeout(scheduleNeighborScenes,700);}
 document.addEventListener('visibilitychange',()=>{
  if(document.visibilityState==='hidden')scenePreloader.pause();
  else if(!preloadSaveData){scenePreloader.resume();scheduleNeighborScenes();}
@@ -294,6 +303,29 @@ function syncMobileTourNav(){
  mobileTourPrev.disabled=index<=0;mobileTourNext.disabled=index<0||index>=count-1;
  mobileTourNav.setAttribute('aria-label','Панорама '+(index+1)+' из '+count+'. Переключение панорам экскурсии');
 }
+
+/* Standalone catalogue navigation is separate from tour scene navigation. */
+const standaloneNav=document.createElement('nav');
+standaloneNav.id='minivr-standalone-nav';
+standaloneNav.setAttribute('aria-label','Переключение панорам каталога');
+const standalonePrev=document.createElement('button');
+standalonePrev.type='button';standalonePrev.textContent='‹';standalonePrev.setAttribute('aria-label','Предыдущая панорама');
+const standaloneCount=document.createElement('span');standaloneCount.setAttribute('aria-live','polite');
+const standaloneNext=document.createElement('button');
+standaloneNext.type='button';standaloneNext.textContent='›';standaloneNext.setAttribute('aria-label','Следующая панорама');
+standalonePrev.addEventListener('click',()=>goStandalonePanorama(Number(standaloneData.current)-1));
+standaloneNext.addEventListener('click',()=>goStandalonePanorama(Number(standaloneData.current)+1));
+standaloneNav.append(standalonePrev,standaloneCount,standaloneNext);
+document.body.append(standaloneNav);
+function syncStandaloneNav(){
+ const items=standaloneData.panoramas||[],count=items.length,index=Number(standaloneData.current??-1);
+ standaloneNav.hidden=!!tour||count<2||index<0;
+ standalonePrev.disabled=index<=0;
+ standaloneNext.disabled=index<0||index>=count-1;
+ standaloneCount.textContent=(index+1)+' / '+count;
+ standaloneNav.setAttribute('aria-label','Панорама '+(index+1)+' из '+count+'. Переключение панорам каталога');
+}
+syncStandaloneNav();
 
 // Real geographical map opens on demand. The right-hand rail remains the tour
 // navigator; only stops with explicit GPS coordinates receive map markers.
@@ -1128,12 +1160,28 @@ const panelW=2.6,panelH=.42,panelGeo=new THREE.ShapeGeometry(roundedRectShape(pa
 const panel=new THREE.Mesh(panelGeo,new THREE.MeshBasicMaterial({color:0x1a1a1a,opacity:0,transparent:true,side:THREE.DoubleSide,depthTest:false}));panel.position.set(0,0,-1.5);panel.renderOrder=100;hud.add(panel);
 const panelBorderGeo=new THREE.ShapeGeometry(roundedRectShape(panelW+.02,panelH+.02,.09));panelBorderGeo.translate(-(panelW+.02)/2,-(panelH+.02)/2,0);const panelBorder=new THREE.Mesh(panelBorderGeo,new THREE.MeshBasicMaterial({color:0xffffff,opacity:0,transparent:true,side:THREE.DoubleSide,depthTest:false}));panelBorder.position.z=-.001;panel.add(panelBorder);
 function hudButton(label,x,type,action,base=0x2a2a2a,hover=0x444444){const g=new THREE.Group(),m=new THREE.Mesh(new THREE.CircleGeometry(.08,32),new THREE.MeshBasicMaterial({color:base,opacity:.9,transparent:true,depthTest:false}));m.userData={interactive:true,type,action,baseColor:base,hoverColor:hover};g.add(m);const ring=new THREE.Mesh(new THREE.RingGeometry(.078,.082,32),new THREE.MeshBasicMaterial({color:0xffffff,opacity:.15,transparent:true,depthTest:false}));ring.position.z=.001;g.add(ring);const cv=document.createElement('canvas');cv.width=cv.height=64;const c=cv.getContext('2d');c.fillStyle='#fff';c.font='40px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(label,32,32);const lm=new THREE.Mesh(new THREE.PlaneGeometry(.1,.1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv),transparent:true,depthTest:false}));lm.position.z=.002;g.add(lm);g.position.set(x,0,.01);g.renderOrder=125;panel.add(g);interactive.push(m);return g}
-function goScene(i){if(classroom)return;const s=tourData.scenes[i];if(s)navigate('/viewer.php?id='+s.panorama_id+'&tour='+tour+'&scene='+s.id+(immersiveLaunch?'&immersive=1':''))}
+function standalonePanoramaUrl(index){
+ const item=standaloneData.panoramas?.[index];
+ return item?'/viewer.php?id='+item.id+(immersiveLaunch?'&immersive=1':''):null;
+}
+function goStandalonePanorama(index){
+ if(classroom)return;
+ const url=standalonePanoramaUrl(index);
+ if(url)navigate(url);
+}
+function goScene(i){
+ if(classroom)return;
+ if(tour){
+  const item=tourData.scenes[i];
+  if(item)navigate('/viewer.php?id='+item.panorama_id+'&tour='+tour+'&scene='+item.id+(immersiveLaunch?'&immersive=1':''));
+ }else goStandalonePanorama(i);
+}
 async function exitViewer(){if(renderer.xr.isPresenting){const session=renderer.xr.getSession();if(session)await session.end()}if(legacyCardboard&&legacyVRDisplay){try{await legacyVREffect.exitPresent()}catch{}}if(embedToken){location.href='/embed.php?token='+encodeURIComponent(embedToken);return}navigate(backUrl)}
 const menuGroup=new THREE.Group(),infoGroup=new THREE.Group(),contentGroup=new THREE.Group();hud.add(menuGroup,infoGroup,contentGroup);menuGroup.visible=infoGroup.visible=contentGroup.visible=false;
 function closePanels(except=null){if(except!==menuGroup)menuGroup.visible=false;if(except!==infoGroup)infoGroup.visible=false;if(except!==contentGroup){contentGroup.visible=false;clearGroup(contentGroup)}menuOpen=menuGroup.visible}
 let menuOpen=false,menuPage=Math.max(0,Math.floor(Math.max(0,tourData.current)/6));
-hudButton('✕',-.72,'exit-vr',()=>exitViewer(),0x2a2a2a,0xff3366);hudButton('⊞',-.48,'gallery',()=>{const show=!menuGroup.visible;closePanels(show?menuGroup:null);menuGroup.visible=show;menuOpen=show;if(show)buildMenu()});hudButton('⏮',-.24,'previous',()=>goScene(tourData.current-1));hudButton('⏭',0,'next',()=>goScene(tourData.current+1));hudButton('⟲',.24,'reset-orientation',()=>{lon=0;lat=0});hudButton('i',.48,'info',()=>{const show=!infoGroup.visible;closePanels(show?infoGroup:null);infoGroup.visible=show});hudButton('⌂',.72,'home',()=>navigate('/'));
+const currentNavigationIndex=()=>tour?Number(tourData.current):Number(standaloneData.current);
+hudButton('✕',-.72,'exit-vr',()=>exitViewer(),0x2a2a2a,0xff3366);hudButton('⊞',-.48,'gallery',()=>{const show=!menuGroup.visible;closePanels(show?menuGroup:null);menuGroup.visible=show;menuOpen=show;if(show)buildMenu()});hudButton('⏮',-.24,'previous',()=>goScene(currentNavigationIndex()-1));hudButton('⏭',0,'next',()=>goScene(currentNavigationIndex()+1));hudButton('⟲',.24,'reset-orientation',()=>{lon=0;lat=0});hudButton('i',.48,'info',()=>{const show=!infoGroup.visible;closePanels(show?infoGroup:null);infoGroup.visible=show});hudButton('⌂',.72,'home',()=>navigate('/'));
 {const cv=document.createElement('canvas');cv.width=900;cv.height=420;const c=cv.getContext('2d');c.fillStyle='#041923f2';c.fillRect(0,0,900,420);c.strokeStyle='#55e9f8';c.lineWidth=5;c.strokeRect(4,4,892,412);c.fillStyle='#70efff';c.font='bold 25px monospace';c.fillText('SCENE INFO',40,55);c.fillStyle='#fff';c.font='bold 42px sans-serif';c.fillText((tourData.title||'').slice(0,34),40,115);c.font='25px sans-serif';const words=(tourData.description||'Нет описания').split(' ');let line='',y=170;for(const w of words){const test=line+w+' ';if(c.measureText(test).width>800){c.fillText(line,40,y);line=w+' ';y+=38}else line=test;if(y>370)break}c.fillText(line,40,y);const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),transparent:true,depthTest:false}));sp.scale.set(4.2,1.96,1);sp.position.set(0,.25,-3);sp.renderOrder=120;infoGroup.add(sp)}
 function clearGroup(g){
  for(const object of [...g.children]){
@@ -1687,6 +1735,7 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
  let nextSettings={};try{nextSettings=JSON.parse(next.dataset.effects||'{}')}catch{}
  nextSettings.timeOfDay=false;nextSettings.dayCycle=false;
  const nextTour=JSON.parse(doc.querySelector('#tour-data')?.textContent||'{}');
+ const nextStandalone=JSON.parse(doc.querySelector('#standalone-data')?.textContent||'{"panoramas":[],"current":-1}');
  const nextHotspots=JSON.parse(doc.querySelector('#hotspots-data')?.textContent||'[]');
  // Prepare the next scene before touching the one currently being viewed.
  // Depth, masks and settings must belong to the same panorama as its texture.
@@ -1722,8 +1771,13 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
   document.body.classList.remove('scene-loading');
  }else installPanorama(texture);
  tourData.current=nextTour.current??-1;
+ tourData.scenes=nextTour.scenes||[];
+ tourData.title=nextTour.title||'';
+ tourData.description=nextTour.description||'';
+ standaloneData.panoramas=nextStandalone.panoramas||[];
+ standaloneData.current=nextStandalone.current??-1;
  applySceneStartView(nextTour.scenes?.[tourData.current]);
- tourData.title=nextTour.title||'';tourData.description=nextTour.description||'';if(descriptionDialog?.open)descriptionDialog.close();
+ if(descriptionDialog?.open)descriptionDialog.close();
  trackFrames=cameraFrames(nextTour.scenes?.[tourData.current]?.camera_keyframes);trackInitial={yaw:lon,pitch:lat,fov:camera.fov};trackLast=trackInitial;
  guidedPoints=sceneNarrationPoints();
  guidedEnabled=!classroom&&!!tour&&guidedPoints.length>0;
@@ -1735,12 +1789,12 @@ async function switchSceneInPlace(url,{pushHistory=true}={}){
  closePanels();menuPage=Math.max(0,Math.floor(Math.max(0,tourData.current)/6));buildMenu();
  root.dataset.image=image;root.dataset.tiles=next.dataset.tiles||'';root.dataset.effects=next.dataset.effects||'{}';root.setAttribute('data-3d-objects',next.getAttribute('data-3d-objects')||'[]');try{panoramaObjectData=JSON.parse(root.getAttribute('data-3d-objects')||'[]')}catch{panoramaObjectData=[]}bloomStrength=panoramaObjectData.filter(o=>o.bloom&&o.visible!==false).reduce((m,o)=>Math.max(m,Number(o.bloomStrength)||1.2),0);
  root.dataset.projection=projection;root.dataset.stereo=stereoMode;
- root.dataset.scene=next.dataset.scene;root.dataset.musicTrack=next.dataset.musicTrack||'0';
+ root.dataset.scene=next.dataset.scene;root.dataset.panoramaId=next.dataset.panoramaId||'';root.dataset.musicTrack=next.dataset.musicTrack||'0';
  document.title=doc.title;
  const topTitle=doc.querySelector('#top b'),currentTitle=document.querySelector('#top b');
  if(topTitle&&currentTitle)currentTitle.textContent=topTitle.textContent;
  if(pushHistory)history.pushState({miniVRScene:true},'',url);
- syncTourRail();syncMobileTourNav();syncTourMap();syncMobileMotionButton();
+ syncTourRail();syncMobileTourNav();syncStandaloneNav();syncTourMap();syncMobileMotionButton();
  cardboardMenuPlaced=false;
  if(getViewerMode()===ViewerMode.CARDBOARD){cardboardMenu.visible=false;cardboardMenuPlaced=false;}
  queueNeighborPreload();
@@ -1774,10 +1828,15 @@ function navigate(url){
  setTimeout(()=>location.href=target.href,260)
 }
 window.addEventListener('popstate',()=>{
- if(classroom)return;
- if(!tour||location.pathname!=='/viewer.php')return;
- if(Number(new URLSearchParams(location.search).get('tour'))!==tour)return;
- if(Number(new URLSearchParams(location.search).get('scene'))===Number(root.dataset.scene))return;
+ if(classroom||location.pathname!=='/viewer.php')return;
+ const params=new URLSearchParams(location.search);
+ if(tour){
+  if(Number(params.get('tour'))!==tour)return;
+  if(Number(params.get('scene'))===Number(root.dataset.scene))return;
+ }else{
+  if(Number(params.get('tour')||0)!==0)return;
+  if(Number(params.get('id'))===Number(root.dataset.panoramaId))return;
+ }
  startSceneSwitch(location.pathname+location.search,false);
 });
 async function restoreCardboardAfterNavigation(){
@@ -1808,7 +1867,7 @@ syncCardboardCalibrationUI();
 const cardboardMenu=new THREE.Group();cardboardMenu.visible=false;scene.add(cardboardMenu);const cardboardTargets=[];let cardboardFocus=null,cardboardFocusStart=0,cardboardMenuPlaced=false;
 function cardboardLabel(text){const cv=document.createElement('canvas');cv.width=cv.height=128;const c=cv.getContext('2d');c.clearRect(0,0,128,128);c.fillStyle='#fff';c.font='bold 54px Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(text,64,64);const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;t.generateMipmaps=false;t.minFilter=THREE.LinearFilter;t.magFilter=THREE.LinearFilter;return t}
 function cardboardButton(label,x,action,type){const g=new THREE.Group();const target=new THREE.Mesh(new THREE.CircleGeometry(.18,40),new THREE.MeshBasicMaterial({color:0x0878d1,transparent:true,opacity:.82,side:THREE.DoubleSide}));target.userData={cardboardAction:action,type,baseScale:1};const icon=new THREE.Mesh(new THREE.PlaneGeometry(.22,.22),new THREE.MeshBasicMaterial({map:cardboardLabel(label),transparent:true,opacity:1,depthWrite:false,depthTest:false,alphaTest:.2,side:THREE.DoubleSide}));icon.position.z=.006;g.add(target,icon);g.position.set(x,0,0);cardboardMenu.add(g);cardboardTargets.push(target);return g}
-cardboardButton('✕',-.9,()=>toggleCardboard(),'cb-exit');cardboardButton('‹',-.6,()=>goScene(tourData.current-1),'cb-prev');cardboardButton('⊞',-.3,()=>{hud.visible=true;menuGroup.visible=!menuGroup.visible;if(menuGroup.visible)buildMenu()},'cb-gallery');cardboardButton('i',0,()=>{hud.visible=true;infoGroup.visible=!infoGroup.visible},'cb-info');cardboardButton('⌂',.3,()=>navigate('/'),'cb-home');cardboardButton('›',.6,()=>goScene(tourData.current+1),'cb-next');cardboardButton('⟲',.9,()=>{lon=0;lat=0},'cb-reset');
+cardboardButton('✕',-.9,()=>toggleCardboard(),'cb-exit');cardboardButton('‹',-.6,()=>goScene(currentNavigationIndex()-1),'cb-prev');cardboardButton('⊞',-.3,()=>{hud.visible=true;menuGroup.visible=!menuGroup.visible;if(menuGroup.visible)buildMenu()},'cb-gallery');cardboardButton('i',0,()=>{hud.visible=true;infoGroup.visible=!infoGroup.visible},'cb-info');cardboardButton('⌂',.3,()=>navigate('/'),'cb-home');cardboardButton('›',.6,()=>goScene(currentNavigationIndex()+1),'cb-next');cardboardButton('⟲',.9,()=>{lon=0;lat=0},'cb-reset');
 const cardboardReticle=new THREE.Group();
 const cbReticleBase=new THREE.Mesh(new THREE.CircleGeometry(.009,32),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.95,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
 const cbReticleFuse=new THREE.Mesh(new THREE.RingGeometry(.014,.017,48,1,Math.PI/2,.001),new THREE.MeshBasicMaterial({color:0x00d8ff,transparent:true,opacity:.95,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
