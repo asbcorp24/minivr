@@ -119,7 +119,7 @@ def main():
     p=argparse.ArgumentParser(description='MiniVR: загрузка SQLite и архивов для Windows')
     p.add_argument('--site',default='https://vr.specdpo.ru')
     p.add_argument('--output',type=pathlib.Path,default=pathlib.Path.home()/'MiniVR-backup')
-    p.add_argument('--delay',type=int,default=20)
+    p.add_argument('--delay',type=int,default=5)
     p.add_argument('--schema',type=pathlib.Path,default=pathlib.Path(__file__).resolve().parents[1]/'schema.sql')
     a=p.parse_args()
     if a.delay<0:p.error('Delay must be nonnegative')
