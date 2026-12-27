@@ -3,7 +3,7 @@ import {generateTiledDepth} from './depth-tiled-estimation.js?v=4';
 import {buildThresholds} from './depth-layer-logic.js?v=adaptive1';
 async function separateSky(out,img,pipeline,RawImage,status){
  // Semantic segmentation, not a color heuristic: ADE20K sky class.
- const segment=await pipeline('image-segmentation','Xenova/segformer-b0-finetuned-ade-512-512',{device:'wasm'});
+ const segment=await pipeline('image-segmentation','Xenova/segformer-b0-finetuned-ade-512-512',{device:'wasm',dtype:'q8'});
  try {
   const c=document.createElement('canvas');c.width=1024;c.height=512;
   c.getContext('2d').drawImage(img,0,0,c.width,c.height);
@@ -74,9 +74,9 @@ if(panel){
  let busy=false,modelPromise=null;
  async function loadModel(){
   if(!modelPromise)modelPromise=(async()=>{
-   const {pipeline,RawImage,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/+esm');
-   env.allowLocalModels=false;
-   const estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'webgpu'}).catch(()=>pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm'}));
+   const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=1')).loadLocalAI();
+   env.allowLocalModels=true;
+   const estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'webgpu',dtype:'fp32'}).catch(()=>pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm',dtype:'fp32'}));
    return {pipeline,RawImage,estimator};
   })().catch(e=>{modelPromise=null;throw e;});
   return modelPromise;
