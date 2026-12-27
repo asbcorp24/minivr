@@ -38,8 +38,8 @@ $extraModels=[
  'ort-wasm-simd-threaded.jsep.mjs'=>['url'=>$runtimeBase.'ort-wasm-simd-threaded.jsep.mjs','min'=>10000,'max'=>5000000],
  'ort-wasm-simd-threaded.jsep.wasm'=>['url'=>$runtimeBase.'ort-wasm-simd-threaded.jsep.wasm','min'=>1000000,'max'=>100000000],
  ]],
- 'depth'=>['title'=>'Depth Anything V2 Small','description'=>'Генерация карт глубины панорам, стерео и Object 360 (FP32)','root'=>__DIR__.'/../models/onnx-community/depth-anything-v2-small','files'=>extraModelFiles('onnx-community/depth-anything-v2-small','34f40a4',['config.json'=>[50,100000],'preprocessor_config.json'=>[50,100000],'onnx/model.onnx'=>[90000000,110000000]])],
- 'sky'=>['title'=>'SegFormer B0','description'=>'Сегментация неба (q8, WASM)','root'=>__DIR__.'/../models/Xenova/segformer-b0-finetuned-ade-512-512','files'=>extraModelFiles('Xenova/segformer-b0-finetuned-ade-512-512','1e78fb9',['config.json'=>[50,100000],'preprocessor_config.json'=>[50,100000],'onnx/model_quantized.onnx'=>[4000000,5000000]])],
+ 'depth'=>['title'=>'Depth Anything V2 Small','description'=>'Генерация карт глубины панорам, стерео и Object 360 (FP32)','root'=>__DIR__.'/../models/onnx-community/depth-anything-v2-small','files'=>extraModelFiles('onnx-community/depth-anything-v2-small','709283e53fbd1183571e606f5cb37beae681336d',['config.json'=>[50,100000],'preprocessor_config.json'=>[50,100000],'onnx/model.onnx'=>[90000000,110000000]])],
+ 'sky'=>['title'=>'SegFormer B0','description'=>'Сегментация неба (q8, WASM)','root'=>__DIR__.'/../models/Xenova/segformer-b0-finetuned-ade-512-512','files'=>extraModelFiles('Xenova/segformer-b0-finetuned-ade-512-512','1e78fb9c976ebbac92d859ef6d7aae4253da869e',['config.json'=>[50,100000],'preprocessor_config.json'=>[50,100000],'onnx/model_quantized.onnx'=>[4000000,5000000]])],
 ];
 
 function modelDownload(string $url,string $target,int $min,int $max):void {
@@ -55,8 +55,8 @@ function modelDownload(string $url,string $target,int $min,int $max):void {
    $in=@fopen($url,'rb',false,$ctx);if(!$in)throw new RuntimeException('Не удалось скачать файл модели (нужен cURL или allow_url_fopen)');
    stream_copy_to_stream($in,$out);fclose($in);
   }
- }finally{fclose($out);}
- $size=@filesize($tmp);if($size===false||$size<$min||$size>$max){@unlink($tmp);throw new RuntimeException('Некорректный размер загруженного файла: '.(int)$size);}
+ }catch(Throwable $e){fclose($out);@unlink($tmp);throw new RuntimeException('Не удалось загрузить '.basename($target).' с '.$url.': '.$e->getMessage(),0,$e);}finally{if(is_resource($out))fclose($out);}
+ $size=@filesize($tmp);if($size===false||$size<$min||$size>$max){@unlink($tmp);throw new RuntimeException('Некорректный размер файла '.basename($target).': '.(int)$size.' байт; ожидается '.$min.'–'.$max.' байт. Источник: '.$url);}
  if(!rename($tmp,$target)){@unlink($tmp);throw new RuntimeException('Не удалось сохранить файл модели');}
 }
 function modelStatus(string $root,array $files):array{
