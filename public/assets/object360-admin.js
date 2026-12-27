@@ -9,9 +9,9 @@ if(form){
  let segmenterPromise;
  const blobOf=canvas=>new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Ошибка PNG')),'image/png'));
  async function removeBackground(file){
-  const {pipeline,RawImage,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/+esm');
-  env.allowLocalModels=false;
-  if(!segmenterPromise)segmenterPromise=pipeline('background-removal','onnx-community/BEN2-ONNX',{device:'webgpu'}).catch(()=>pipeline('background-removal','onnx-community/BEN2-ONNX',{device:'wasm'})).catch(e=>{segmenterPromise=null;throw e;});
+  const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=1')).loadLocalAI();
+  env.allowLocalModels=true;
+  if(!segmenterPromise)segmenterPromise=pipeline('background-removal','background-removal/ben2',{device:'webgpu',dtype:'fp16'}).catch(()=>pipeline('background-removal','background-removal/ben2',{device:'wasm',dtype:'fp16'})).catch(e=>{segmenterPromise=null;throw e;});
   const url=URL.createObjectURL(file);
   try{const model=await segmenterPromise;const result=await model(await RawImage.fromURL(url));const image=Array.isArray(result)?result[0]:result;return await blobOf(image.toCanvas());}finally{URL.revokeObjectURL(url);}
  }
@@ -80,8 +80,8 @@ if(form){
   button.disabled=true;let token=null,sceneId=null;
   try{
    setStatus('Загружаю Depth Anything V2…',1);
-   const {pipeline,RawImage,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/+esm');env.allowLocalModels=false;
-   let estimator;try{estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'webgpu'});}catch{setStatus('WebGPU недоступен — запускаю CPU/WASM…',3);estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm'});}
+   const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=1')).loadLocalAI();env.allowLocalModels=true;
+   let estimator;try{estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'webgpu',dtype:'fp32'});}catch{setStatus('WebGPU недоступен — запускаю CPU/WASM…',3);estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm',dtype:'fp32'});}
    const init=new FormData();init.set('csrf',form.elements.csrf.value);init.set('action','init');init.set('title',form.elements.title.value);init.set('description',form.elements.description.value);init.set('environment',environment,environment.name);
    setStatus('Создаю сферическое окружение…',5);
    let response=await fetch('/admin/object360.php',{method:'POST',body:init,credentials:'same-origin'});let result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error||'Не удалось создать сферу');

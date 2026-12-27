@@ -427,7 +427,7 @@ if (panel) {
         if (!response.ok) throw Error('Модель не установлена на сервере. Откройте админку → Нейросети и скачайте SlimSAM.');
         const manifest = await response.json();
         if (manifest?.status?.ready !== true) throw Error('Файлы модели на сервере неполные. В админке откройте «Нейросети» и восстановите SlimSAM.');
-        aiRuntimeModule = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/+esm');
+        aiRuntimeModule = await (await import('./local-ai-runtime.js?v=1')).loadLocalAI();
         const { SamModel, AutoProcessor, RawImage, env } = aiRuntimeModule;
         env.localModelPath = '/models/';
         env.allowLocalModels = true;

@@ -25,6 +25,23 @@ $files=[
  'onnx/vision_encoder.onnx'=>['url'=>"https://huggingface.co/Xenova/slimsam-77-uniform/resolve/$revision/onnx/vision_encoder_quantized.onnx",'min'=>1000000,'max'=>30000000],
  'onnx/prompt_encoder_mask_decoder.onnx'=>['url'=>"https://huggingface.co/Xenova/slimsam-77-uniform/resolve/$revision/onnx/prompt_encoder_mask_decoder_quantized.onnx",'min'=>1000000,'max'=>20000000],
 ];
+
+function extraModelFiles(string $repo,string $revision,array $names):array {
+ $result=[];
+ foreach($names as $name=>$limits)$result[$name]=['url'=>"https://huggingface.co/$repo/resolve/$revision/$name",'min'=>$limits[0],'max'=>$limits[1]];
+ return $result;
+}
+$runtimeBase='https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/dist/';
+$extraModels=[
+ 'runtime'=>['title'=>'Transformers.js 3.7.6 + ONNX Runtime','description'=>'Общие локальные библиотеки WebGPU / WASM для всех редакторов','root'=>__DIR__.'/../models/runtime/transformers-3.7.6','files'=>[
+ 'transformers.min.js'=>['url'=>$runtimeBase.'transformers.min.js','min'=>100000,'max'=>10000000],
+ 'ort-wasm-simd-threaded.jsep.mjs'=>['url'=>$runtimeBase.'ort-wasm-simd-threaded.jsep.mjs','min'=>10000,'max'=>5000000],
+ 'ort-wasm-simd-threaded.jsep.wasm'=>['url'=>$runtimeBase.'ort-wasm-simd-threaded.jsep.wasm','min'=>1000000,'max'=>100000000],
+ ]],
+ 'depth'=>['title'=>'Depth Anything V2 Small','description'=>'Генерация карт глубины панорам, стерео и Object 360 (FP32)','root'=>__DIR__.'/../models/onnx-community/depth-anything-v2-small','files'=>extraModelFiles('onnx-community/depth-anything-v2-small','34f40a4',['config.json'=>[50,100000],'preprocessor_config.json'=>[50,100000],'onnx/model.onnx'=>[90000000,110000000]])],
+ 'sky'=>['title'=>'SegFormer B0','description'=>'Сегментация неба (q8, WASM)','root'=>__DIR__.'/../models/Xenova/segformer-b0-finetuned-ade-512-512','files'=>extraModelFiles('Xenova/segformer-b0-finetuned-ade-512-512','1e78fb9',['config.json'=>[50,100000],'preprocessor_config.json'=>[50,100000],'onnx/model_quantized.onnx'=>[4000000,5000000]])],
+];
+
 function modelDownload(string $url,string $target,int $min,int $max):void {
  $dir=dirname($target);if(!is_dir($dir)&&!mkdir($dir,0755,true))throw new RuntimeException('Не удалось создать каталог модели');
  $tmp=$target.'.part';$out=fopen($tmp,'wb');if(!$out)throw new RuntimeException('Не удалось создать временный файл');
@@ -52,7 +69,26 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
  if(!hash_equals($_SESSION['models_csrf'],(string)($_POST['csrf']??''))){http_response_code(403);exit('Неверный защитный токен');}
  try{
   $action=(string)($_POST['action']??'');
-  if($action==='install'){
+  if(preg_match('/^(install|delete)_extra_(runtime|depth|sky)$/D',$action,$match)){
+   $item=$extraModels[$match[2]];$dir=$item['root'];
+   if($match[1]==='install'){
+    @set_time_limit(0);
+    foreach($item['files'] as $name=>$meta){
+     $target=$dir.'/'.$name;$size=is_file($target)?(int)filesize($target):0;
+     if($size<$meta['min']||$size>$meta['max'])modelDownload($meta['url'],$target,$meta['min'],$meta['max']);
+    }
+    $manifestData=json_encode(['id'=>$match[2],'installed_at'=>gmdate('c'),'status'=>modelStatus($dir,$item['files'])],JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES);
+    if(file_put_contents($dir.'/minivr-manifest.json',$manifestData,LOCK_EX)===false)throw new RuntimeException('Не удалось сохранить манифест');
+    $message=$item['title'].' — файлы установлены.';
+   }else{
+    if(is_dir($dir)){
+     $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+     foreach($it as $f){if($f->isDir()&&!$f->isLink())rmdir($f->getPathname());else unlink($f->getPathname());}
+     rmdir($dir);
+    }
+    $message=$item['title'].' — файлы удалены.';
+   }
+  }elseif($action==='install'){
    foreach($files as $name=>$meta){$target=$root.'/'.$name;$size=is_file($target)?(int)filesize($target):0;if($size<$meta['min']||$size>$meta['max'])modelDownload($meta['url'],$target,$meta['min'],$meta['max']);}
    $manifest=['id'=>'slimsam-77-uniform','revision'=>$revision,'license'=>'Apache-2.0','installed_at'=>gmdate('c'),'status'=>modelStatus($root,$files)];
    if(!is_dir($root)&&!mkdir($root,0755,true))throw new RuntimeException('Не удалось создать папку модели');
@@ -91,4 +127,11 @@ function h($v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITU
 <table class="model-files"><tbody><?php foreach($benStatus['files'] as $f):?><tr><td><?=h($f['name'])?></td><td><?=number_format($f['size']/1048576,2,',',' ')?> МБ</td><td><?=$f['ready']?'✓ готов':'— отсутствует'?></td></tr><?php endforeach;?></tbody></table>
 <?php if($benManifest):?><p class="muted">Установлена: <?=h($benManifest['installed_at']??'неизвестно')?> · Модель хранится локально на сервере.</p><?php endif;?>
 <form method="post" class="model-actions"><input type="hidden" name="csrf" value="<?=h($_SESSION['models_csrf'])?>"><button name="action" value="install_ben2"><?=$benStatus['ready']?'Проверить / восстановить BEN2':'Скачать BEN2 на сервер'?></button><?php if(array_sum(array_column($benStatus['files'],'size'))>0):?><button class="danger" name="action" value="delete_ben2" onclick="return confirm('Удалить BEN2 с сервера?')">Удалить BEN2</button><?php endif;?></form><p class="muted">Файлы модели обслуживаются тем же менеджером MiniVR. Если файлы уже установлены, повторная загрузка не выполняется.</p></section>
+<?php foreach($extraModels as $key=>$item): $extraStatus=modelStatus($item['root'],$item['files']);?>
+<section class="model-card"><div class="model-head"><div><h2><?=h($item['title'])?></h2><p class="muted"><?=h($item['description'])?></p></div><span class="model-status <?=$extraStatus['ready']?'ready':''?>"><?=$extraStatus['ready']?'УСТАНОВЛЕНА':'НЕ УСТАНОВЛЕНА'?></span></div>
+<p>Размер: <?=number_format($extraStatus['bytes']/1048576,1,',',' ')?> МБ</p>
+<table class="model-files"><tbody><?php foreach($extraStatus['files'] as $f):?><tr><td><?=h($f['name'])?></td><td><?=number_format($f['size']/1048576,2,',',' ')?> МБ</td><td><?=$f['ready']?'✓ готов':'— отсутствует'?></td></tr><?php endforeach;?></tbody></table>
+<form method="post" class="model-actions"><input type="hidden" name="csrf" value="<?=h($_SESSION['models_csrf'])?>"><button name="action" value="install_extra_<?=h($key)?>"><?=$extraStatus['ready']?'Проверить / восстановить файлы':'Скачать на сервер'?></button><?php if($extraStatus['bytes']>0):?><button class="danger" name="action" value="delete_extra_<?=h($key)?>" onclick="return confirm('Удалить файлы с сервера?')">Удалить</button><?php endif;?></form>
+<p class="muted">Внешняя загрузка только при установке администратором. Браузеры используют файлы с этого сервера.</p></section>
+<?php endforeach;?>
 </main></body></html>

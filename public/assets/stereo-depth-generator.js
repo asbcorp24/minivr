@@ -5,12 +5,12 @@ const panels=document.querySelectorAll('[data-stereo-depth-panel]');
 let estimatorPromise;
 async function getEstimator(status){
   if(!estimatorPromise)estimatorPromise=(async()=>{
-    const {pipeline,RawImage,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/+esm');
-    env.allowLocalModels=false;
+    const {pipeline,RawImage,env}=await (await import('./local-ai-runtime.js?v=1')).loadLocalAI();
+    env.allowLocalModels=true;
     const model='onnx-community/depth-anything-v2-small';
-    const estimator=await pipeline('depth-estimation',model,{device:'webgpu'}).catch(async()=>{
+    const estimator=await pipeline('depth-estimation',model,{device:'webgpu',dtype:'fp32'}).catch(async()=>{
       status.textContent='WebGPU недоступен. Запускаю WASM…';
-      return pipeline('depth-estimation',model,{device:'wasm'});
+      return pipeline('depth-estimation',model,{device:'wasm',dtype:'fp32'});
     });
     return {estimator,RawImage};
   })().catch(e=>{estimatorPromise=null;throw e});
