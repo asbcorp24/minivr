@@ -225,7 +225,7 @@ def main():
     p.add_argument("--config", type=pathlib.Path, required=True)
     p.add_argument("--root", type=pathlib.Path, required=True)
     p.add_argument("--schema", type=pathlib.Path, required=True)
-    p.add_argument("--delay", type=int, default=20)
+    p.add_argument("--delay", type=int, default=5)
     a = p.parse_args()
     cfg = json.loads(a.config.read_text(encoding="utf-8"))
     site = str(cfg.get("site", "https://vr.specdpo.ru")).rstrip("/")

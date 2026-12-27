@@ -223,7 +223,7 @@ class App{
 #else
   command="python3 ";
 #endif
-  command+=quoteCommandPath(script)+" --config "+quoteCommandPath(syncConfig)+" --root "+quoteCommandPath(appDir)+" --schema "+quoteCommandPath(schema)+" --delay 20 > "+quoteCommandPath(syncLog)+" 2>&1";
+  command+=quoteCommandPath(script)+" --config "+quoteCommandPath(syncConfig)+" --root "+quoteCommandPath(appDir)+" --schema "+quoteCommandPath(schema)+" --delay 5 > "+quoteCommandPath(syncLog)+" 2>&1";
   {
    std::lock_guard guard(syncMutex);check(!syncRunning,"Синхронизация уже выполняется",409);
    if(syncThread.joinable())syncThread.join();
