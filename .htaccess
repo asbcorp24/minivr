@@ -1,4 +1,10 @@
 Options -Indexes
+
+# ONNX Runtime loads its JSEP backend as an ES module and streams WASM binaries.
+<IfModule mod_mime.c>
+  AddType application/javascript .mjs
+  AddType application/wasm .wasm
+</IfModule>
 RewriteEngine On
 # Preserve bearer authorization through Apache CGI/FastCGI and internal rewrites.
 RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
