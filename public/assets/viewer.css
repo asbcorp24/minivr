@@ -93,3 +93,20 @@
  #minivr-standalone-nav button{width:36px;height:36px;min-height:36px;font-size:26px;border-radius:9px}
  #minivr-standalone-nav span{display:block;min-width:40px;text-align:center;font:600 11px system-ui;color:#d9faff;white-space:nowrap}
 }
+
+
+/* Phone-only cleanup: keep the panorama unobstructed by optional controls. */
+@media(max-width:767px){
+ #mobile-motion-parallax{display:none!important}
+ #minivr-viewer-quality{
+  top:calc(env(safe-area-inset-top,0px) + 92px)!important;
+  right:10px!important;bottom:auto!important;
+  width:84px!important;min-width:84px!important;max-width:84px!important;
+  height:32px!important;padding:4px 5px!important;
+  border-radius:8px!important;font:10px system-ui!important;
+  opacity:.9!important;z-index:16!important;
+ }
+ #minivr-viewer-quality option{font:13px system-ui!important;color:#fff;background:#071824}
+ #controls{gap:3px;padding:4px;max-width:calc(100vw - 16px)}
+ #controls button{padding:6px 5px;font-size:8px}
+}

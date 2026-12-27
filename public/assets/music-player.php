@@ -17,6 +17,25 @@ body:has(#viewer).cardboard #music-player,body:has(#viewer).xr-presenting #music
 body.music-player-hidden #music-player{display:none}
 #music-player.minimized > :not(.music-minimize){display:none!important}
 @media(max-width:600px){#music-player{flex-wrap:nowrap}}
+
+/* On phones the shared soundtrack player should stay a compact utility, not a banner. */
+@media(max-width:767px){
+ body:has(#viewer) #music-player{
+  top:48px;right:8px;left:auto;bottom:auto;
+  display:flex;flex-wrap:nowrap;gap:3px;
+  width:max-content;max-width:calc(100vw - 16px);
+  padding:4px 5px;border-radius:10px;
+ }
+ body:has(#viewer) #music-player button{
+  width:24px;height:24px;min-width:24px;padding:0;font-size:11px;
+ }
+ body:has(#viewer) #music-player .music-meta{max-width:72px;min-width:0}
+ body:has(#viewer) #music-player .music-title{font-size:10px}
+ body:has(#viewer) #music-player .music-artist,
+ body:has(#viewer) #music-player .music-volume{display:none!important}
+ body:has(#viewer) #music-player .music-minimize{width:22px;height:22px;min-width:22px}
+}
+
 </style>
 <div id="music-player" aria-label="Музыкальный плеер">
 <button class="music-prev" aria-label="Предыдущий трек">❮</button>

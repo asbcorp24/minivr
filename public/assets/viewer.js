@@ -904,9 +904,14 @@ function installViewerQualityControl(){
  select.setAttribute('aria-label','Качество просмотра');
  select.title='Качество изображения и параллакса';
  select.style.cssText='position:fixed;right:12px;bottom:12px;z-index:10002;background:#071824;color:#fff;border:1px solid #43849d;border-radius:8px;padding:7px;font:13px sans-serif;max-width:185px';
- for(const [value,label] of [['auto','Качество: авто'],['standard','Качество: стандарт'],['high','Качество: высокое'],['maximum','Качество: максимум']]){
+ const labels=[['auto','Качество: авто','Авто'],['standard','Качество: стандарт','Стандарт'],['high','Качество: высокое','Высокое'],['maximum','Качество: максимум','Макс.']];
+ for(const [value,label] of labels){
   const option=document.createElement('option');option.value=value;option.textContent=label;select.appendChild(option);
  }
+ const compact=window.matchMedia('(max-width:767px)');
+ const syncLabels=()=>{for(let i=0;i<labels.length;i++)select.options[i].textContent=compact.matches?labels[i][2]:labels[i][1];};
+ syncLabels();
+ compact.addEventListener?.('change',syncLabels);
  select.value=viewerQuality;
  select.onchange=()=>{try{localStorage.setItem(viewerQualityKey,select.value)}catch{};location.reload();};
  document.body.appendChild(select);
