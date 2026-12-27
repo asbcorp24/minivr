@@ -32,14 +32,11 @@ function extraModelFiles(string $repo,string $revision,array $names):array {
  return $result;
 }
 $runtimeBase='https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/dist/';
-$ortBase='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0-dev.20250409-89f8206ba4/dist/';
 $extraModels=[
  'runtime'=>['title'=>'Transformers.js 3.7.6 + ONNX Runtime','description'=>'Общие локальные библиотеки WebGPU / WASM для всех редакторов','root'=>__DIR__.'/../models/runtime/transformers-3.7.6','files'=>[
  'transformers.min.js'=>['url'=>$runtimeBase.'transformers.min.js','min'=>100000,'max'=>10000000],
- 'ort-wasm-simd-threaded.jsep.mjs'=>['url'=>$ortBase.'ort-wasm-simd-threaded.jsep.mjs','min'=>10000,'max'=>5000000],
- 'ort-wasm-simd-threaded.jsep.wasm'=>['url'=>$ortBase.'ort-wasm-simd-threaded.jsep.wasm','min'=>1000000,'max'=>100000000],
- 'ort-wasm-simd-threaded.mjs'=>['url'=>$ortBase.'ort-wasm-simd-threaded.mjs','min'=>10000,'max'=>5000000],
- 'ort-wasm-simd-threaded.wasm'=>['url'=>$ortBase.'ort-wasm-simd-threaded.wasm','min'=>1000000,'max'=>100000000],
+ 'ort-wasm-simd-threaded.jsep.mjs'=>['url'=>$runtimeBase.'ort-wasm-simd-threaded.jsep.mjs','min'=>10000,'max'=>5000000],
+ 'ort-wasm-simd-threaded.jsep.wasm'=>['url'=>$runtimeBase.'ort-wasm-simd-threaded.jsep.wasm','min'=>1000000,'max'=>100000000],
  ]],
  'depth'=>['title'=>'Depth Anything V2 Small','description'=>'Генерация карт глубины панорам, стерео и Object 360 (FP32)','root'=>__DIR__.'/../models/onnx-community/depth-anything-v2-small','files'=>extraModelFiles('onnx-community/depth-anything-v2-small','34f40a4',['config.json'=>[50,100000],'preprocessor_config.json'=>[50,100000],'onnx/model.onnx'=>[90000000,110000000]])],
  'sky'=>['title'=>'SegFormer B0','description'=>'Сегментация неба (q8, WASM)','root'=>__DIR__.'/../models/Xenova/segformer-b0-finetuned-ade-512-512','files'=>extraModelFiles('Xenova/segformer-b0-finetuned-ade-512-512','1e78fb9',['config.json'=>[50,100000],'preprocessor_config.json'=>[50,100000],'onnx/model_quantized.onnx'=>[4000000,5000000]])],

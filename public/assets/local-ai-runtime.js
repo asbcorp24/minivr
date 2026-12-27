@@ -5,7 +5,7 @@ export function loadLocalAI() {
     const base = '/models/runtime/transformers-3.7.6/';
     const response = await fetch(base + 'minivr-manifest.json', {cache:'no-store'});
     if (!response.ok || !(await response.json()).status?.ready)
-      throw Error('Библиотеки ИИ не установлены. Админка → Нейросети → Скачать библиотеки.');
+      throw Error('Библиотеки ИИ не установлены. Админка → Нейросети → Transformers.js + ONNX Runtime → Скачать на сервер.');
     const module = await import(base + 'transformers.min.js');
     const {env} = module;
     env.allowLocalModels = true;
