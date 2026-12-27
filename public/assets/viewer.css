@@ -79,3 +79,17 @@
 #minivr-mobile-tour-map{font-size:21px!important;color:#86eeff}
 .cardboard #minivr-tour-geo-map,.xr-presenting #minivr-tour-geo-map{display:none!important}
 @media(max-width:767px){.minivr-tour-geo-panel{padding:12px;gap:8px;max-height:calc(100dvh - 20px)}.minivr-tour-geo-frame{height:min(46dvh,310px);min-height:160px}.minivr-tour-geo-header strong{font-size:16px}#minivr-mobile-tour-map{width:33px!important;min-width:33px!important}}
+
+
+/* Standalone panorama catalogue navigation (tour controls remain separate). */
+#minivr-standalone-nav{position:fixed;z-index:820;left:14px;right:14px;top:50%;transform:translateY(-50%);display:flex;align-items:center;justify-content:space-between;pointer-events:none}
+#minivr-standalone-nav[hidden]{display:none!important}
+#minivr-standalone-nav button{pointer-events:auto;display:grid;place-items:center;width:48px;height:48px;min-height:48px;padding:0;border:1px solid #9befff66;border-radius:50%;background:#061c2bbd;color:#e4fbff;font:32px/1 system-ui;box-shadow:0 4px 18px #0007;backdrop-filter:blur(10px);touch-action:manipulation}
+#minivr-standalone-nav button:disabled{opacity:.22;cursor:default}
+#minivr-standalone-nav span{display:none}
+.cardboard #minivr-standalone-nav,.xr-presenting #minivr-standalone-nav{display:none!important}
+@media(max-width:767px){
+ #minivr-standalone-nav{left:10px;right:auto;top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 66px);transform:none;gap:5px;padding:4px;border:1px solid #6addec66;border-radius:12px;background:#071c2bdc;backdrop-filter:blur(12px);box-shadow:0 4px 16px #0006}
+ #minivr-standalone-nav button{width:36px;height:36px;min-height:36px;font-size:26px;border-radius:9px}
+ #minivr-standalone-nav span{display:block;min-width:40px;text-align:center;font:600 11px system-ui;color:#d9faff;white-space:nowrap}
+}
