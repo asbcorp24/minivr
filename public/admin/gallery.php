@@ -338,7 +338,7 @@ function galleryH(string $value): string { return htmlspecialchars($value,ENT_QU
 <?php foreach(['parallaxStrength'=>['Сила параллакса',75,0,100,1],'parallaxAutoAmplitude'=>['Амплитуда автоматического параллакса',35,0,100,1],'parallaxAutoSpeed'=>['Скорость автоматического параллакса',0.6,0.1,3,0.1],'tourDuration'=>['Время показа панорамы, секунд (0 — без автоперехода)',30,0,3600,1]] as $key=>$field):?>
 <div style="display:flex;align-items:center;gap:12px;margin:12px 0"><label style="flex:1"><input type="checkbox" name="apply[<?=$key?>]" value="1"> <?=galleryH($field[0])?></label><input aria-label="<?=galleryH($field[0])?>" type="number" name="<?=$key?>" value="<?=$field[1]?>" min="<?=$field[2]?>" max="<?=$field[3]?>" step="<?=$field[4]?>" required style="width:95px"></div>
 <?php endforeach;?>
-<small style="display:block;color:#9bb9c7;margin:8px 0 12px">Время применяется как настройка по умолчанию для автоматического перехода при просмотре панорам. Если для сцены экскурсии задано собственное время, оно имеет приоритет.</small>
+<small style="display:block;color:#9bb9c7;margin:8px 0 12px">В экскурсиях это время показа сцены по умолчанию, если для неё не задано собственное время. 0 — без автоматического перехода.</small>
 <label><input type="radio" name="scope" value="all" checked> Все панорамы 360° mono</label>
 <label><input type="radio" name="scope" value="selected"> Только отмеченные</label>
 <div style="margin:10px 0"><input id="bulk-search" type="search" placeholder="Поиск панорам" style="width:100%"><button type="button" id="bulk-select">Отметить видимые</button> <button type="button" id="bulk-clear">Снять все</button></div>
