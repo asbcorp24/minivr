@@ -44,6 +44,8 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var previousButton: Button
     private lateinit var nextButton: Button
     private lateinit var scenesButton: Button
+    private lateinit var vrPreviousButton: Button
+    private lateinit var vrNextButton: Button
     private lateinit var musicButton: Button
     private lateinit var exitVr: Button
     private lateinit var batteryWarning: TextView
@@ -647,6 +649,16 @@ class MainActivity : Activity(), SensorEventListener {
             topMargin = dp(7)
             rightMargin = dp(7)
         })
+        vrPreviousButton=button("‹"){moveScene(-1)}.apply{
+            visibility=View.GONE;textSize=25f;minWidth=0;minHeight=0;minimumWidth=0;minimumHeight=0
+            setPadding(0,0,0,0);alpha=.62f;contentDescription="Предыдущая панорама"
+        }
+        root.addView(vrPreviousButton,FrameLayout.LayoutParams(dp(38),dp(52),Gravity.CENTER_VERTICAL or Gravity.LEFT).apply{leftMargin=dp(2)})
+        vrNextButton=button("›"){moveScene(1)}.apply{
+            visibility=View.GONE;textSize=25f;minWidth=0;minHeight=0;minimumWidth=0;minimumHeight=0
+            setPadding(0,0,0,0);alpha=.62f;contentDescription="Следующая панорама"
+        }
+        root.addView(vrNextButton,FrameLayout.LayoutParams(dp(38),dp(52),Gravity.CENTER_VERTICAL or Gravity.RIGHT).apply{rightMargin=dp(2)})
         batteryWarning=TextView(this).apply{
             visibility=View.GONE
             textSize=11f
@@ -1789,6 +1801,16 @@ class MainActivity : Activity(), SensorEventListener {
             standalone.isNotEmpty() && position >= 0 -> "▦ ${position + 1}/$size"
             else -> "▦ Каталог"
         }
+        syncCardboardNavigation()
+    }
+
+    private fun syncCardboardNavigation() {
+        if (!::vrPreviousButton.isInitialized || !::vrNextButton.isInitialized) return
+        val items = if (groupId == 0 && tour == null) standaloneNavigationEntries() else emptyList()
+        val position = items.indexOfFirst { it.id == selectedMaterialId }
+        val visible = renderer.cardboard && !interfaceHidden && items.size > 1 && position >= 0
+        vrPreviousButton.visibility = if (visible && position > 0) View.VISIBLE else View.GONE
+        vrNextButton.visibility = if (visible && position < items.lastIndex) View.VISIBLE else View.GONE
     }
 
     private fun depthAvailable(): Boolean {
@@ -2221,6 +2243,7 @@ class MainActivity : Activity(), SensorEventListener {
         interfaceToggle.visibility=if(classroom||vr)View.GONE else View.VISIBLE
         interfaceToggle.text=if(interfaceHidden)"☰" else "−"
         interfaceToggle.contentDescription=if(interfaceHidden)"Показать интерфейс" else "Скрыть интерфейс"
+        syncCardboardNavigation()
         syncSceneEducationButton()
         syncStudentModeButton()
         updateBatteryWarning()
