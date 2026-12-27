@@ -76,6 +76,20 @@ class NativeViewOrientationTest {
         assertEquals(-2f, NativeViewOrientation.relativeView(before, after).yaw, .001f)
     }
 
+    @Test fun guidedCameraYawUsesTheShortestPathAcrossTheSeam() {
+        assertEquals(179f, NativeViewOrientation.interpolateYaw(179f, -179f, 0f), .001f)
+        assertEquals(180f, NativeViewOrientation.interpolateYaw(179f, -179f, .5f), .001f)
+        assertEquals(181f, NativeViewOrientation.interpolateYaw(179f, -179f, 1f), .001f)
+    }
+
+    @Test fun guidedCameraTransitionIsSmoothAndClamped() {
+        assertEquals(10f, NativeViewOrientation.interpolateYaw(10f, 110f, 0f), .001f)
+        assertEquals(60f, NativeViewOrientation.interpolateYaw(10f, 110f, .5f), .001f)
+        assertEquals(110f, NativeViewOrientation.interpolateYaw(10f, 110f, 1f), .001f)
+        assertEquals(20f, NativeViewOrientation.interpolateLinear(20f, 60f, -1f), .001f)
+        assertEquals(60f, NativeViewOrientation.interpolateLinear(20f, 60f, 2f), .001f)
+    }
+
     @Test fun aPerfectlyVerticalPhoneDirectionDoesNotProduceUnstableHeading() {
         val up = floatArrayOf(1f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, -1f)
         assertNull(NativeViewOrientation.fromRotationMatrix(up))

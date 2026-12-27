@@ -265,6 +265,79 @@ class MainActivity : Activity(), SensorEventListener {
     private var touchingPanorama = false
     private var rotationClock = 0L
     private var lastCameraPose:FloatArray?=null
+    private var cameraTrackSensorStart:NativeViewOrientation.GyroAngles?=null
+    private var cameraTrackInterrupted=false
+    private data class GuidedCameraTransition(
+        val fromYaw:Float,
+        val toYaw:Float,
+        val fromPitch:Float,
+        val toPitch:Float,
+        val startedAt:Long,
+        val durationMs:Long,
+        val fromBaseline:Pair<Float,Float>?,
+        val toBaseline:Pair<Float,Float>?,
+        val sensorStart:NativeViewOrientation.GyroAngles?
+    )
+    private var guidedCameraTransition:GuidedCameraTransition?=null
+
+    private fun animateGuidedCamera(yaw:Float,pitch:Float){
+        val safePitch=pitch.coerceIn(-89f,89f)
+        val sensorDelta=if(gyro&&baseline!=null&&latestGyro!=null)
+            NativeViewOrientation.relativeView(baseline!!,latestGyro!!) else null
+        val fromBase=if(gyro){
+            if(baseline!=null&&latestGyro!=null)baselineView else Pair(renderer.yaw,renderer.pitch)
+        }else null
+        val toBase=sensorDelta?.let{
+            Pair(if(tiltOnly)baselineView.first else yaw-it.yaw,safePitch-it.pitch)
+        }
+        guidedCameraTransition=GuidedCameraTransition(
+            renderer.yaw,yaw,renderer.pitch,safePitch,
+            android.os.SystemClock.uptimeMillis(),1600L,
+            fromBase,toBase,if(gyro)latestGyro else null
+        )
+    }
+
+    private fun tickGuidedCamera(now:Long){
+        val transition=guidedCameraTransition?:return
+        val sensorStart=transition.sensorStart
+        if(gyro&&sensorStart!=null&&latestGyro!=null){
+            val movement=NativeViewOrientation.relativeView(sensorStart,latestGyro!!)
+            // A deliberate head/phone turn takes control immediately.
+            if(kotlin.math.abs(movement.yaw)>3f||kotlin.math.abs(movement.pitch)>3f){
+                guidedCameraTransition=null
+                return
+            }
+        }
+        val progress=((now-transition.startedAt).toFloat()/transition.durationMs.coerceAtLeast(1L))
+            .coerceIn(0f,1f)
+        val eased=progress*progress*(3f-2f*progress)
+        val sensorDelta=if(gyro&&baseline!=null&&latestGyro!=null)
+            NativeViewOrientation.relativeView(baseline!!,latestGyro!!) else NativeViewOrientation.ViewDelta(0f,0f)
+        val yaw:Float
+        val pitch:Float
+        if(gyro&&transition.fromBaseline!=null){
+            val targetBase=transition.toBaseline
+                ?:Pair(transition.toYaw-sensorDelta.yaw,transition.toPitch-sensorDelta.pitch)
+            val baseYaw=NativeViewOrientation.interpolateYaw(transition.fromBaseline.first,targetBase.first,eased)
+            val basePitch=NativeViewOrientation.interpolateLinear(transition.fromBaseline.second,targetBase.second,eased)
+            baselineView=Pair(baseYaw,basePitch)
+            yaw=if(tiltOnly)NativeViewOrientation.interpolateYaw(transition.fromYaw,transition.toYaw,eased)
+                else baseYaw+sensorDelta.yaw
+            pitch=basePitch+sensorDelta.pitch
+        }else{
+            yaw=NativeViewOrientation.interpolateYaw(transition.fromYaw,transition.toYaw,eased)
+            pitch=NativeViewOrientation.interpolateLinear(transition.fromPitch,transition.toPitch,eased)
+        }
+        val limited=limitSeamMovement(yaw,pitch)
+        renderer.yaw=limited.yaw
+        renderer.pitch=limited.pitch
+        if(gyro&&transition.fromBaseline!=null&&baseline!=null&&latestGyro!=null){
+            val delta=NativeViewOrientation.relativeView(baseline!!,latestGyro!!)
+            baselineView=Pair(if(tiltOnly)baselineView.first else limited.yaw-delta.yaw,limited.pitch-delta.pitch)
+        }
+        if(progress>=1f)guidedCameraTransition=null
+    }
+
     private fun limitSeamMovement(candidateYaw:Float,candidatePitch:Float):NativeSeamGuard.Result {
         val scene=current
         if(!rotationReady||scene==null||scene.projection!="360"||scene.stereo!="mono"||
@@ -293,19 +366,41 @@ class MainActivity : Activity(), SensorEventListener {
             val scene = current
             tickClassroomView(now)
             val time=if(groupId==0)audio.sceneTime() else null
-            val pose=if(scene!=null&&time!=null&&!gyro) sampleCameraTrack(scene,time) else null
-            if(pose!=null&&rotationReady){
+            if(time==null){
+                cameraTrackSensorStart=null
+                cameraTrackInterrupted=false
+                lastCameraPose=null
+            }
+            tickGuidedCamera(now)
+            val pose=if(scene!=null&&time!=null&&!cameraTrackInterrupted) sampleCameraTrack(scene,time) else null
+            if(pose!=null&&rotationReady&&guidedCameraTransition==null){
+                if(gyro&&cameraTrackSensorStart==null)cameraTrackSensorStart=latestGyro
                 val prev=lastCameraPose?:floatArrayOf(scene?.startYaw?:0f,scene?.startPitch?:0f,scene?.startFov?:75f)
-                val targetYaw=renderer.yaw+((pose[0]-prev[0]+540f)%360f)-180f
-                val targetPitch=(renderer.pitch+pose[1]-prev[1]).coerceIn(-85f,85f)
+                val yawDelta=((pose[0]-prev[0]+540f)%360f)-180f
+                val pitchDelta=pose[1]-prev[1]
+                val targetYaw:Float
+                val targetPitch:Float
+                if(gyro&&baseline!=null&&latestGyro!=null){
+                    baselineView=Pair(baselineView.first+yawDelta,baselineView.second+pitchDelta)
+                    val sensorDelta=NativeViewOrientation.relativeView(baseline!!,latestGyro!!)
+                    targetYaw=if(tiltOnly)renderer.yaw+yawDelta else baselineView.first+sensorDelta.yaw
+                    targetPitch=baselineView.second+sensorDelta.pitch
+                }else{
+                    targetYaw=renderer.yaw+yawDelta
+                    targetPitch=(renderer.pitch+pitchDelta).coerceIn(-85f,85f)
+                }
                 val limited=limitSeamMovement(targetYaw,targetPitch)
                 renderer.yaw=limited.yaw
                 renderer.pitch=limited.pitch
+                if(gyro&&baseline!=null&&latestGyro!=null){
+                    val sensorDelta=NativeViewOrientation.relativeView(baseline!!,latestGyro!!)
+                    baselineView=Pair(if(tiltOnly)baselineView.first else limited.yaw-sensorDelta.yaw,limited.pitch-sensorDelta.pitch)
+                }
                 renderer.fieldOfView=(renderer.fieldOfView+pose[2]-prev[2]).coerceIn(30f,95f)
                 lastCameraPose=pose
             }
             if (groupId==0 && rotationReady && scene != null && scene.projection == "360" &&
-                scene.stereo == "mono" && !gyro && !touchingPanorama) {
+                scene.stereo == "mono" && !gyro && !touchingPanorama && guidedCameraTransition==null) {
                 val fx = scene.effects
                 val speed = fx.optDouble("rotationSpeed", 1.0).toFloat().coerceIn(0f, 10f)
                 if (fx.optBoolean("rotation") && speed > 0f) {
@@ -400,7 +495,12 @@ class MainActivity : Activity(), SensorEventListener {
                 if (renderer.cardboard) return@setOnTouchListener true
                 scale.onTouchEvent(event)
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { touchingPanorama = true; lastTouchX = event.x; lastTouchY = event.y }
+                    MotionEvent.ACTION_DOWN -> {
+                        touchingPanorama = true
+                        guidedCameraTransition=null
+                        if(audio.sceneTime()!=null){cameraTrackInterrupted=true;cameraTrackSensorStart=null;lastCameraPose=null}
+                        lastTouchX = event.x; lastTouchY = event.y
+                    }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touchingPanorama = false }
                     MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1 && (!gyro || tiltOnly) && !scale.isInProgress) {
                         val dx = event.x - lastTouchX
@@ -1526,6 +1626,9 @@ class MainActivity : Activity(), SensorEventListener {
         rotationDirection = 1
         current = scene
         lastCameraPose=null
+        cameraTrackSensorStart=null
+        cameraTrackInterrupted=false
+        guidedCameraTransition=null
         renderer.native3DObjects.setModels(emptyList())
         guidedIndex = -1
         overlay.hotspots = emptyList()
@@ -1863,8 +1966,10 @@ class MainActivity : Activity(), SensorEventListener {
         if (i !in 0 until points.length()) return
         val point: JSONObject = points.getJSONObject(i)
         guidedIndex = i
-        renderer.yaw = point.optDouble("yaw", 0.0).toFloat()
-        renderer.pitch = point.optDouble("pitch", 0.0).toFloat()
+        animateGuidedCamera(
+            point.optDouble("yaw", 0.0).toFloat(),
+            point.optDouble("pitch", 0.0).toFloat()
+        )
         val pointAudio = point.optString("audio").takeIf { it.isNotBlank() && it != "null" }
         audio.playPoint(pointAudio)
         menus.showInfo(point.optString("title", "Точка ${i + 1}"),
@@ -1874,6 +1979,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun resetView() {
+        guidedCameraTransition=null
         renderer.yaw = 0f; renderer.pitch = 0f
         renderer.motionX = 0f; renderer.motionY = 0f
         baseline = null
@@ -2201,6 +2307,15 @@ class MainActivity : Activity(), SensorEventListener {
         val direction = sample
         val previous = latestGyro
         latestGyro = direction
+        val trackStart=cameraTrackSensorStart
+        if(trackStart!=null&&!cameraTrackInterrupted&&audio.sceneTime()!=null){
+            val movement=NativeViewOrientation.relativeView(trackStart,direction)
+            if(kotlin.math.abs(movement.yaw)>3f||kotlin.math.abs(movement.pitch)>3f){
+                cameraTrackInterrupted=true
+                cameraTrackSensorStart=null
+                lastCameraPose=null
+            }
+        }
         val first = baseline
         if (first == null) {
             baseline = direction
