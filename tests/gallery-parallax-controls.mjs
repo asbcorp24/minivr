@@ -27,4 +27,14 @@ console.log('Gallery parallax controls regression tests passed');
 
 assert.ok(gallery.includes("gallery-auto-depth-start")&&gallery.includes("gallery-auto-depth-stop"));
 assert.ok(gallery.includes("if(result.needsDepth)")&&gallery.includes("await window.miniVrDepthGenerator.generate"));
+
+assert.ok(gallery.includes("'tourDuration'=>[0,3600]"),
+ 'Bulk gallery settings must validate panorama duration from 0 to 3600 seconds');
+assert.ok(gallery.includes("name=\"apply[<?=$key?>]\"")&&gallery.includes("tourDuration"),
+ 'Bulk gallery form must expose an independently selectable duration setting');
+assert.ok(gallery.includes('Время показа панорамы, секунд (0 — без автоперехода)'),
+ 'Bulk duration must explain that zero disables automatic advance');
+assert.ok(gallery.includes('собственное время, оно имеет приоритет'),
+ 'Tour scene duration must remain higher priority than the panorama default');
+
 assert.ok(generator.includes("modelPromise")&&generator.includes("expected_image"));
