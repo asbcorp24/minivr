@@ -113,12 +113,20 @@ function tourSceneUrl(index){
  return target.pathname+target.search;
 }
 function scheduleNeighborScenes(){
- if(!tour||preloadSaveData||document.visibilityState==='hidden'||tourData.current<0)return;
- const index=tourData.current;
- const candidates=[index+1,index-1,index+2].filter(i=>i>=0&&i<tourData.scenes.length);
- scenePreloader.schedule(candidates.slice(0,2).map(tourSceneUrl).filter(Boolean));
+ if(preloadSaveData||document.visibilityState==='hidden')return;
+ if(tour){
+  if(tourData.current<0)return;
+  const index=tourData.current;
+  const candidates=[index+1,index-1,index+2].filter(i=>i>=0&&i<tourData.scenes.length);
+  scenePreloader.schedule(candidates.slice(0,2).map(tourSceneUrl).filter(Boolean));
+  return;
+ }
+ const index=Number(standaloneData.current??-1);
+ if(index<0)return;
+ const candidates=[index+1,index-1,index+2].filter(i=>i>=0&&i<(standaloneData.panoramas||[]).length);
+ scenePreloader.schedule(candidates.slice(0,2).map(standalonePanoramaUrl).filter(Boolean));
 }
-function queueNeighborPreload(){if(tour&&!preloadSaveData)setTimeout(scheduleNeighborScenes,700);}
+function queueNeighborPreload(){if(!preloadSaveData)setTimeout(scheduleNeighborScenes,700);}
 document.addEventListener('visibilitychange',()=>{
  if(document.visibilityState==='hidden')scenePreloader.pause();
  else if(!preloadSaveData){scenePreloader.resume();scheduleNeighborScenes();}
