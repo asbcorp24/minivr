@@ -221,6 +221,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private val generation = AtomicInteger()
     private var catalog: List<CatalogEntry> = emptyList()
+    private var cachedPanoramaEntries: List<CatalogEntry> = emptyList()
     private var tour: TourEntry? = null
     private var index = -1
     private var current: SceneEntry? = null
@@ -598,7 +599,7 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         previousButton = button("◀ Назад") { moveScene(-1) }
-        scenesButton = button("▦ Сцены") { openScenes() }
+        scenesButton = button("▦ Каталог") { if(tour!=null)openScenes() else openCatalog() }
         nextButton = button("Далее ▶") { moveScene(1) }
         addPrimary(previousButton)
         addPrimary(scenesButton, 1.25f)
@@ -1527,7 +1528,13 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showCatalogDialog() {
         thread(name = "MiniVR-cache-list") {
             val cached = api.cachedPanoramas()
-            runOnUiThread { if (!isFinishing && !isDestroyed) showCatalogEntries(cached) }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    cachedPanoramaEntries = cached
+                    showCatalogEntries(cached)
+                    updateNavigationButtons()
+                }
+            }
         }
     }
 
@@ -1560,7 +1567,9 @@ class MainActivity : Activity(), SensorEventListener {
                 val refreshedCache = runCatching { api.cachedPanoramas() }.getOrDefault(cached)
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
+                    cachedPanoramaEntries = refreshedCache
                     result.onSuccess { catalog = it }
+                    updateNavigationButtons()
                     complete(result.map { catalogItems(refreshedCache) })
                 }
             }
@@ -1748,16 +1757,38 @@ class MainActivity : Activity(), SensorEventListener {
         return "Сцена ${index + 1} из ${t.scenes.size}"
     }
 
+    private fun standaloneNavigationEntries(): List<CatalogEntry> {
+        val published = catalog.filter { !it.isTour }
+        val cached = cachedPanoramaEntries
+        val selected = selectedMaterialId
+        // Keep the server's catalogue order for published panoramas. If the
+        // current item exists only in the offline cache, browse that cache list.
+        if (selected != null && published.any { it.id == selected }) return published
+        if (selected != null && cached.any { it.id == selected }) return cached
+        return published.ifEmpty { cached }
+    }
+
     private fun updateNavigationButtons() {
         if (!::previousButton.isInitialized) return
-        val size = if(groupId!=0)0 else tour?.scenes?.size ?: 0
-        previousButton.isEnabled = size > 0 && index > 0
-        nextButton.isEnabled = size > 0 && index < size - 1
-        scenesButton.isEnabled = size > 0
+        val scenes = tour?.scenes
+        val standalone = if (scenes == null) standaloneNavigationEntries() else emptyList()
+        val size = if (groupId != 0) 0 else scenes?.size ?: standalone.size
+        val position = when {
+            groupId != 0 -> -1
+            scenes != null -> index
+            else -> standalone.indexOfFirst { it.id == selectedMaterialId }
+        }
+        previousButton.isEnabled = size > 0 && position > 0
+        nextButton.isEnabled = size > 0 && position >= 0 && position < size - 1
+        scenesButton.isEnabled = groupId == 0 && (scenes?.isNotEmpty() ?: standalone.isNotEmpty())
         previousButton.alpha = if (previousButton.isEnabled) 1f else .4f
         nextButton.alpha = if (nextButton.isEnabled) 1f else .4f
         scenesButton.alpha = if (scenesButton.isEnabled) 1f else .4f
-        scenesButton.text = if (size > 0) "▦ ${index + 1}/$size" else "▦ Сцены"
+        scenesButton.text = when {
+            scenes != null && size > 0 -> "▦ ${position + 1}/$size"
+            standalone.isNotEmpty() && position >= 0 -> "▦ ${position + 1}/$size"
+            else -> "▦ Каталог"
+        }
     }
 
     private fun depthAvailable(): Boolean {
@@ -1862,13 +1893,27 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun moveScene(direction: Int) {
         if(groupId!=0||sceneEducationActive)return
-        val scenes = tour?.scenes ?: return
+        val activeTour = tour
+        if (activeTour == null) {
+            val panoramas = standaloneNavigationEntries()
+            val position = panoramas.indexOfFirst { it.id == selectedMaterialId }
+            val target = position + direction
+            if (target in panoramas.indices) {
+                val item = panoramas[target]
+                val cachedOnly = catalog.none { !it.isTour && it.id == item.id }
+                openPanorama(item.id, cachedOnly)
+            } else {
+                Toast.makeText(this, if(direction > 0) "Конец каталога" else "Начало каталога", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val scenes = activeTour.scenes
         val next = index + direction
         if (next in scenes.indices) {
             index = next
             displayScene(scenes[next])
-        } else if(direction>0&&tour!=null) {
-            if(soloQuizCompletedTour!=tour!!.id)startStandaloneEducation() else Toast.makeText(this,"Конец маршрута · тест уже пройден",Toast.LENGTH_SHORT).show()
+        } else if(direction>0) {
+            if(soloQuizCompletedTour!=activeTour.id)startStandaloneEducation() else Toast.makeText(this,"Конец маршрута · тест уже пройден",Toast.LENGTH_SHORT).show()
         } else Toast.makeText(this, "Начало маршрута", Toast.LENGTH_SHORT).show()
     }
 
