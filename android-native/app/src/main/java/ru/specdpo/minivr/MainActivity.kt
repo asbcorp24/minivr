@@ -284,7 +284,9 @@ class MainActivity : Activity(), SensorEventListener {
         val safePitch=pitch.coerceIn(-89f,89f)
         val sensorDelta=if(gyro&&baseline!=null&&latestGyro!=null)
             NativeViewOrientation.relativeView(baseline!!,latestGyro!!) else null
-        val fromBase=if(gyro)baselineView else null
+        val fromBase=if(gyro){
+            if(baseline!=null&&latestGyro!=null)baselineView else Pair(renderer.yaw,renderer.pitch)
+        }else null
         val toBase=sensorDelta?.let{
             Pair(if(tiltOnly)baselineView.first else yaw-it.yaw,safePitch-it.pitch)
         }
