@@ -32,6 +32,11 @@ else
     sh scripts/build.sh
 fi
 
+# The build may have run in a runuser subshell, leaving this script in the
+# caller's working directory (often the repository root). All deploy paths
+# below are relative to server-native, so normalize the working directory.
+cd "$SERVER_DIR"
+
 echo "[2/4] Обновление исполняемого файла..."
 install -o root -g root -m 0755 build/minivr-server "$APP_DIR/minivr-server"
 
