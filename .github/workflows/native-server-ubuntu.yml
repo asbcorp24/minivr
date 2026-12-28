@@ -61,6 +61,9 @@ jobs:
           cmake -S server-native -B server-native/build-ubuntu -DCMAKE_BUILD_TYPE=Release
           cmake --build server-native/build-ubuntu --parallel 2
 
+      - name: Test shared media cache
+        run: ctest --test-dir server-native/build-ubuntu --output-on-failure -C Release
+
       - name: Upload Ubuntu executable
         uses: actions/upload-artifact@v4
         with:
