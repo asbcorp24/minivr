@@ -11,7 +11,7 @@ for key in ("database", "schema", "media_root", "voice_dir", "web_index"):
     assert not Path(config[key]).is_absolute(), f"{key} must be relative to config.json"
 
 main = (SERVER / "src" / "main.cpp").read_text(encoding="utf-8")
-assert "fs::absolute(fs::path(argv[1]))" in main
+assert "fs::absolute(fs::path(argv[bootstrap||checkTeacher?2:1]))" in main
 assert "const fs::path base=configFile.parent_path()" in main
 assert 'cfg["_app_dir"]=base.string()' in main
 assert 'command=(std::system("where py >nul 2>nul")==0?"py -3 ":"python ")' in main

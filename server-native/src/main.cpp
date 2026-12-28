@@ -1,5 +1,6 @@
 #include <utility>
 #include <map>
+#include <set>
 #include <cctype>
 #include "live.h"
 #include <httplib.h>
@@ -90,7 +91,7 @@ static std::string safeJson(const J&j){auto s=j.dump(-1,' ',false,J::error_handl
 static std::string renderTemplate(const std::string&s,const std::map<std::string,std::string>&v){static const std::regex token("@@([A-Z]+)@@");std::string out;size_t pos=0;for(std::sregex_iterator it(s.begin(),s.end(),token),end;it!=end;++it){out+=s.substr(pos,it->position()-pos);auto f=v.find((*it)[1].str());if(f!=v.end())out+=f->second;pos=it->position()+it->length();}return out+s.substr(pos);}
 
 class App{
- DB db;std::mutex mutex;J cfg;fs::path root,voiceDir,appDir,syncDataDir,syncConfig,syncLog;std::mutex syncMutex;std::thread syncThread;bool syncRunning=false;int syncExitCode=-1;
+ DB db;std::mutex mutex,storageMutex;J cfg;fs::path root,voiceDir,appDir,syncDataDir,syncConfig,syncLog;std::mutex syncMutex;std::thread syncThread;bool syncRunning=false;int syncExitCode=-1;
  J auth(const httplib::Request&r){auto t=credential(r);check(std::regex_match(t,std::regex("[a-f0-9]{64}")),"Сессия недоступна",401);auto u=db.one("SELECT u.id,u.display_name,u.role,s.csrf FROM native_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1 AND u.session_version=s.session_version",{hash(t),now()});check(!u.is_null(),"Сессия недоступна",401);return u;}
  void csrf(const httplib::Request&r,const J&u){check(u["role"]=="teacher"&&r.get_header_value("X-CSRF-Token")==str(u["csrf"]),"Доступ запрещён",403);}
  J groups(const J&u){return u["role"]=="teacher"?db.query("SELECT id,name FROM teaching_groups WHERE owner_id=? ORDER BY name",{u["id"]}):db.query("SELECT g.id,g.name FROM teaching_groups g JOIN teaching_members m ON m.group_id=g.id WHERE m.student_id=? ORDER BY g.name",{u["id"]});}
@@ -284,7 +285,78 @@ public:
   httplib::Request r;r.method="GET";r.remote_addr=ip;r.params.emplace("group",m[1].str());r.headers.emplace("Cookie",cookieHeader);
   return lesson(r).dump(-1,' ',false,J::error_handler_t::replace);
  }
+ void storageStats(const httplib::Request&r,httplib::Response&res){
+  try{
+   {std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);check(auth(r)["role"]=="teacher","Только преподаватель",403);}
+   // Do not hold the classroom mutex while walking large media directories.
+   std::unique_lock<std::mutex> scan(storageMutex,std::try_to_lock);
+   check(scan.owns_lock(),"Подсчёт уже выполняется",429);
+   std::map<std::string,std::pair<uintmax_t,uintmax_t>> totals;
+   for(auto key:{"images","tiles","audio","models","voice","database","web","other"})totals[key]={0,0};
+   std::set<fs::path> seen;
+   uintmax_t skipped=0;
+   const auto dbFile=fs::path(cfg.at("database").get<std::string>());
+   auto under=[](const fs::path&p,const fs::path&base){
+    auto rel=p.lexically_relative(base);
+    return !rel.empty()&&!rel.is_absolute()&&*rel.begin()!="..";
+   };
+   auto normalized=[](const fs::path&p){std::error_code ec;auto result=fs::weakly_canonical(p,ec);return ec?p.lexically_normal():result;};
+   const auto voice=normalized(voiceDir),database=normalized(dbFile);
+   const auto web=normalized(fs::path(cfg.at("web_index").get<std::string>()).parent_path());
+   const auto media=normalized(root);
+   auto add=[&](const fs::path&p){
+    std::error_code ec;auto st=fs::symlink_status(p,ec);
+    if(ec){++skipped;return;}if(!fs::is_regular_file(st)||fs::is_symlink(st))return;
+    auto path=normalized(p);if(!seen.insert(path).second)return;
+    auto bytes=fs::file_size(p,ec);if(ec){++skipped;return;}
+    auto ext=path.extension().string();
+    std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
+    std::string key="other";
+    if(path==database||path==fs::path(database.string()+"-wal")||path==fs::path(database.string()+"-shm")||path==fs::path(database.string()+"-journal"))key="database";
+    else if(under(path,voice))key="voice";
+    else if(under(path,media/"tiles"))key="tiles";
+    else if(under(path,web))key="web";
+    else if(under(path,media)){
+     if(ext==".jpg"||ext==".jpeg"||ext==".png"||ext==".webp"||ext==".avif"||ext==".gif")key="images";
+     else if(ext==".mp3"||ext==".ogg"||ext==".wav"||ext==".m4a"||ext==".aac"||ext==".flac"||ext==".opus")key="audio";
+     else if(ext==".glb"||ext==".gltf"||ext==".bin"||ext==".obj")key="models";
+    }
+    totals[key].first+=bytes;++totals[key].second;
+   };
+   // Only scan runtime data, not a parent directory containing unrelated files.
+   for(const auto&dir:{media,voice,web,normalized(syncDataDir)}){
+    std::error_code ec;
+    fs::recursive_directory_iterator it(dir,fs::directory_options::skip_permission_denied,ec),end;
+    if(ec){++skipped;continue;}
+    while(it!=end){
+     auto st=it->symlink_status(ec);
+     if(ec){++skipped;ec.clear();}
+     else if(fs::is_symlink(st)){it.disable_recursion_pending();}
+     else if(fs::is_regular_file(st))add(it->path());
+     it.increment(ec);if(ec){++skipped;ec.clear();}
+    }
+   }
+   J categories=J::array();uintmax_t total=0;
+   for(const auto&[key,value]:totals){total+=value.first;categories.push_back({{"key",key},{"bytes",value.first},{"files",value.second}});}
+   J disks=J::array();
+   for(const auto&[label,path]:std::vector<std::pair<std::string,fs::path>>{{"Медиа",media},{"База данных",database.parent_path()},{"Голосовые записи",voice},{"Веб-файлы",web}}){
+    std::error_code ec;auto sp=fs::space(path,ec);
+    if(ec||sp.capacity==uintmax_t(-1)||sp.free>sp.capacity||sp.available>sp.free)disks.push_back({{"label",label},{"error",true}});
+    else disks.push_back({{"label",label},{"capacity",sp.capacity},{"used",sp.capacity-sp.free},{"available",sp.available},{"reserved",sp.free-sp.available}});
+   }
+   reply(res,{{"total",total},{"categories",categories},{"disks",disks},{"skipped",skipped}});
+  }catch(const Error&e){reply(res,{{"error",e.what()}},e.status);}
+   catch(const std::exception&e){std::cerr<<e.what()<<'\n';reply(res,{{"error","Не удалось прочитать статистику"}},500);}
+ }
  void setup(httplib::Server&server){
+  server.Get("/api/storage-stats",[this](const auto&r,auto&res){storageStats(r,res);});
+  for(auto path:{"/statistics","/statistics.php"})server.Get(path,[this](const auto&r,auto&res){
+   try{
+    {std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);check(auth(r)["role"]=="teacher","Только преподаватель",403);}
+    res.set_header("Cache-Control","no-store");res.set_content(read(fs::path(cfg.at("web_index").get<std::string>()).parent_path()/"statistics.html"),"text/html; charset=utf-8");
+   }catch(const Error&e){if(e.status==401)res.set_redirect("/classroom");else{res.status=e.status;res.set_content(e.what(),"text/plain; charset=utf-8");}}
+    catch(const std::exception&){res.status=500;res.set_content("Ошибка сервера","text/plain; charset=utf-8");}
+  });
   for(auto path:{"/","/index.php","/classroom","/classroom.php","/login","/login.php","/student","/student.php","/tour","/tour.php","/viewer","/viewer.php"})server.Get(path,[this](const auto&r,auto&res){page(r,res);});
   auto webDir=fs::path(cfg.value("web_index",std::string("web/index.html"))).parent_path();
   for(auto folder:{"assets","native"})if(fs::is_directory(webDir/folder))server.set_mount_point(std::string("/")+folder,(webDir/folder).string());
