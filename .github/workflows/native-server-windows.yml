@@ -47,6 +47,9 @@ jobs:
         run: cmake -S server-native -B server-native/build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build server-native/build-windows --parallel
+      - name: Test shared media cache
+        run: ctest --test-dir server-native/build-windows --output-on-failure -C Release
+
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
@@ -76,3 +79,4 @@ jobs:
         run: |
           cmake -S server-native -B server-native/build-linux -DCMAKE_BUILD_TYPE=Release
           cmake --build server-native/build-linux --parallel
+          ctest --test-dir server-native/build-linux --output-on-failure
