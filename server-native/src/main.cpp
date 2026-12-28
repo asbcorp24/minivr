@@ -330,7 +330,7 @@ public:
    auto pem=readCaddyRootCert();
    res.set_header("Cache-Control","no-store, private");
    res.set_header("X-Content-Type-Options","nosniff");
-   res.set_header("Content-Disposition","attachment; filename=\\"minivr-local-root.crt\\"");
+   res.set_header("Content-Disposition","attachment; filename=\"minivr-local-root.crt\"");
    res.set_content(pem,"application/x-x509-ca-cert");
   }catch(const Error&e){reply(res,{{"error",e.what()}},e.status);}
    catch(const std::exception&e){reply(res,{{"error","Не удалось прочитать сертификат"}},500);}
