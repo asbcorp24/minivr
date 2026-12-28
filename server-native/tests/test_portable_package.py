@@ -52,3 +52,9 @@ print("portable server package and one-way sync checks OK")
 assert "caddy_root_cert" in config
 assert (SERVER / "web" / "https.html").is_file()
 assert (SERVER / "caddy" / "Caddyfile.example").is_file()
+
+
+# A teacher must be able to assign the first tour while the group has no lesson yet.
+classroom_js = (SERVER / "web" / "assets" / "classroom.js").read_text(encoding="utf-8")
+assert "if((!state&&action!=='assign')||busy)return;" in classroom_js
+assert "const payload={action,...data};if(state?.lesson)payload.lesson=state.lesson;" in classroom_js
