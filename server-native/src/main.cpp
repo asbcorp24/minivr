@@ -142,7 +142,13 @@ class App{
   for(I i=index;i<index+count&&i<I(s["scenes"].size());++i){
    auto row=db.one("SELECT p.image,p.preview,s.scene_audio FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.id=?",{s["scenes"][i]["id"]});
    if(row.is_null())continue;
-   add(str(row["preview"]));add(str(row["scene_audio"]));add(str(row["image"]));
+   add(str(row["preview"]));add(str(row["scene_audio"]));
+   auto image=media(str(row["image"]));image=image.substr(0,image.find('?'));
+   auto stem=fs::path(image).stem().string();
+   if(std::regex_match(stem,std::regex("[a-zA-Z0-9_.-]+"))){
+    auto manifest="/tiles/"+stem+"/manifest.json";add(manifest);
+   }
+   add(str(row["image"]));
   }
   {std::lock_guard lock(warmMutex);warmQueue=std::move(paths);}warmCv.notify_one();
  }
