@@ -58,6 +58,7 @@ public:
   lru.push_front(p);try{entries.emplace(p,Entry{before,data,etag,lru.begin()});}catch(...){lru.pop_front();throw;}
   used+=before.size;return {data,etag};
  }
+ void clear(){std::lock_guard lock(mutex);entries.clear();lru.clear();used=0;}
  void notModified(){std::lock_guard lock(mutex);++validated;}
  Stats stats(){std::lock_guard lock(mutex);return {used,limit,entries.size(),hits,misses,evictions,bypasses,validated};}
 
