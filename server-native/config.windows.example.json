@@ -10,5 +10,6 @@
   "group_id": 1,
   "max_students": 100,
   "ws_port": 8081,
-  "web_index": "web/index.html"
+  "web_index": "web/index.html",
+  "caddy_root_cert": ""
 }
