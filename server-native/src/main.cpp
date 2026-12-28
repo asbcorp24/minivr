@@ -3,6 +3,9 @@
 #include <set>
 #include <cctype>
 #include "live.h"
+#include "media_cache.h"
+#include <condition_variable>
+#include <limits>
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 #include <sqlite3.h>
@@ -93,6 +96,8 @@ static std::string safeJson(const J&j){auto s=j.dump(-1,' ',false,J::error_handl
 static std::string renderTemplate(const std::string&s,const std::map<std::string,std::string>&v){static const std::regex token("@@([A-Z]+)@@");std::string out;size_t pos=0;for(std::sregex_iterator it(s.begin(),s.end(),token),end;it!=end;++it){out+=s.substr(pos,it->position()-pos);auto f=v.find((*it)[1].str());if(f!=v.end())out+=f->second;pos=it->position()+it->length();}return out+s.substr(pos);}
 
 class App{
+ MediaCache mediaCache;
+ std::mutex warmMutex;std::condition_variable warmCv;std::thread warmThread;bool warmStop=false;std::vector<fs::path> warmQueue;std::map<I,std::string> warmKeys;
  DB db;std::mutex mutex,storageMutex;J cfg;fs::path root,voiceDir,appDir,syncDataDir,syncConfig,syncLog;std::mutex syncMutex;std::thread syncThread;bool syncRunning=false;int syncExitCode=-1;
  J auth(const httplib::Request&r){auto t=credential(r);check(std::regex_match(t,std::regex("[a-f0-9]{64}")),"Сессия недоступна",401);auto u=db.one("SELECT u.id,u.display_name,u.role,s.csrf FROM native_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1 AND u.session_version=s.session_version",{hash(t),now()});check(!u.is_null(),"Сессия недоступна",401);return u;}
  void csrf(const httplib::Request&r,const J&u){check(u["role"]=="teacher"&&r.get_header_value("X-CSRF-Token")==str(u["csrf"]),"Доступ запрещён",403);}
@@ -121,7 +126,42 @@ class App{
  else if(a=="pointer"){check(in.at("scene")==s["scenes"][i]["id"]);if(in.value("enabled",false)){s["pointer"]={{"scene",in["scene"]},{"yaw",std::fmod(num(in.at("yaw")),360.)},{"pitch",std::clamp(num(in.at("pitch")),-90.,90.)},{"expires",time+1800}};}else s["pointer"]=nullptr;}
  else if(a=="view"){check(in.at("scene")==s["scenes"][i]["id"]);s["view"]={{"yaw",std::fmod(num(in.at("yaw")),360.)},{"pitch",std::clamp(num(in.at("pitch")),-85.,85.)},{"fov",std::clamp(num(in.at("fov")),30.,95.)},{"stamp",randomToken(8)}};}else if(a=="ink"||a=="ink-undo"||a=="ink-clear"){check(in.at("scene")==s["scenes"][i]["id"]);auto key=std::to_string(integer(in["scene"]));if(!s.contains("ink")||!s["ink"].is_object())s["ink"]=J::object();auto& strokes=s["ink"][key];if(!strokes.is_array())strokes=J::array();if(a=="ink-clear")strokes=J::array();else if(a=="ink-undo"){if(!strokes.empty())strokes.erase(strokes.end()-1);}else{auto v=in.at("stroke");check(std::regex_match(str(v.at("color")),std::regex("#[a-fA-F0-9]{6}")));double w=num(v.at("width"));check(w>=.1&&w<=3);auto p=v.at("points");check(p.is_array()&&!p.empty()&&p.size()<=400&&strokes.size()<150);size_t total=p.size();for(auto&list:s["ink"])for(auto&stroke:list)total+=stroke["points"].size();check(total<=12000);for(auto&pt:p){check(pt.is_array()&&pt.size()==2);check(std::abs(num(pt[0]))<=360&&std::abs(num(pt[1]))<=90);}strokes.push_back(v);}}else throw Error(400,"Неизвестная команда");}s["revision"]=integer(s["revision"])+1;db.query("INSERT INTO group_lessons VALUES(?,?) ON CONFLICT(group_id) DO UPDATE SET state=excluded.state",{g,s.dump()});return s;}
  bool active(const J&s){return !s.is_null()&&(s["status"]=="running"||s["status"]=="paused");}
- J lesson(const httplib::Request&r){auto u=auth(r);I g=param(r,"group"),t=now();access(g,u);auto s=state(g,t);if(r.method=="POST"){csrf(r,u);check(u["role"]=="teacher","Доступ запрещён",403);DB::Tx tx(db);s=command(g,s,J::parse(r.body),t);tx.commit();}else if(u["role"]=="student")db.query("INSERT INTO classroom_presence VALUES(?,?,?) ON CONFLICT(group_id,student_id) DO UPDATE SET last_seen=excluded.last_seen WHERE last_seen<=excluded.last_seen-5000",{g,u["id"],t});J out={{"state",s},{"now",t},{"voice",active(s)?db.query("SELECT id,created FROM classroom_voice WHERE group_id=? AND lesson=? AND created>=? ORDER BY id",{g,s["lesson"],t-600000}):J::array()}};if(u["role"]=="teacher"){auto m=db.query("SELECT u.id,u.display_name,p.last_seen FROM teaching_members m JOIN users u ON u.id=m.student_id LEFT JOIN classroom_presence p ON p.group_id=m.group_id AND p.student_id=m.student_id WHERE m.group_id=? AND u.role='student' ORDER BY u.display_name",{g});for(auto&v:m)v["online"]=!v["last_seen"].is_null()&&t-integer(v["last_seen"])<=20000;out["members"]=m;}return out;}
+ void queueWarm(const J&s){
+  if(!cfg.value("media_cache_enabled",true)||cfg.value("media_cache_mb",256)<=0||!cfg.value("media_cache_preload",true)||s.is_null())return;
+  std::vector<fs::path> paths;
+  auto count=std::clamp(cfg.value("media_cache_preload_scenes",2),0,5);
+  auto index=integer(s["index"]);
+  auto add=[&](std::string url){
+   url=media(url);url=url.substr(0,url.find('?'));
+   if(!url.starts_with("/uploads/")&&!url.starts_with("/tiles/"))return;
+   std::error_code ec;auto p=fs::canonical(root/url.substr(1),ec);if(ec)return;
+   auto base=fs::canonical(root/(url.starts_with("/uploads/")?"uploads":"tiles"),ec);if(ec)return;
+   auto rel=p.lexically_relative(base);if(rel.empty()||rel.is_absolute()||*rel.begin()=="..")return;
+   if(fs::is_regular_file(p,ec)&&!ec)paths.push_back(p);
+  };
+  for(I i=index;i<index+count&&i<I(s["scenes"].size());++i){
+   auto row=db.one("SELECT p.image,p.preview,s.scene_audio FROM tour_scenes s JOIN panoramas p ON p.id=s.panorama_id WHERE s.id=?",{s["scenes"][i]["id"]});
+   if(row.is_null())continue;
+   add(str(row["preview"]));add(str(row["scene_audio"]));
+   auto image=media(str(row["image"]));image=image.substr(0,image.find('?'));
+   auto stem=fs::path(image).stem().string();
+   if(std::regex_match(stem,std::regex("[a-zA-Z0-9_.-]+"))){
+    auto manifest="/tiles/"+stem+"/manifest.json";add(manifest);
+   }
+   add(str(row["image"]));
+  }
+  {std::lock_guard lock(warmMutex);warmQueue=std::move(paths);}warmCv.notify_one();
+ }
+ void warmLoop(){
+  for(;;){fs::path p;{std::unique_lock lock(warmMutex);warmCv.wait(lock,[&]{return warmStop||!warmQueue.empty();});if(warmStop)return;p=std::move(warmQueue.front());warmQueue.erase(warmQueue.begin());}
+   try{mediaCache.get(p,true);}catch(const std::exception&){}
+  }
+ }
+ J lesson(const httplib::Request&r){auto u=auth(r);I g=param(r,"group"),t=now();access(g,u);auto s=state(g,t);if(r.method=="POST"){csrf(r,u);check(u["role"]=="teacher","Доступ запрещён",403);DB::Tx tx(db);auto in=J::parse(r.body);s=command(g,s,in,t);tx.commit();}else if(u["role"]=="student")db.query("INSERT INTO classroom_presence VALUES(?,?,?) ON CONFLICT(group_id,student_id) DO UPDATE SET last_seen=excluded.last_seen WHERE last_seen<=excluded.last_seen-5000",{g,u["id"],t});if(u["role"]=="teacher"&&!s.is_null()&&cfg.value("media_cache_preload",true)){
+   auto key=str(s["lesson"])+":"+s["index"].dump();bool shouldWarm=false;
+   {std::lock_guard lock(warmMutex);auto&previous=warmKeys[g];if(previous!=key){previous=key;shouldWarm=true;}}
+   if(shouldWarm)try{queueWarm(s);}catch(const std::exception&){}
+  }J out={{"state",s},{"now",t},{"voice",active(s)?db.query("SELECT id,created FROM classroom_voice WHERE group_id=? AND lesson=? AND created>=? ORDER BY id",{g,s["lesson"],t-600000}):J::array()}};if(u["role"]=="teacher"){auto m=db.query("SELECT u.id,u.display_name,p.last_seen FROM teaching_members m JOIN users u ON u.id=m.student_id LEFT JOIN classroom_presence p ON p.group_id=m.group_id AND p.student_id=m.student_id WHERE m.group_id=? AND u.role='student' ORDER BY u.display_name",{g});for(auto&v:m)v["online"]=!v["last_seen"].is_null()&&t-integer(v["last_seen"])<=20000;out["members"]=m;}return out;}
  J education(const httplib::Request&r){
   auto u=auth(r);I tour=param(r,"tour"),g=r.has_param("group")?param(r,"group"):0,t=now();
   J s=nullptr;if(g){access(g,u);s=state(g,t);check(!s.is_null()&&integer(s["tour"])==tour,"Экскурсия изменилась",409);}
@@ -231,7 +271,7 @@ class App{
    std::lock_guard guard(syncMutex);check(!syncRunning,"Синхронизация уже выполняется",409);
    if(syncThread.joinable())syncThread.join();
    syncExitCode=-1;syncRunning=true;
-   syncThread=std::thread([this,command](){int code=std::system(command.c_str());std::lock_guard done(syncMutex);syncExitCode=code;syncRunning=false;std::ofstream f(syncLog,std::ios::binary|std::ios::app);if(f)f<<"\n[SYNC_EXIT_CODE] "<<code<<"\n";});
+   syncThread=std::thread([this,command](){int code=std::system(command.c_str());std::lock_guard done(syncMutex);mediaCache.clear();syncExitCode=code;syncRunning=false;std::ofstream f(syncLog,std::ios::binary|std::ios::app);if(f)f<<"\n[SYNC_EXIT_CODE] "<<code<<"\n";});
   }
   reply(res,{{"ok",true},{"running",true},{"site",site}});
  }
@@ -262,7 +302,11 @@ public:
   db.exec("CREATE TABLE IF NOT EXISTS edu_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,item_id INTEGER NOT NULL,student_id INTEGER NOT NULL,group_id INTEGER NOT NULL,tour_id INTEGER NOT NULL,lesson TEXT NOT NULL,correct INTEGER NOT NULL,points INTEGER NOT NULL,created_at INTEGER NOT NULL)");
   db.exec("CREATE TABLE IF NOT EXISTS edu_gaze(group_id INTEGER NOT NULL,student_id INTEGER NOT NULL,lesson TEXT NOT NULL,scene_id INTEGER NOT NULL,yaw REAL NOT NULL,pitch REAL NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(group_id,student_id))");
   db.exec("CREATE TABLE IF NOT EXISTS edu_tour_settings(tour_id INTEGER PRIMARY KEY,launch_mode TEXT NOT NULL DEFAULT 'auto')");
-  fs::create_directories(voiceDir);}
+  fs::create_directories(voiceDir);
+  auto mb=cfg.value("media_cache_enabled",true)?std::clamp(cfg.value("media_cache_mb",256),0,2048):0;
+  mediaCache.configure(std::uintmax_t(mb)*1048576,std::uintmax_t(std::clamp(cfg.value("media_cache_max_file_mb",32),1,256))*1048576);
+  if(mb&&cfg.value("media_cache_preload",true))warmThread=std::thread([this]{warmLoop();});
+ }
 
  bool hasTeacher(){return !db.one("SELECT id FROM users WHERE role='teacher' LIMIT 1").is_null();}
  void bootstrapTeacher(const std::string&username,const std::string&displayName,const std::string&passwordHash,const std::string&groupName){
@@ -280,7 +324,7 @@ public:
   db.query("INSERT INTO teaching_groups(id,owner_id,name) VALUES(?,?,?)",{groupId,teacherId,groupName});
   tx.commit();std::cout<<"Создан преподаватель "<<username<<" и группа "<<groupName<<" (ID "<<groupId<<").\n";
  }
- ~App(){if(syncThread.joinable())syncThread.join();}
+ ~App(){{std::lock_guard lock(warmMutex);warmStop=true;}warmCv.notify_one();if(warmThread.joinable())warmThread.join();if(syncThread.joinable())syncThread.join();}
  std::string liveSnapshot(std::string ip,std::string target,std::string cookieHeader){
   std::lock_guard l(mutex);check(lan(ip),"LAN only",403);
   std::smatch m;check(std::regex_match(target,m,std::regex("/ws\\?group=([1-9][0-9]{0,17})")));
@@ -394,7 +438,8 @@ public:
     if(ec||sp.capacity==uintmax_t(-1)||sp.free>sp.capacity||sp.available>sp.free)disks.push_back({{"label",label},{"error",true}});
     else disks.push_back({{"label",label},{"capacity",sp.capacity},{"used",sp.capacity-sp.free},{"available",sp.available},{"reserved",sp.free-sp.available}});
    }
-   reply(res,{{"total",total},{"categories",categories},{"disks",disks},{"skipped",skipped}});
+   auto cache=mediaCache.stats();
+   reply(res,{{"total",total},{"categories",categories},{"disks",disks},{"skipped",skipped},{"cache",{{"used",cache.used},{"limit",cache.limit},{"files",cache.files},{"hits",cache.hits},{"misses",cache.misses},{"evictions",cache.evictions},{"bypasses",cache.bypasses},{"validated",cache.validated}}}});
   }catch(const Error&e){reply(res,{{"error",e.what()}},e.status);}
    catch(const std::exception&e){std::cerr<<e.what()<<'\n';reply(res,{{"error","Не удалось прочитать статистику"}},500);}
  }
@@ -455,9 +500,28 @@ public:
     std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
     std::string mime="application/octet-stream";
     if(ext==".webp")mime="image/webp";else if(ext==".jpg"||ext==".jpeg")mime="image/jpeg";else if(ext==".png")mime="image/png";else if(ext==".glb")mime="model/gltf-binary";else if(ext==".gltf")mime="model/gltf+json";else if(ext==".mp3")mime="audio/mpeg";else if(ext==".m4a")mime="audio/mp4";else if(ext==".ogg")mime="audio/ogg";else if(ext==".wav")mime="audio/wav";else if(ext==".mp4")mime="video/mp4";
-    res.set_header("Cache-Control","public, max-age=3600");
+    res.set_header("Cache-Control","public, no-cache");
     res.set_header("X-Content-Type-Options","nosniff");
-    res.set_content(read(file),mime.c_str());
+    if(ext==".json")mime="application/json";
+    auto cached=mediaCache.get(file);
+    auto etag=cached.data?cached.etag:("W/\""+std::to_string(fs::file_size(file))+"-"+std::to_string(fs::last_write_time(file).time_since_epoch().count())+"\"");
+    res.set_header("ETag",etag);
+    if(!r.has_header("Range")&&r.get_header_value("If-None-Match")==etag){res.status=304;mediaCache.notModified();return;}
+    if(cached.data){
+     auto data=cached.data;
+     res.set_content_provider(data->size(),mime.c_str(),[data](size_t offset,size_t length,httplib::DataSink&sink){return sink.write(data->data()+offset,length);});
+    }else{
+     // Stream large files in chunks instead of allocating one full copy per client.
+     auto stream=std::make_shared<std::ifstream>(file,std::ios::binary);
+     if(!*stream)throw std::runtime_error("Media open failed");
+     auto length=fs::file_size(file);
+     if(length>std::numeric_limits<size_t>::max())throw std::runtime_error("Media too large");
+     res.set_content_provider(static_cast<size_t>(length),mime.c_str(),[stream](size_t offset,size_t requested,httplib::DataSink&sink){
+      char buffer[65536];stream->clear();stream->seekg(static_cast<std::streamoff>(offset));
+      while(requested){auto n=std::min(requested,sizeof buffer);if(!stream->read(buffer,static_cast<std::streamsize>(n))||!sink.write(buffer,n))return false;requested-=n;}
+      return true;
+     });
+    }
    }catch(const Error&e){res.status=e.status;res.set_content(e.what(),"text/plain; charset=utf-8");}
     catch(const std::exception&e){std::cerr<<e.what()<<'\n';res.status=404;res.set_content("Media file not found","text/plain; charset=utf-8");}
   });
