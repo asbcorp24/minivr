@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static regression checks for the Ubuntu native-server deployment."""
 import json
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -85,3 +86,14 @@ assert 'tls internal' in caddyfile
 assert 'api/caddy/root.crt' in https
 assert 'root.key' in https and 'caddy_root_cert' in https
 assert 'HTTPS / Сертификат' in (SERVER / "web" / "classroom.html").read_text(encoding="utf-8")
+
+
+# The HTTPS entry point must be discoverable from the local Radxa landing page,
+# and an existing installation must have a safe deploy path for its copied web files.
+home = (SERVER / "web" / "index.html").read_text(encoding="utf-8")
+deploy = (SERVER / "scripts" / "deploy-local.sh").read_text(encoding="utf-8")
+assert 'href="/https">HTTPS / СЕРТИФИКАТ</a>' in home
+assert "APP_DIR" in deploy and 'web/*.html' in deploy
+assert 'config.json' in deploy and 'systemctl restart' in deploy
+assert "config.json" not in deploy.split('install -o root -g root -m 0644 web/*.html', 1)[-1].split('echo "[4/4]', 1)[0]
+subprocess.run(["sh", "-n", str(SERVER / "scripts" / "deploy-local.sh")], check=True)
