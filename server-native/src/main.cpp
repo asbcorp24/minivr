@@ -158,8 +158,9 @@ class App{
   }
  }
  J lesson(const httplib::Request&r){auto u=auth(r);I g=param(r,"group"),t=now();access(g,u);auto s=state(g,t);if(r.method=="POST"){csrf(r,u);check(u["role"]=="teacher","Доступ запрещён",403);DB::Tx tx(db);auto in=J::parse(r.body);s=command(g,s,in,t);tx.commit();}else if(u["role"]=="student")db.query("INSERT INTO classroom_presence VALUES(?,?,?) ON CONFLICT(group_id,student_id) DO UPDATE SET last_seen=excluded.last_seen WHERE last_seen<=excluded.last_seen-5000",{g,u["id"],t});if(u["role"]=="teacher"&&!s.is_null()&&cfg.value("media_cache_preload",true)){
-   auto key=str(s["lesson"])+":"+s["index"].dump();
-   if(warmKeys[g]!=key){try{queueWarm(s);warmKeys[g]=key;}catch(const std::exception&){}}
+   auto key=str(s["lesson"])+":"+s["index"].dump();bool shouldWarm=false;
+   {std::lock_guard lock(warmMutex);auto&previous=warmKeys[g];if(previous!=key){previous=key;shouldWarm=true;}}
+   if(shouldWarm)try{queueWarm(s);}catch(const std::exception&){}
   }J out={{"state",s},{"now",t},{"voice",active(s)?db.query("SELECT id,created FROM classroom_voice WHERE group_id=? AND lesson=? AND created>=? ORDER BY id",{g,s["lesson"],t-600000}):J::array()}};if(u["role"]=="teacher"){auto m=db.query("SELECT u.id,u.display_name,p.last_seen FROM teaching_members m JOIN users u ON u.id=m.student_id LEFT JOIN classroom_presence p ON p.group_id=m.group_id AND p.student_id=m.student_id WHERE m.group_id=? AND u.role='student' ORDER BY u.display_name",{g});for(auto&v:m)v["online"]=!v["last_seen"].is_null()&&t-integer(v["last_seen"])<=20000;out["members"]=m;}return out;}
  J education(const httplib::Request&r){
   auto u=auth(r);I tour=param(r,"tour"),g=r.has_param("group")?param(r,"group"):0,t=now();
@@ -503,9 +504,10 @@ public:
     res.set_header("X-Content-Type-Options","nosniff");
     if(ext==".json")mime="application/json";
     auto cached=mediaCache.get(file);
+    auto etag=cached.data?cached.etag:("W/\\""+std::to_string(fs::file_size(file))+"-"+std::to_string(fs::last_write_time(file).time_since_epoch().count())+"\\"");
+    res.set_header("ETag",etag);
+    if(!r.has_header("Range")&&r.get_header_value("If-None-Match")==etag){res.status=304;mediaCache.notModified();return;}
     if(cached.data){
-     res.set_header("ETag",cached.etag);
-     if(!r.has_header("Range")&&r.get_header_value("If-None-Match")==cached.etag){res.status=304;mediaCache.notModified();return;}
      auto data=cached.data;
      res.set_content_provider(data->size(),mime.c_str(),[data](size_t offset,size_t length,httplib::DataSink&sink){return sink.write(data->data()+offset,length);});
     }else{
