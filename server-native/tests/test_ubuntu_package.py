@@ -49,3 +49,18 @@ assert "'users'" not in sync.split("CONTENT_TABLES =", 1)[1].split(")", 1)[0]
 assert "sync_site.py /usr/local/bin/minivr-sync" not in installer
 
 print("Ubuntu installer, systemd service and one-way sync checks OK")
+
+
+# Storage reporting is installed with web/*.html and restricted to teachers.
+storage = (SERVER / "src" / "main.cpp").read_text(encoding="utf-8")
+stats_page = (SERVER / "web" / "statistics.html").read_text(encoding="utf-8")
+classroom = (SERVER / "web" / "classroom.html").read_text(encoding="utf-8")
+assert 'server.Get("/api/storage-stats"' in storage
+stats_handler = storage.split("void storageStats(", 1)[1].split("void setup(", 1)[0]
+assert 'auth(r)["role"]=="teacher"' in stats_handler
+assert 'std::try_to_lock' in stats_handler
+assert 'fs::space(path,ec)' in stats_handler
+assert 'fs::is_symlink(st)' in stats_handler
+assert 'seen.insert(path)' in stats_handler
+assert 'fetch(\'/api/storage-stats\'' in stats_page
+assert '/statistics' in classroom
