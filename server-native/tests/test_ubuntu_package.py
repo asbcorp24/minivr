@@ -97,3 +97,9 @@ assert "APP_DIR" in deploy and 'web/*.html' in deploy
 assert 'config.json' in deploy and 'systemctl restart' in deploy
 assert "config.json" not in deploy.split('install -o root -g root -m 0644 web/*.html', 1)[-1].split('echo "[4/4]', 1)[0]
 subprocess.run(["sh", "-n", str(SERVER / "scripts" / "deploy-local.sh")], check=True)
+
+
+# A teacher must be able to assign the first tour while the group has no lesson yet.
+classroom_js = (SERVER / "web" / "assets" / "classroom.js").read_text(encoding="utf-8")
+assert "if((!state&&action!=='assign')||busy)return;" in classroom_js
+assert "const payload={action,...data};if(state?.lesson)payload.lesson=state.lesson;" in classroom_js
