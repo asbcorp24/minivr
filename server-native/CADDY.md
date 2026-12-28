@@ -81,7 +81,42 @@ sudo APP_DIR=/your/minivr/install/path sh server-native/scripts/deploy-local.sh
 
 If MiniVR is launched manually from the repository rather than through the systemd service, run `sh server-native/scripts/build.sh` and restart the process using the same command you normally use.
 
-## 6. Download and install the certificate on client devices
+## 6. Enable and monitor the shared media cache on Radxa
+
+The native MiniVR server uses a shared in-memory LRU cache for media files. All students connected to the same Radxa server share this cache. Defaults are enabled automatically: 256 MiB total, maximum 32 MiB per cached file, and background warming for the current and next scene when a teacher opens the classroom.
+
+After updating the repository, deploy the new server and web pages from the repository root:
+
+```sh
+cd ~/minivr
+git pull --ff-only origin main
+sudo sh server-native/scripts/deploy-local.sh
+```
+
+The script builds for the Radxa's ARM64 system, installs the executable and updated web files, and restarts the `minivr` service. It does not replace the existing `config.json`, database, panoramas, audio or voice recordings.
+
+Optional settings in the installed `config.json` (the defaults below apply when the keys are absent):
+
+```json
+{
+  "media_cache_enabled": true,
+  "media_cache_mb": 256,
+  "media_cache_max_file_mb": 32,
+  "media_cache_preload": true,
+  "media_cache_preload_scenes": 2
+}
+```
+
+For example, to increase the cache to 512 MiB, edit only `media_cache_mb` in the existing config, then restart MiniVR:
+
+```sh
+sudo nano /opt/minivr-server/config.json
+sudo systemctl restart minivr
+```
+
+Sign in as a teacher and open `http://minivr.local:8080/statistics` (or the HTTPS address through Caddy). The **RAM-кэш медиафайлов** section shows current use, number of cached files, hits, misses, evictions, bypasses and conditional HTTP responses. The RAM limit applies to cached payloads; active downloads can temporarily retain references to data already evicted from the LRU cache. Large files above the per-file limit are streamed in chunks instead of being copied fully into RAM.
+
+## 7. Download and install the certificate on client devices
 
 Sign in to the local MiniVR server as a teacher, open **HTTPS / Сертификат**, check that the certificate is detected, and download `minivr-local-root.crt`.
 
