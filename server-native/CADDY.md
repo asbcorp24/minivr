@@ -59,7 +59,29 @@ If Caddy uses a different storage directory, use the actual path to its `root.cr
 
 On Windows, Caddy running under the same interactive user as MiniVR is auto-detected from `%APPDATA%\Caddy\pki\authorities\local\root.crt`. If Caddy runs as another account, copy its public `root.crt` into the MiniVR installation directory and set `"caddy_root_cert": "caddy-root.crt"` in `config.json`.
 
-## 5. Download and install the certificate on client devices
+## 5. Update an existing Radxa / Debian 12 installation
+
+The HTTPS link is also shown on the local MiniVR home page, not only in the teacher classroom toolbar. When upgrading an existing installation, pulling Git changes alone does not replace files already copied into `/opt/minivr-server`.
+
+From the repository directory on Radxa:
+
+```sh
+cd ~/minivr
+git pull origin main
+sudo sh server-native/scripts/deploy-local.sh
+```
+
+The deploy script builds the native server for the current ARM64 device, copies the updated executable and all local HTML/assets into `/opt/minivr-server`, and restarts the `minivr` systemd service. It deliberately does not overwrite `config.json`, the SQLite database, voice recordings, or panorama files.
+
+If the installed application directory differs from `/opt/minivr-server`, pass its actual path:
+
+```sh
+sudo APP_DIR=/your/minivr/install/path sh server-native/scripts/deploy-local.sh
+```
+
+If MiniVR is launched manually from the repository rather than through the systemd service, run `sh server-native/scripts/build.sh` and restart the process using the same command you normally use.
+
+## 6. Download and install the certificate on client devices
 
 Sign in to the local MiniVR server as a teacher, open **HTTPS / Сертификат**, check that the certificate is detected, and download `minivr-local-root.crt`.
 
