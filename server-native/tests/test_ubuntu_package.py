@@ -64,3 +64,24 @@ assert 'fs::is_symlink(st)' in stats_handler
 assert 'seen.insert(path)' in stats_handler
 assert 'fetch(\'/api/storage-stats\'' in stats_page
 assert '/statistics' in classroom
+
+
+# Local Caddy HTTPS support: public root certificate only, authenticated teacher routes,
+# same-origin WSS proxy, and a packaged setup page.
+https = (SERVER / "web" / "https.html").read_text(encoding="utf-8")
+caddyfile = (SERVER / "caddy" / "Caddyfile.example").read_text(encoding="utf-8")
+main = (SERVER / "src" / "main.cpp").read_text(encoding="utf-8")
+classroom_js = (SERVER / "web" / "assets" / "classroom.js").read_text(encoding="utf-8")
+assert 'server.Get("/api/caddy/status"' in main
+assert 'server.Get("/api/caddy/root.crt"' in main
+assert 'auth(r)["role"]=="teacher"' in main
+assert 'PEM_read_bio_X509' in main and 'PRIVATE KEY' in main
+assert 'Content-Disposition' in main
+assert 'r.get_header_value("X-Forwarded-Proto")=="https"' in main
+assert 'info.ws_path' in classroom_js and "wss:" in classroom_js
+assert 'reverse_proxy 127.0.0.1:8081' in caddyfile
+assert 'reverse_proxy 127.0.0.1:8080' in caddyfile
+assert 'tls internal' in caddyfile
+assert 'api/caddy/root.crt' in https
+assert 'root.key' in https and 'caddy_root_cert' in https
+assert 'HTTPS / Сертификат' in (SERVER / "web" / "classroom.html").read_text(encoding="utf-8")

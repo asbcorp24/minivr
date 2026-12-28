@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MiniVR — HTTPS и сертификат Caddy</title>
+<style>
+:root{color-scheme:dark;--bg:#071923;--panel:#102b39;--line:#285363;--accent:#8df3ff;--muted:#a9c6d0}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#ecfaff;font:14px/1.55 system-ui}main{max-width:900px;margin:auto;padding:20px}header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}h1{font-size:23px;margin:0;flex:1}h2{font-size:17px;margin:0 0 10px}h3{font-size:14px;margin:14px 0 5px}section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}p,li,small{color:var(--muted)}a,button{display:inline-block;color:var(--accent);background:#153847;border:1px solid #45859b;border-radius:7px;padding:8px 12px;text-decoration:none;font:inherit;cursor:pointer}button:disabled,a[aria-disabled=true]{opacity:.4;pointer-events:none}pre,textarea{width:100%;background:#06131c;color:#d8faff;border:1px solid #285363;border-radius:8px;padding:12px;overflow:auto;font:12px/1.55 ui-monospace,Consolas,monospace;white-space:pre}textarea{min-height:165px;resize:vertical}code{color:#b8f6ff}ol{padding-left:22px}li{margin:7px 0}.status{padding:10px;border-radius:8px;background:#061e2a;border:1px solid #285363}.ok{color:#7ce4b2}.warn{color:#ffcf8c}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.row .spacer{flex:1}.note{font-size:12px}.danger{border-color:#9a6d42}
+</style></head><body><main>
+<header><h1>HTTPS и сертификат Caddy</h1><a href="/classroom">← Назад к управлению</a></header>
+<section><h2>Корневой сертификат локального HTTPS</h2>
+<p>При использовании Caddy с директивой <code>tls internal</code> браузерам и устройствам нужно доверять корневому сертификату локального центра сертификации Caddy. Скачайте сертификат и установите его на каждое устройство, с которого открывается MiniVR.</p>
+<div id="cert-status" class="status" role="status" aria-live="polite">Проверяем наличие сертификата…</div>
+<div class="row" style="margin-top:12px"><a id="download" href="/api/caddy/root.crt" download="minivr-local-root.crt" aria-disabled="true">↓ Скачать корневой сертификат (.crt)</a><button id="refresh" type="button">Проверить ещё раз</button></div>
+<p class="note">Скачивается только открытый сертификат <code>root.crt</code>. Закрытый ключ центра сертификации не читается и не выдаётся.</p>
+</section>
+<section><h2>1. Настройка Caddy</h2>
+<p>Пример для Caddy на том же компьютере, где работает MiniVR. Сохраните его в <code>Caddyfile</code>. Имя <code>minivr.local</code> замените на IP-адрес сервера или локальное имя, которое открывается на всех ваших устройствах.</p>
+<textarea id="caddyfile" readonly spellcheck="false">minivr.local {
+    tls internal
+
+    # WebSocket для синхронизации класса
+    handle /ws* {
+        reverse_proxy 127.0.0.1:8081
+    }
+
+    # Основной локальный MiniVR
+    handle {
+        reverse_proxy 127.0.0.1:8080
+    }
+}</textarea>
+<div class="row"><button id="copy" type="button">Копировать Caddyfile</button><span id="copy-state" class="note" aria-live="polite"></span></div>
+<p class="note">Caddy должен проксировать и обычные запросы, и <code>/ws</code>. Так интерфейс класса будет работать через защищённое соединение WSS.</p>
+</section>
+<section><h2>2. Разрешите MiniVR читать открытый сертификат</h2>
+<h3>Ubuntu / Radxa (служба Caddy)</h3>
+<p>После первого запуска Caddy с <code>tls internal</code> скопируйте только публичный root-сертификат в папку данных MiniVR:</p>
+<pre>sudo install -D -o minivr -g minivr -m 0644 \
+  /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
+  /var/lib/minivr/caddy-root.crt</pre>
+<p>В <code>/opt/minivr-server/config.json</code> добавьте или измените параметр:</p>
+<pre>"caddy_root_cert": "/var/lib/minivr/caddy-root.crt"</pre>
+<p>Перезапустите MiniVR: <code>sudo systemctl restart minivr</code>. Если Caddy хранит данные в другом каталоге, укажите фактический путь к <code>root.crt</code>.</p>
+<h3>Windows</h3>
+<p>Если Caddy запущен от того же пользователя, что и MiniVR, страница попробует найти сертификат автоматически в профиле пользователя. Если Caddy работает от другой учётной записи, скопируйте <code>root.crt</code> в папку установки MiniVR и задайте в <code>config.json</code>:</p>
+<pre>"caddy_root_cert": "caddy-root.crt"</pre>
+<p>После изменения конфигурации перезапустите локальный сервер.</p>
+</section>
+<section><h2>3. Установка сертификата на устройства</h2>
+<h3>Windows</h3><ol><li>Скачайте файл <code>minivr-local-root.crt</code>.</li><li>Откройте его двойным щелчком и выберите «Установить сертификат».</li><li>Выберите «Локальный компьютер» (потребуются права администратора).</li><li>Поместите сертификат в хранилище «Доверенные корневые центры сертификации».</li><li>Перезапустите браузер.</li></ol>
+<h3>Android</h3><ol><li>Скачайте сертификат на телефон.</li><li>Откройте настройки безопасности Android → «Шифрование и учётные данные» → «Установить сертификат» → «Сертификат CA» (названия пунктов могут отличаться).</li><li>Выберите скачанный файл и подтвердите установку блокировкой экрана.</li><li>Откройте MiniVR по HTTPS.</li></ol>
+<p class="note">Android может показывать предупреждение о том, что сеть может отслеживаться: это ожидаемо для самостоятельно установленного локального CA. Некоторые приложения Android не доверяют пользовательским CA автоматически — для них может потребоваться отдельная настройка доверия.</p>
+<h3>Ubuntu / Linux</h3><pre>sudo cp minivr-local-root.crt /usr/local/share/ca-certificates/minivr-local-root.crt
+sudo update-ca-certificates</pre>
+</section>
+<section class="danger"><h2>Важно о безопасности</h2><ul><li>Устанавливайте этот сертификат только на устройства, которым доверяете.</li><li>Не скачивайте и никому не передавайте <code>root.key</code> или другие файлы закрытого ключа Caddy.</li><li>При пересоздании локального центра сертификации скачайте и установите новый <code>root.crt</code>.</li><li>Не публикуйте Caddy Admin API и порты MiniVR напрямую в Интернет.</li></ul></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+async function refresh(){const s=$('cert-status'),a=$('download');s.textContent='Проверяем наличие сертификата…';a.setAttribute('aria-disabled','true');try{const r=await fetch('/api/caddy/status',{cache:'no-store',credentials:'same-origin'});const j=await r.json();if(!r.ok)throw Error(j.error||'HTTP '+r.status);if(j.available){s.textContent='✓ Корневой сертификат Caddy найден. Можно скачивать и устанавливать на устройства.';s.className='status ok';a.removeAttribute('aria-disabled')}else{s.textContent='Сертификат пока не найден. Запустите Caddy с tls internal, затем укажите путь к root.crt в config.json (см. инструкцию ниже) и перезапустите MiniVR.';s.className='status warn'}}catch(e){s.textContent='Не удалось проверить сертификат: '+e.message;s.className='status warn'}}
+$('refresh').onclick=refresh;
+$('copy').onclick=async()=>{const value=$('caddyfile').value;try{await navigator.clipboard.writeText(value);$('copy-state').textContent='Скопировано'}catch{$('caddyfile').focus();$('caddyfile').select();$('copy-state').textContent='Выделил текст — скопируйте вручную'}};
+refresh();
+</script></body></html>

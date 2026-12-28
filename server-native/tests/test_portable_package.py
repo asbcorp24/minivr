@@ -46,3 +46,9 @@ assert "vr.specdpo.ru → local MiniVR" in (SERVER / "SYNC.md").read_text(encodi
 assert "на сайт ничего не отправляется" in (SERVER / "web" / "classroom.html").read_text(encoding="utf-8")
 
 print("portable server package and one-way sync checks OK")
+
+
+# Optional Caddy certificate path is supported by the portable Windows package.
+assert "caddy_root_cert" in config
+assert (SERVER / "web" / "https.html").is_file()
+assert (SERVER / "caddy" / "Caddyfile.example").is_file()

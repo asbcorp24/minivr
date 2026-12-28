@@ -9,6 +9,8 @@
 #include <openssl/rand.h>
 #include <openssl/sha.h>
 #include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 #include <openssl/crypto.h>
 #ifdef _WIN32
 #include <bcrypt/bcrypt.h>
@@ -285,6 +287,54 @@ public:
   httplib::Request r;r.method="GET";r.remote_addr=ip;r.params.emplace("group",m[1].str());r.headers.emplace("Cookie",cookieHeader);
   return lesson(r).dump(-1,' ',false,J::error_handler_t::replace);
  }
+ fs::path caddyRootCertPath()const{
+  const auto configured=cfg.value("caddy_root_cert",std::string{});
+  if(!configured.empty()){fs::path p(configured);return p.is_relative()?appDir/p:p;}
+  std::vector<fs::path> candidates;
+  auto env=[](const char*name)->std::string{const char*v=std::getenv(name);return v?v:"";};
+#ifdef _WIN32
+  for(const auto&base:{env("APPDATA"),env("LOCALAPPDATA"),env("USERPROFILE")})if(!base.empty()){
+   fs::path p(base);
+   candidates.push_back(p/"Caddy"/"pki"/"authorities"/"local"/"root.crt");
+   candidates.push_back(p/"AppData"/"Roaming"/"Caddy"/"pki"/"authorities"/"local"/"root.crt");
+  }
+#else
+  if(!env("XDG_DATA_HOME").empty())candidates.push_back(fs::path(env("XDG_DATA_HOME"))/"caddy"/"pki"/"authorities"/"local"/"root.crt");
+  if(!env("HOME").empty())candidates.push_back(fs::path(env("HOME"))/".local"/"share"/"caddy"/"pki"/"authorities"/"local"/"root.crt");
+  candidates.push_back("/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt");
+#endif
+  for(const auto&p:candidates){std::error_code ec;if(fs::is_regular_file(p,ec)&&!ec)return p;}
+  return {};
+ }
+ std::string readCaddyRootCert()const{
+  const auto path=caddyRootCertPath();check(!path.empty(),"Корневой сертификат Caddy не найден. Укажите caddy_root_cert в config.json.",404);
+  std::error_code ec;const auto size=fs::file_size(path,ec);check(!ec&&size>0&&size<=65536,"Файл сертификата недоступен или имеет неверный размер",404);
+  std::ifstream f(path,std::ios::binary);check(bool(f),"Не удалось открыть сертификат",404);
+  std::string pem((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
+  check(pem.find("-----BEGIN CERTIFICATE-----")!=std::string::npos&&pem.find("-----END CERTIFICATE-----")!=std::string::npos&&pem.find("PRIVATE KEY")==std::string::npos,"Файл не является открытым корневым сертификатом Caddy",404);
+  BIO* bio=BIO_new_mem_buf(pem.data(),static_cast<int>(pem.size()));check(bio!=nullptr,"Ошибка чтения сертификата",500);
+  X509* cert=PEM_read_bio_X509(bio,nullptr,nullptr,nullptr);BIO_free(bio);
+  check(cert!=nullptr,"Файл не содержит корректный X.509 сертификат",404);X509_free(cert);
+  return pem;
+ }
+ void caddyStatus(const httplib::Request&r,httplib::Response&res){
+  try{
+   {std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);check(auth(r)["role"]=="teacher","Только преподаватель",403);}
+   bool available=false;try{(void)readCaddyRootCert();available=true;}catch(const Error&){}
+   reply(res,{{"available",available},{"download","/api/caddy/root.crt"}});
+  }catch(const Error&e){reply(res,{{"error",e.what()}},e.status);}
+ }
+ void caddyRootCert(const httplib::Request&r,httplib::Response&res){
+  try{
+   {std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);check(auth(r)["role"]=="teacher","Только преподаватель",403);}
+   auto pem=readCaddyRootCert();
+   res.set_header("Cache-Control","no-store, private");
+   res.set_header("X-Content-Type-Options","nosniff");
+   res.set_header("Content-Disposition","attachment; filename=\"minivr-local-root.crt\"");
+   res.set_content(pem,"application/x-x509-ca-cert");
+  }catch(const Error&e){reply(res,{{"error",e.what()}},e.status);}
+   catch(const std::exception&e){reply(res,{{"error","Не удалось прочитать сертификат"}},500);}
+ }
  void storageStats(const httplib::Request&r,httplib::Response&res){
   try{
    {std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);check(auth(r)["role"]=="teacher","Только преподаватель",403);}
@@ -349,7 +399,16 @@ public:
    catch(const std::exception&e){std::cerr<<e.what()<<'\n';reply(res,{{"error","Не удалось прочитать статистику"}},500);}
  }
  void setup(httplib::Server&server){
+  server.Get("/api/caddy/status",[this](const auto&r,auto&res){caddyStatus(r,res);});
+  server.Get("/api/caddy/root.crt",[this](const auto&r,auto&res){caddyRootCert(r,res);});
   server.Get("/api/storage-stats",[this](const auto&r,auto&res){storageStats(r,res);});
+  for(auto path:{"/https","/https.php","/certificate"})server.Get(path,[this](const auto&r,auto&res){
+   try{
+    {std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);check(auth(r)["role"]=="teacher","Только преподаватель",403);}
+    res.set_header("Cache-Control","no-store");res.set_content(read(fs::path(cfg.at("web_index").get<std::string>()).parent_path()/"https.html"),"text/html; charset=utf-8");
+   }catch(const Error&e){if(e.status==401)res.set_redirect("/classroom");else{res.status=e.status;res.set_content(e.what(),"text/plain; charset=utf-8");}}
+    catch(const std::exception&){res.status=500;res.set_content("Ошибка сервера","text/plain; charset=utf-8");}
+  });
   for(auto path:{"/statistics","/statistics.php"})server.Get(path,[this](const auto&r,auto&res){
    try{
     {std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);check(auth(r)["role"]=="teacher","Только преподаватель",403);}
@@ -360,7 +419,11 @@ public:
   for(auto path:{"/","/index.php","/classroom","/classroom.php","/login","/login.php","/student","/student.php","/tour","/tour.php","/viewer","/viewer.php"})server.Get(path,[this](const auto&r,auto&res){page(r,res);});
   auto webDir=fs::path(cfg.value("web_index",std::string("web/index.html"))).parent_path();
   for(auto folder:{"assets","native"})if(fs::is_directory(webDir/folder))server.set_mount_point(std::string("/")+folder,(webDir/folder).string());
-  server.Get("/api/server-info",[this](const httplib::Request&r,httplib::Response&res){if(!lan(r.remote_addr)){res.status=403;return;}reply(res,{{"ws_port",cfg.value("ws_port",8081)}});});
+  server.Get("/api/server-info",[this](const httplib::Request&r,httplib::Response&res){
+   if(!lan(r.remote_addr)){res.status=403;return;}
+   if(r.get_header_value("X-Forwarded-Proto")=="https")reply(res,{{"ws_path","/ws"}});
+   else reply(res,{{"ws_port",cfg.value("ws_port",8081)}});
+  });
   auto handler=[this](const httplib::Request&r,httplib::Response&res){try{std::lock_guard l(mutex);check(lan(r.remote_addr),"LAN only",403);if(r.path=="/api/site-sync.php"){siteSync(r,res);return;}else if(r.path=="/api/mobile.php"){check(r.method=="GET","Method not allowed",405);reply(res,catalog(r));}else if(r.path=="/api/group-lesson.php"){reply(res,lesson(r));}else if(r.path=="/api/classroom-voice.php"){voice(r,res);}else if(r.path=="/api/education.php"){reply(res,education(r));}else{auto a=r.get_param_value("action");bool student=r.path=="/api/student.php";if(a=="local"&&student&&r.method=="POST"){reply(res,enroll(r,J::parse(r.body),res));return;}if(a=="login"&&r.method=="POST"){auto in=J::parse(r.body);auto u=db.one("SELECT * FROM users WHERE username=?",{str(in.at("username"))});auto pw=str(in.at("password"));check(!pw.empty()&&pw.size()<=1024&&!u.is_null()&&u["active"]==1&&u["role"]==(student?J("student"):in.at("role")),"Неверный логин или пароль",401);auto h=str(u["password_hash"]);check(verifyPassword(pw,h),"Неверный логин или пароль",401);
       reply(res,issue(u,res,student));return;}auto u=auth(r);if(a=="logout"&&r.method=="POST"){if(!student)csrf(r,u);db.query("DELETE FROM native_sessions WHERE token_hash=?",{hash(credential(r))});res.set_header("Set-Cookie","MINIVR=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict");reply(res,{{"ok",true}});}else if(r.method=="GET"&&(a.empty()||a=="groups"||a=="session"))reply(res,{{"name",u["display_name"]},{"role",u["role"]},{"groups",groups(u)},{"csrf",u["csrf"]}});else throw Error(405,"Method not allowed");}}catch(const Error&e){reply(res,{{"error",e.what()},{"code",e.status==401?"session_invalid":"request_failed"}},e.status);}catch(const J::exception&){reply(res,{{"error","Invalid JSON or parameters"}},400);}catch(const std::exception&e){std::cerr<<e.what()<<'\n';reply(res,{{"error","Server error"}},500);}};
   for(auto path:{"/api/mobile.php","/api/student.php","/api/desktop-session.php","/api/group-lesson.php","/api/classroom-voice.php","/api/education.php","/api/site-sync.php"}){server.Get(path,handler);server.Post(path,handler);}
@@ -425,7 +488,7 @@ int main(int argc,char**argv){try{
  server.new_task_queue=[n=std::clamp(cfg.value("threads",8),2,32)]{return new httplib::ThreadPool(n);};
  server.set_payload_max_length(1048576);server.set_read_timeout(10,0);server.set_write_timeout(30,0);app.setup(server);
  int wsPort=cfg.value("ws_port",8081);std::unique_ptr<live::Server> liveServer;
- if(wsPort>0&&wsPort<=65535)liveServer=std::make_unique<live::Server>(cfg.value("bind",std::string("127.0.0.1")),wsPort,[&app](auto ip,auto target,auto cookie){return app.liveSnapshot(ip,target,cookie);});
+ if(wsPort>0&&wsPort<=65535)liveServer=std::make_unique<live::Server>(cfg.value("ws_bind",cfg.value("bind",std::string("127.0.0.1"))),wsPort,[&app](auto ip,auto target,auto cookie){return app.liveSnapshot(ip,target,cookie);});
  std::cerr<<"[START] config="<<configFile.string()<<std::endl;
  std::cerr<<"[START] data_root="<<base.string()<<std::endl;
  std::cerr<<"[START] media_root="<<fs::canonical(mediaRoot).string()<<std::endl;
