@@ -11,5 +11,10 @@
   "max_students": 100,
   "ws_port": 8081,
   "web_index": "web/index.html",
-  "caddy_root_cert": ""
+  "caddy_root_cert": "",
+  "media_cache_enabled": true,
+  "media_cache_mb": 256,
+  "media_cache_max_file_mb": 32,
+  "media_cache_preload": true,
+  "media_cache_preload_scenes": 2
 }
