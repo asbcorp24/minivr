@@ -25,8 +25,12 @@ for file in web/index.html web/classroom.html web/https.html; do
 done
 
 echo "[1/4] Сборка MiniVR для текущей системы..."
-cd "$SERVER_DIR"
-sh scripts/build.sh
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && command -v runuser >/dev/null 2>&1; then
+    runuser -u "$SUDO_USER" -- sh -c 'cd "$1" && sh scripts/build.sh' sh "$SERVER_DIR"
+else
+    cd "$SERVER_DIR"
+    sh scripts/build.sh
+fi
 
 echo "[2/4] Обновление исполняемого файла..."
 install -o root -g root -m 0755 build/minivr-server "$APP_DIR/minivr-server"
