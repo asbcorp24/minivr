@@ -77,7 +77,7 @@ assert 'server.Get("/api/caddy/root.crt"' in main
 assert 'auth(r)["role"]=="teacher"' in main
 assert 'PEM_read_bio_X509' in main and 'PRIVATE KEY' in main
 assert 'Content-Disposition' in main
-assert 'X-Forwarded-Proto')=="https"' in main
+assert 'r.get_header_value("X-Forwarded-Proto")=="https"' in main
 assert 'info.ws_path' in classroom_js and "wss:" in classroom_js
 assert 'reverse_proxy 127.0.0.1:8081' in caddyfile
 assert 'reverse_proxy 127.0.0.1:8080' in caddyfile
