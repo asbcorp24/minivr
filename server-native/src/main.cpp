@@ -96,7 +96,7 @@ static std::string renderTemplate(const std::string&s,const std::map<std::string
 
 class App{
  MediaCache mediaCache;
- std::mutex warmMutex;std::condition_variable warmCv;std::thread warmThread;bool warmStop=false;std::vector<fs::path> warmQueue;
+ std::mutex warmMutex;std::condition_variable warmCv;std::thread warmThread;bool warmStop=false;std::vector<fs::path> warmQueue;std::map<I,std::string> warmKeys;
  DB db;std::mutex mutex,storageMutex;J cfg;fs::path root,voiceDir,appDir,syncDataDir,syncConfig,syncLog;std::mutex syncMutex;std::thread syncThread;bool syncRunning=false;int syncExitCode=-1;
  J auth(const httplib::Request&r){auto t=credential(r);check(std::regex_match(t,std::regex("[a-f0-9]{64}")),"Сессия недоступна",401);auto u=db.one("SELECT u.id,u.display_name,u.role,s.csrf FROM native_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1 AND u.session_version=s.session_version",{hash(t),now()});check(!u.is_null(),"Сессия недоступна",401);return u;}
  void csrf(const httplib::Request&r,const J&u){check(u["role"]=="teacher"&&r.get_header_value("X-CSRF-Token")==str(u["csrf"]),"Доступ запрещён",403);}
@@ -150,7 +150,10 @@ class App{
    try{mediaCache.get(p,true);}catch(const std::exception&){}
   }
  }
- J lesson(const httplib::Request&r){auto u=auth(r);I g=param(r,"group"),t=now();access(g,u);auto s=state(g,t);if(r.method=="POST"){csrf(r,u);check(u["role"]=="teacher","Доступ запрещён",403);DB::Tx tx(db);auto in=J::parse(r.body);s=command(g,s,in,t);tx.commit();if(in.value("action",std::string())=="assign"||in.value("action",std::string())=="scene"||in.value("action",std::string())=="start")try{queueWarm(s);}catch(const std::exception&){}}else if(u["role"]=="student")db.query("INSERT INTO classroom_presence VALUES(?,?,?) ON CONFLICT(group_id,student_id) DO UPDATE SET last_seen=excluded.last_seen WHERE last_seen<=excluded.last_seen-5000",{g,u["id"],t});J out={{"state",s},{"now",t},{"voice",active(s)?db.query("SELECT id,created FROM classroom_voice WHERE group_id=? AND lesson=? AND created>=? ORDER BY id",{g,s["lesson"],t-600000}):J::array()}};if(u["role"]=="teacher"){auto m=db.query("SELECT u.id,u.display_name,p.last_seen FROM teaching_members m JOIN users u ON u.id=m.student_id LEFT JOIN classroom_presence p ON p.group_id=m.group_id AND p.student_id=m.student_id WHERE m.group_id=? AND u.role='student' ORDER BY u.display_name",{g});for(auto&v:m)v["online"]=!v["last_seen"].is_null()&&t-integer(v["last_seen"])<=20000;out["members"]=m;}return out;}
+ J lesson(const httplib::Request&r){auto u=auth(r);I g=param(r,"group"),t=now();access(g,u);auto s=state(g,t);if(r.method=="POST"){csrf(r,u);check(u["role"]=="teacher","Доступ запрещён",403);DB::Tx tx(db);auto in=J::parse(r.body);s=command(g,s,in,t);tx.commit();}else if(u["role"]=="student")db.query("INSERT INTO classroom_presence VALUES(?,?,?) ON CONFLICT(group_id,student_id) DO UPDATE SET last_seen=excluded.last_seen WHERE last_seen<=excluded.last_seen-5000",{g,u["id"],t});if(u["role"]=="teacher"&&!s.is_null()&&cfg.value("media_cache_preload",true)){
+   auto key=str(s["lesson"])+":"+s["index"].dump();
+   if(warmKeys[g]!=key){try{queueWarm(s);warmKeys[g]=key;}catch(const std::exception&){}}
+  }J out={{"state",s},{"now",t},{"voice",active(s)?db.query("SELECT id,created FROM classroom_voice WHERE group_id=? AND lesson=? AND created>=? ORDER BY id",{g,s["lesson"],t-600000}):J::array()}};if(u["role"]=="teacher"){auto m=db.query("SELECT u.id,u.display_name,p.last_seen FROM teaching_members m JOIN users u ON u.id=m.student_id LEFT JOIN classroom_presence p ON p.group_id=m.group_id AND p.student_id=m.student_id WHERE m.group_id=? AND u.role='student' ORDER BY u.display_name",{g});for(auto&v:m)v["online"]=!v["last_seen"].is_null()&&t-integer(v["last_seen"])<=20000;out["members"]=m;}return out;}
  J education(const httplib::Request&r){
   auto u=auth(r);I tour=param(r,"tour"),g=r.has_param("group")?param(r,"group"):0,t=now();
   J s=nullptr;if(g){access(g,u);s=state(g,t);check(!s.is_null()&&integer(s["tour"])==tour,"Экскурсия изменилась",409);}
