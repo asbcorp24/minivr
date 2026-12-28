@@ -507,14 +507,14 @@ public:
      res.set_header("ETag",cached.etag);
      if(!r.has_header("Range")&&r.get_header_value("If-None-Match")==cached.etag){res.status=304;mediaCache.notModified();return;}
      auto data=cached.data;
-     res.set_content_provider(data->size(),mime,[data](size_t offset,size_t length,httplib::DataSink&sink){return sink.write(data->data()+offset,length);});
+     res.set_content_provider(data->size(),mime.c_str(),[data](size_t offset,size_t length,httplib::DataSink&sink){return sink.write(data->data()+offset,length);});
     }else{
      // Stream large files in chunks instead of allocating one full copy per client.
      auto stream=std::make_shared<std::ifstream>(file,std::ios::binary);
      if(!*stream)throw std::runtime_error("Media open failed");
      auto length=fs::file_size(file);
      if(length>std::numeric_limits<size_t>::max())throw std::runtime_error("Media too large");
-     res.set_content_provider(static_cast<size_t>(length),mime,[stream](size_t offset,size_t requested,httplib::DataSink&sink){
+     res.set_content_provider(static_cast<size_t>(length),mime.c_str(),[stream](size_t offset,size_t requested,httplib::DataSink&sink){
       char buffer[65536];stream->clear();stream->seekg(static_cast<std::streamoff>(offset));
       while(requested){auto n=std::min(requested,sizeof buffer);if(!stream->read(buffer,static_cast<std::streamsize>(n))||!sink.write(buffer,n))return false;requested-=n;}
       return true;
