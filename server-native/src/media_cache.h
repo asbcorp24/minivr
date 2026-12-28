@@ -49,8 +49,8 @@ public:
   if(!limit||before.size>maxFile||before.size==0){if(!warm)++bypasses;return {};}
   if(!warm)++misses;
   // Preloading never evicts active request data.
-  if(warm&&before.size>limit-used)return {};
-  while(before.size>limit-used&&!lru.empty()){erase(entries.find(lru.back()));++evictions;}
+  if(warm&&(before.size>limit-used||entries.size()>=8192))return {};
+  while((before.size>limit-used||entries.size()>=8192)&&!lru.empty()){erase(entries.find(lru.back()));++evictions;}
   std::ifstream in(p,std::ios::binary);if(!in)throw std::runtime_error("Media open failed");
   auto data=std::make_shared<std::string>(static_cast<std::size_t>(before.size),'\0');
   if(!in.read(data->data(),static_cast<std::streamsize>(data->size()))||!(stamp(p)==before))throw std::runtime_error("Media changed during read");
