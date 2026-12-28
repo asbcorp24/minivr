@@ -495,6 +495,7 @@ public:
     if(ext==".webp")mime="image/webp";else if(ext==".jpg"||ext==".jpeg")mime="image/jpeg";else if(ext==".png")mime="image/png";else if(ext==".glb")mime="model/gltf-binary";else if(ext==".gltf")mime="model/gltf+json";else if(ext==".mp3")mime="audio/mpeg";else if(ext==".m4a")mime="audio/mp4";else if(ext==".ogg")mime="audio/ogg";else if(ext==".wav")mime="audio/wav";else if(ext==".mp4")mime="video/mp4";
     res.set_header("Cache-Control","public, no-cache");
     res.set_header("X-Content-Type-Options","nosniff");
+    if(ext==".json")mime="application/json";
     auto cached=mediaCache.get(file);
     if(cached.data){
      res.set_header("ETag",cached.etag);
