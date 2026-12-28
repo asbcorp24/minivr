@@ -96,6 +96,8 @@ assert 'href="/https">HTTPS / СЕРТИФИКАТ</a>' in home
 assert "APP_DIR" in deploy and 'web/*.html' in deploy
 assert 'config.json' in deploy and 'systemctl restart' in deploy
 assert "config.json" not in deploy.split('install -o root -g root -m 0644 web/*.html', 1)[-1].split('echo "[4/4]', 1)[0]
+assert 'cd "$SERVER_DIR"' in deploy.split('echo "[2/4]', 1)[0]
+assert 'install -o root -g root -m 0755 build/minivr-server' in deploy
 subprocess.run(["sh", "-n", str(SERVER / "scripts" / "deploy-local.sh")], check=True)
 
 
