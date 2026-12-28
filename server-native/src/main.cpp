@@ -504,7 +504,7 @@ public:
     res.set_header("X-Content-Type-Options","nosniff");
     if(ext==".json")mime="application/json";
     auto cached=mediaCache.get(file);
-    auto etag=cached.data?cached.etag:("W/\\""+std::to_string(fs::file_size(file))+"-"+std::to_string(fs::last_write_time(file).time_since_epoch().count())+"\\"");
+    auto etag=cached.data?cached.etag:("W/\""+std::to_string(fs::file_size(file))+"-"+std::to_string(fs::last_write_time(file).time_since_epoch().count())+"\"");
     res.set_header("ETag",etag);
     if(!r.has_header("Range")&&r.get_header_value("If-None-Match")==etag){res.status=304;mediaCache.notModified();return;}
     if(cached.data){
