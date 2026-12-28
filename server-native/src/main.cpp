@@ -270,7 +270,7 @@ class App{
    std::lock_guard guard(syncMutex);check(!syncRunning,"Синхронизация уже выполняется",409);
    if(syncThread.joinable())syncThread.join();
    syncExitCode=-1;syncRunning=true;
-   syncThread=std::thread([this,command](){int code=std::system(command.c_str());std::lock_guard done(syncMutex);syncExitCode=code;syncRunning=false;std::ofstream f(syncLog,std::ios::binary|std::ios::app);if(f)f<<"\n[SYNC_EXIT_CODE] "<<code<<"\n";});
+   syncThread=std::thread([this,command](){int code=std::system(command.c_str());std::lock_guard done(syncMutex);mediaCache.clear();syncExitCode=code;syncRunning=false;std::ofstream f(syncLog,std::ios::binary|std::ios::app);if(f)f<<"\n[SYNC_EXIT_CODE] "<<code<<"\n";});
   }
   reply(res,{{"ok",true},{"running",true},{"site",site}});
  }
