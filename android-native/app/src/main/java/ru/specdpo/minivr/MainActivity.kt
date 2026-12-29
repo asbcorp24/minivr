@@ -46,7 +46,6 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var scenesButton: Button
     private lateinit var vrPreviousButton: Button
     private lateinit var vrNextButton: Button
-    private lateinit var musicButton: Button
     private lateinit var exitVr: Button
     private lateinit var batteryWarning: TextView
     private var batteryPercent:Int?=null
@@ -193,8 +192,6 @@ class MainActivity : Activity(), SensorEventListener {
     private val voiceQueue=java.util.ArrayDeque<Long>()
     private lateinit var classroomCover:LinearLayout
     private lateinit var classroomLabel:TextView
-    private lateinit var groupButton:Button
-    private lateinit var studentModeButton:Button
     private val classroomPoll=object:Runnable{
         override fun run(){
             if(!foreground||groupId==0)return
@@ -548,30 +545,19 @@ class MainActivity : Activity(), SensorEventListener {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         topRow.addView(title, LinearLayout.LayoutParams(0, dp(55), 1f))
-        musicButton = button("♫ Музыка") {
-            if (!music.hasTracks()) {
-                Toast.makeText(this, "В каталоге нет музыкальных треков", Toast.LENGTH_SHORT).show()
-            } else {
-                showMusicPlayer()
-            }
-        }.apply {
-            textSize = 10.5f
-            setPadding(dp(7), 0, dp(7), 0)
-        }
-        topRow.addView(musicButton, LinearLayout.LayoutParams(-2, dp(46)))
-        topRow.addView(button("ⓘ") { showDescription() }, LinearLayout.LayoutParams(dp(42), dp(46)))
-        groupButton=button("Группы") { showStudentGroups() }
-        topRow.addView(groupButton, LinearLayout.LayoutParams(-2, dp(46)))
-        studentModeButton=button("Ученик") { setStudentMode(!studentMode) }.apply {
-            textSize=10.5f
-            setPadding(dp(6),0,dp(6),0)
-            contentDescription="Включить или выключить режим учащегося"
-        }
-        topRow.addView(studentModeButton, LinearLayout.LayoutParams(-2, dp(46)))
-        topRow.addView(button("☰ МАТЕРИАЛЫ") { if(groupId==0)openCatalog() }.apply {
-            textSize = 10.5f
-            setPadding(dp(7), 0, dp(7), 0)
-        }, LinearLayout.LayoutParams(-2, dp(46)))
+        topRow.addView(button("ⓘ") { showDescription() }, LinearLayout.LayoutParams(dp(38), dp(44)))
+        topRow.addView(button("▦") { if(groupId==0)openCatalog() }.apply {
+            contentDescription="Материалы"
+            setPadding(0,0,0,0)
+            minimumWidth=0
+            minWidth=0
+        }, LinearLayout.LayoutParams(dp(42), dp(44)))
+        topRow.addView(button("☰") { openControls() }.apply {
+            contentDescription="Меню"
+            setPadding(0,0,0,0)
+            minimumWidth=0
+            minWidth=0
+        }, LinearLayout.LayoutParams(dp(42), dp(44)))
         topBar.addView(topRow)
         notice = TextView(this).apply {
             textSize = 11f
@@ -606,7 +592,6 @@ class MainActivity : Activity(), SensorEventListener {
         addPrimary(previousButton)
         addPrimary(scenesButton, 1.25f)
         addPrimary(nextButton)
-        addPrimary(button("⚙ МЕНЮ") { openControls() })
         for (i in 0 until bottomBar.childCount) {
             (bottomBar.getChildAt(i) as Button).apply {
                 textSize = 12f
@@ -691,20 +676,15 @@ class MainActivity : Activity(), SensorEventListener {
         setContentView(root)
         signedIn=student.hasLogin()
         classroomCover.visibility=View.GONE
-        syncStudentModeButton()
+
         if(studentMode)startStudentMode()
         else if(student.localMode)connectLocal() else openCatalog()
     }
 
-    private fun syncStudentModeButton(){
-        if(!::studentModeButton.isInitialized)return
-        studentModeButton.text=if(studentMode)"Ученик ✓" else "Ученик"
-        studentModeButton.alpha=if(studentMode)1f else .78f
-    }
     private fun setStudentMode(enabled:Boolean){
         if(studentMode==enabled){if(enabled)startStudentMode();return}
         studentModePrefs.edit().putBoolean("enabled",enabled).apply()
-        syncStudentModeButton()
+
         if(enabled){
             renderer.classroomWaiting=true
             if(!renderer.cardboard)setCardboard(true)
@@ -749,8 +729,8 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun serverSettings(){
-        val input=android.widget.EditText(this).apply{setSingleLine(true);setText(serverBase);hint="192.168.1.100:8080"}
-        val dialog=android.app.AlertDialog.Builder(this).setTitle("Адрес сервера MiniVR").setMessage("Локальный IP — автоматический вход ученика. Для смены сервера приложение перезапустит просмотр.").setView(input).setNegativeButton("Отмена",null).setNeutralButton("Основной сервер",null).setPositiveButton("Сохранить",null).create()
+        val input=android.widget.EditText(this).apply{setSingleLine(true);setText(serverBase);hint="http://minivr.local:8080"}
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("Адрес сервера MiniVR").setMessage("Локальный IP или имя .local — автоматический вход ученика. Например: http://minivr.local:8080. Для HTTPS через Caddy укажите https://minivr.local. Для смены сервера приложение перезапустит просмотр.").setView(input).setNegativeButton("Отмена",null).setNeutralButton("Основной сервер",null).setPositiveButton("Сохранить",null).create()
         dialog.setOnShowListener{
             fun change(value:String){runCatching{LocalServer.save(this,value)}.onSuccess{localRetry=false;ui.removeCallbacks(retryLocal);dialog.dismiss();leaveClassroom();recreate()}.onFailure{input.error=it.message?:"Неверный адрес"}}
             dialog.getButton(-1).setOnClickListener{change(input.text.toString())};dialog.getButton(-3).setOnClickListener{change(BuildConfig.API_BASE)}
@@ -845,7 +825,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun joinClassroom(id:Int,name:String){
         ui.removeCallbacks(retryStudentGroups)
-        leaveClassroom();groupId=id;groupEpoch++;groupButton.text="Группы";autoplay=false
+        leaveClassroom();groupId=id;groupEpoch++;autoplay=false
         if(studentMode){
             studentModePrefs.edit().putInt("last_group_id",id).apply()
             renderer.classroomWaiting=true
@@ -857,7 +837,7 @@ class MainActivity : Activity(), SensorEventListener {
         updateNavigationButtons();ui.post(classroomPoll)
         thread(name="MiniVR-classroom-music"){
             val tracks=runCatching{api.music()}.getOrDefault(emptyList())
-            runOnUiThread{if(groupId==id){music.setTracks(tracks);current?.effects?.optInt("musicTrackId",0)?.let{music.selectTrack(it)};updateMusicButton()}}
+            runOnUiThread{if(groupId==id){music.setTracks(tracks);current?.effects?.optInt("musicTrackId",0)?.let{music.selectTrack(it)}}}
         }
     }
     private var educationKey=""
@@ -1498,16 +1478,6 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun updateMusicButton() {
-        if (!::musicButton.isInitialized) return
-        musicButton.text = "♫ Музыка"
-        musicButton.isEnabled = music.hasTracks()
-        musicButton.alpha = if (music.hasTracks()) 1f else .45f
-        musicButton.contentDescription = if (music.isPlayingRequested())
-            "Приостановить музыку: " + music.currentTitle()
-        else "Включить музыку: " + music.currentTitle()
-    }
-
     private fun notifyUser(message: String) {
         notice.text = message
     }
@@ -1521,7 +1491,7 @@ class MainActivity : Activity(), SensorEventListener {
                 runOnUiThread {
                     catalog = entries
                     music.setTracks(tracks)
-                    updateMusicButton()
+
                     notifyUser("${entries.size} материалов · ${tracks.size} музыкальных треков")
                     showCatalogDialog()
                 }
@@ -1625,7 +1595,7 @@ class MainActivity : Activity(), SensorEventListener {
                 runOnUiThread {
                     if (token != generation.get()) return@runOnUiThread
                     tour = loaded
-                    if(savedTracks!=null){music.setTracks(savedTracks);updateMusicButton()}
+                    if(savedTracks!=null){music.setTracks(savedTracks)}
                     if(!saved)prepareTour(id,"solo:$id",loaded.startSceneId?:0)
                     selectedMaterialId = id
                     selectedMaterialIsTour = true
@@ -1712,7 +1682,7 @@ class MainActivity : Activity(), SensorEventListener {
                     if(groupId!=0){overlay.hotspots=emptyList();applyClassroomSettings()}
                     val trackId = scene.effects.optInt("musicTrackId", 0)
                     if (trackId > 0) music.selectTrack(trackId)
-                    updateMusicButton()
+
                     notice.text = scene.title
                     if (autoplay) scheduleNext(scene)
                 }
@@ -1828,6 +1798,7 @@ class MainActivity : Activity(), SensorEventListener {
             title, detail, icon, section, enabled, active, close, tap, toggle)
 
         menus.showControls(listOf(
+            option("Группы", "Вход и выбор учебной группы", "◎", "Подключение", close=true){showStudentGroups()},
             option("Режим учащегося",if(studentMode)"При запуске сразу открывается Cardboard" else "Обычный запуск приложения","VR","Подключение",
                 active={studentMode},toggle=true){setStudentMode(!studentMode)},
             option("Сервер MiniVR",serverBase,"⚙","Подключение",close=true){serverSettings()},
@@ -1865,20 +1836,21 @@ class MainActivity : Activity(), SensorEventListener {
                 enabled = { groupId==0 && current != null }, active = { !narrationPaused }, toggle = true) {
                 narrationPaused = audio.togglePause()
             },
+            option("Музыкальный плеер", "Выбор трека и управление музыкой", "♫", "Звук", enabled={music.hasTracks()},close=true){showMusicPlayer()},
             option("Музыка", "Воспроизведение / пауза", "♫", "Звук",
                 enabled = { music.hasTracks() }, active = { music.isPlayingRequested() }, toggle = true) {
                 music.toggle()
-                updateMusicButton()
+
             },
             option("Предыдущий трек", "Переключить музыку назад", "◀", "Звук",
                 enabled = { music.hasTracks() }) {
                 music.skip(-1)?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
-                updateMusicButton()
+
             },
             option("Следующий трек", "Переключить музыку вперёд", "▶", "Звук",
                 enabled = { music.hasTracks() }) {
                 music.skip(1)?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
-                updateMusicButton()
+
             },
             option("Список сцен", "Открыть маршрут экскурсии", "▦", "Экскурсия",
                 enabled = { tour != null }, close = true) {
@@ -2018,7 +1990,7 @@ class MainActivity : Activity(), SensorEventListener {
         android.app.AlertDialog.Builder(this).setTitle("Музыка · "+music.currentTitle())
             .setItems(choices.toTypedArray()) { _, i ->
                 when(i){0->music.toggle();1->music.skip(-1);2->music.skip(1);else->music.playTrack(tracks[i-3].id)}
-                updateMusicButton()
+
             }.setNegativeButton("Закрыть",null).show()
     }
 
@@ -2245,7 +2217,7 @@ class MainActivity : Activity(), SensorEventListener {
         interfaceToggle.contentDescription=if(interfaceHidden)"Показать интерфейс" else "Скрыть интерфейс"
         syncCardboardNavigation()
         syncSceneEducationButton()
-        syncStudentModeButton()
+
         updateBatteryWarning()
     }
 
@@ -2433,7 +2405,7 @@ class MainActivity : Activity(), SensorEventListener {
         }else if(student.localMode&&localRetry&&groupId==0&&!localConnecting)ui.post(retryLocal)
         if(groupId!=0){ui.removeCallbacks(classroomPoll);ui.post(classroomPoll)}
         music.resume()
-        updateMusicButton()
+
         surface.onResume()
         rotationClock = android.os.SystemClock.uptimeMillis()
         ui.removeCallbacks(rotationTick)
