@@ -12,16 +12,18 @@ internal object LocalServer {
         if(a.any{it !in 0..255})return false
         return a[0]==10||a[0]==172&&a[1] in 16..31||a[0]==192&&a[1]==168||a[0]==127
     }
+    private fun localHost(host:String):Boolean =
+        privateIp(host)||host.lowercase(java.util.Locale.ROOT).matches(Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.local"))
     fun normalize(raw:String):String {
         val input=raw.trim()
         val u=URL(if(input.contains("://"))input else "http://"+input)
         require(u.userInfo==null&&u.query==null&&u.ref==null&&u.path.trim('/').isEmpty()&&u.host.isNotEmpty()&&(u.port==-1||u.port in 1..65535))
-        require(u.protocol=="https"||u.protocol=="http"&&privateIp(u.host)){"HTTP разрешён только для локального IPv4"}
+        require(u.protocol=="https"||u.protocol=="http"&&localHost(u.host)){"HTTP разрешён только для локального IPv4 или имени .local"}
         return u.protocol+"://"+u.host+(if(u.port==-1)"" else ":"+u.port)
     }
-    fun allowed(url:URL)=url.userInfo==null&&(url.protocol=="https"||url.protocol=="http"&&privateIp(url.host))
+    fun allowed(url:URL)=url.userInfo==null&&(url.protocol=="https"||url.protocol=="http"&&localHost(url.host))
     fun sameOrigin(a:URL,b:URL)=a.protocol==b.protocol&&a.host.equals(b.host,true)&&(if(a.port<0)a.defaultPort else a.port)==(if(b.port<0)b.defaultPort else b.port)
-    fun local(base:String)=privateIp(URL(base).host)
+    fun local(base:String)=localHost(URL(base).host)
     fun scope(base:String)=MessageDigest.getInstance("SHA-256").digest(normalize(base).toByteArray()).joinToString(""){"%02x".format(it)}
     fun base(context:Context)=context.getSharedPreferences("minivr_server",Context.MODE_PRIVATE).getString("url",BuildConfig.API_BASE)?:BuildConfig.API_BASE
     @Synchronized fun device(context:Context,base:String):String {
