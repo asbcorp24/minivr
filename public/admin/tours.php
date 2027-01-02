@@ -72,7 +72,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){if(isset($_POST['save_tour'])&&$edit){$q
   if(count(array_filter($view,static fn($v)=>$v!==null))!==0&&in_array(null,$view,true))throw new RuntimeException('Укажите все параметры стартового вида.');
   $q=$db->prepare("UPDATE tour_scenes SET title=?,duration_seconds=?,guided_points=?,scene_audio=?,camera_keyframes=?,geo_lat=?,geo_lng=?,start_yaw=?,start_pitch=?,start_fov=? WHERE id=? AND tour_id=?");
   $q->execute([trim($_POST['scene_title']),($_POST['duration_seconds']??'')===''?null:max(0,min(3600,(int)$_POST['duration_seconds'])),json_encode($points,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$sceneAudio,json_encode($cameraFrames),$geoLat,$geoLng,...$view,(int)$_POST['scene_id'],$edit]);
-  header('Location:?edit='.$edit);exit;
+  header('Location:?edit='.$edit.'&scene='.(int)$_POST['scene_id']);exit;
  }catch(Throwable $error){$sceneError=$error->getMessage();}
 }if(isset($_POST['create'])){$slug=preg_replace('/[^a-z0-9]+/','-',strtolower($_POST['slug']?:bin2hex(random_bytes(4))));$categoryId=tourCategoryValidId($db,$_POST['category_id']??null);$q=$db->prepare("INSERT INTO tours(title,slug,description,published,category_id) VALUES(?,?,?,1,?)");$q->execute([trim($_POST['title']),$slug,trim($_POST['description']),$categoryId]);header('Location:?edit='.$db->lastInsertId());exit;}if(isset($_POST['add_scene'])){
 try{
