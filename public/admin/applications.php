@@ -59,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
 }
 ?><!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Приложения — MiniVR Control</title><link rel="stylesheet" href="/assets/admin.css"></head><body>
-<aside><div class="logo">MINI<span>VR</span></div><a href="/admin/">◉ Панорамы</a><a href="/admin/tours.php">◇ Экскурсии</a><a href="/admin/music.php">♫ Музыка</a><a class="active" href="/admin/applications.php">↓ Приложения</a><a href="/applications.php">↗ Страница скачивания</a><a href="/admin/?logout=1">⏻ Выход</a></aside>
+<?php require __DIR__.'/../../src/admin-menu.php'; ?>
 <main><header><div><small>APPLICATION DISTRIBUTION</small><h1>Приложения</h1></div><a class="btn" href="/applications.php">ОТКРЫТЬ СТРАНИЦУ</a></header>
 <?php if($error):?><p class="error"><?=appEscape($error)?></p><?php elseif(isset($_GET['saved'])):?><p class="status" role="status">Изменения сохранены.</p><?php endif;?>
 <p class="hint">Загрузите APK отдельно для каждой платформы. Новый файл заменяет старый, ссылка скачивания остаётся прежней. Ограничения PHP: upload_max_filesize <?=appEscape(ini_get('upload_max_filesize'))?>, post_max_size <?=appEscape(ini_get('post_max_size'))?>.</p>
