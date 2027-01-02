@@ -4,7 +4,7 @@ require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 require_once __DIR__.'/../../src/db.php';
 if(!($_SESSION['admin']??false)){http_response_code(403);exit('Доступ запрещён');}
 if(empty($_SESSION['ai_catalog_csrf']))$_SESSION['ai_catalog_csrf']=bin2hex(random_bytes(32));
-$csrf=$_SESSION['ai_catalog_csrf'];session_write_close();
+$csrf=$_SESSION['ai_catalog_csrf'];authCsrf();session_write_close();
 $db=db();
 if(!dbIsMysql($db))$db->exec("CREATE TABLE IF NOT EXISTS panorama_ai_index(panorama_id INTEGER PRIMARY KEY,image TEXT NOT NULL,model TEXT NOT NULL,vectors TEXT NOT NULL,tags TEXT NOT NULL,category TEXT NOT NULL,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)");
 if(!dbIsMysql($db)&&!in_array('scores',array_column($db->query('PRAGMA table_info(panorama_ai_index)')->fetchAll(),'name'),true))$db->exec("ALTER TABLE panorama_ai_index ADD COLUMN scores TEXT NOT NULL DEFAULT '[]'");
