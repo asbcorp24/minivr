@@ -24,6 +24,6 @@ $adminMenuGroups=[
  <?php foreach($adminMenuItems as [$adminMenuFile,$adminMenuTitle,$adminMenuIcon]):$adminMenuCurrent=$adminMenuFile===$adminMenuActive;?>
  <a href="/admin/<?=$adminMenuFile==='index.php'?'':$adminMenuFile?>" <?=$adminMenuCurrent?'class="active" aria-current="page"':''?>><span class="admin-menu-icon" aria-hidden="true"><?=$adminMenuIcon?></span><span><?=htmlspecialchars($adminMenuTitle,ENT_QUOTES,'UTF-8')?></span></a>
  <?php endforeach;?></section><?php endforeach;?>
- <section class="admin-menu-group admin-menu-footer"><h2>Аккаунт</h2><a href="/"><span class="admin-menu-icon" aria-hidden="true">↗</span>Открыть сайт</a><a href="/account.php"><span class="admin-menu-icon" aria-hidden="true">♙</span>Личный кабинет</a><a href="/account.php?logout=1"><span class="admin-menu-icon" aria-hidden="true">⏻</span>Выход</a></section>
+ <section class="admin-menu-group admin-menu-footer"><h2>Аккаунт</h2><a href="/"><span class="admin-menu-icon" aria-hidden="true">↗</span>Открыть сайт</a><a href="/account.php"><span class="admin-menu-icon" aria-hidden="true">♙</span>Личный кабинет</a><form method="post" action="/account.php" class="admin-menu-logout"><input type="hidden" name="csrf" value="<?=htmlspecialchars(authCsrf(),ENT_QUOTES,'UTF-8')?>"><button type="submit"><span class="admin-menu-icon" aria-hidden="true">⏻</span>Выход</button></form></section>
  </nav>
 </aside>
