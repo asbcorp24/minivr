@@ -30,7 +30,7 @@ $orphans=panoramaOrphanImages(db());
 $total=array_sum(array_column($orphans,'size'));
 ?>
 <!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Очистка файлов — MiniVR</title><link rel="stylesheet" href="/assets/admin.css"></head>
-<body><main style="max-width:1000px;margin:auto;padding:32px"><a href="/admin/">← Панорамы</a><h1>Очистка неиспользуемых изображений</h1>
+<body><?php require __DIR__.'/../../src/admin-menu.php'; ?><main style="max-width:1000px;margin:auto;padding:32px"><a href="/admin/">← Панорамы</a><h1>Очистка неиспользуемых изображений</h1>
 <h2>Миниатюры существующих панорам</h2>
 <p>Для ранее загруженных панорам можно создать WebP 320 px и 640 px. Исходные фотографии не изменяются. Для генерации требуется PHP GD с поддержкой WebP.</p>
 <form method="post"><input type="hidden" name="csrf" value="<?=htmlspecialchars($_SESSION['cleanup_csrf'],ENT_QUOTES)?>"><input type="hidden" name="action" value="generate_previews"><button class="btn" type="submit">Создать отсутствующие миниатюры</button></form>
