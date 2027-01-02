@@ -33,13 +33,7 @@ function panoramaAdminImageInfo(string $url): string {
 <title>MiniVR Control</title>
 <style>.pano-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;padding:14px;background:var(--panel);border:1px solid var(--line);align-items:end}.pano-filters label{display:grid;gap:5px;color:#92abb8;font-size:12px;min-width:0}.pano-search{grid-column:span 2}.pano-filter-actions{display:flex;align-items:center;gap:12px}.pano-filter-actions a,.pano-pages a{color:var(--cyan);text-decoration:none}.pano-pages{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:16px}.pano-pages a,.pano-pages span{padding:9px 13px;border:1px solid var(--line)}.pano-pages .current{background:#124352;border-color:var(--cyan)}@media(max-width:550px){.pano-search{grid-column:1/-1}.pano-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}</style>
 </head><body>
-<aside><div class="logo">MINI<span>VR</span></div>
-<a class="active">◉ Панорамы</a><a href="/admin/panorama-seam-tool.php">⌖ Проверка шва</a><a href="/admin/users.php">Пользователи</a><a href="/admin/object360.php">◈ Сфероцилиндрические панорамы</a><a href="/admin/gallery.php">▣ Галерея рисунков</a><a href="/admin/panorama-shares.php">⇧ Совместное редактирование</a><a href="/admin/tours.php">◇ Экскурсии</a><a href="/admin/unassigned-panoramas.php">▧ Непривязанные панорамы</a><a href="/admin/tour-categories.php">▦ Направления экскурсий</a>
-<a href="/admin/education.php">◎ Задания в панорамах</a>
-<a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a>
-<a href="/admin/embeds.php">⇧ Встраивание</a><a href="/admin/music.php">♫ Музыка</a><a href="/admin/applications.php">↓ Приложения</a><a href="/admin/native-sync.php">⇩ Токены синхронизации</a><a href="/admin/models.php">✦ Нейросети</a><a href="/admin/ai-catalog.php">✦ ИИ-каталогизация</a>
-<a href="/admin/storage.php">▥ Статистика</a><a href="/admin/cleanup.php">♻ Очистка файлов</a><a href="/">↗ Открыть сайт</a><a href="?logout=1">⏻ Выход</a>
-<a href="/admin/quest-depth-editor.php">◈ Quest — редактор глубины</a></aside><main>
+<?php require __DIR__.'/../../src/admin-menu.php'; ?><main>
 <header><div><small>CONTENT SYSTEM</small><h1>Панорамы</h1></div><a class="btn" href="/admin/panorama.php">＋ ЗАГРУЗИТЬ</a></header>
 <div class="stats"><div><b><?=$list['all']?></b><span>ПАНОРАМ</span></div><div><b><?=$list['online']?></b><span>ОПУБЛИКОВАНО</span></div></div>
 <?php require __DIR__.'/../../src/admin-panorama-bulk-panel.php'; ?>
