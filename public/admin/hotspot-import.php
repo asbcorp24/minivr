@@ -154,11 +154,7 @@ $viewerData = json_encode([
 <link rel="stylesheet" href="/assets/admin.css">
 <link rel="stylesheet" href="/assets/hotspot-json-bind.css?v=<?=filemtime(__DIR__ . '/../assets/hotspot-json-bind.css')?>">
 </head><body>
-<aside><div class="logo">MINI<span>VR</span></div>
-<a href="/admin/">◉ Панорамы</a><a href="/admin/tours.php">◇ Экскурсии</a>
-<a class="active" href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a>
-<a href="/admin/embeds.php">⇧ Встраивание</a>
-</aside>
+<?php require __DIR__.'/../../src/admin-menu.php'; ?>
 <main class="hotspot-json-admin">
 <header><div><small>SPATIAL HOTSPOT PLACEMENT</small><h1>Привязка точек из JSON</h1>
 <p class="hint">Загрузите список, выберите сцену и поставьте каждую точку кликом на панораме 360°. Пока координаты не сохранены, точка не появится в экскурсии.</p></div></header>

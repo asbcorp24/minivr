@@ -4,6 +4,8 @@ require_once __DIR__.'/../../src/db.php';
 require_once __DIR__.'/../../src/panorama-thumbnails.php';
 
 $db=db();
+require_once __DIR__.'/../../src/auth.php';
+$seamMenuAdmin=(authCurrent()['role']??'')==='admin';
 $rows=$db->query("SELECT id,title,image FROM panoramas WHERE published=1 AND projection='360' AND stereo='mono' ORDER BY title COLLATE NOCASE,id")->fetchAll();
 $ids=array_map(static fn($r)=>(int)$r['id'],$rows);
 $currentId=(int)($_GET['id']??($ids[0]??0));
@@ -36,7 +38,7 @@ function seamToolEscape($v):string{return htmlspecialchars((string)$v,ENT_QUOTES
 .seam-note{color:#94acb8;font-size:13px;line-height:1.55;margin-top:12px}
 @media(max-width:700px){.seam-stage iframe{height:58vh;min-height:320px}.seam-toolbar{align-items:stretch}.seam-nav,.seam-downloads{width:100%}.seam-toolbar a{flex:1}}
 </style></head><body>
-<aside><div class="logo">MINI<span>VR</span></div><a href="/">← На главную</a><a href="/#panoramas">VR-материалы</a></aside>
+<?php if($seamMenuAdmin):require __DIR__.'/../../src/admin-menu.php';else:?><aside><div class="logo">MINI<span>VR</span></div><a href="/">← На главную</a><a href="/#panoramas">VR-материалы</a></aside><?php endif;?>
 <main>
 <div class="seam-head"><div><small>IMAGE WORKBENCH</small><h1>Проверка и перенос шва</h1><div class="seam-count"><?= $current&&$index!==false?($index+1).' из '.count($ids):'Нет панорам' ?> · 360° Mono</div></div><a class="btn" href="/">← На главную</a></div>
 <?php if($current): ?>

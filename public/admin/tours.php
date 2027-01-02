@@ -113,7 +113,7 @@ $tours=$db->query("SELECT t.*,c.title AS category_title,(SELECT COUNT(*) FROM to
 .edu-question-card>div{min-width:0}.edu-question-card small{display:block;color:#9db5c0;margin:5px 0}
 .edu-question-card ol{margin:8px 0;padding-left:22px}.edu-question-card li{padding:3px 0}.edu-question-card li.correct{color:#8de7b2;font-weight:700}
 @media(max-width:620px){.edu-option-row{grid-template-columns:minmax(0,1fr) 36px}.edu-correct-check{grid-column:1;grid-row:2;padding:0}.edu-option-remove{grid-column:2;grid-row:1}.edu-question-card{flex-direction:column}}
-</style></head><body class="tours-admin"><aside><div class="logo">MINI<span>VR</span></div><a href="/admin/">◉ Материалы</a><a class="active" href="/admin/tours.php">◇ Экскурсии</a><a href="/admin/unassigned-panoramas.php">▧ Непривязанные панорамы</a><a href="/admin/tour-categories.php">▦ Направления</a><a href="/admin/hotspot-import.php">⌖ Привязка точек JSON</a><a href="/admin/quest-depth-editor.php">◈ Quest — редактор глубины</a></aside><main><header><div><small>TOUR BUILDER</small><h1><?=$tourRow?htmlspecialchars($tourRow['title']):'Экскурсии'?></h1></div><?php if($tourRow&&$scenes):?><a class="btn" target="_blank" href="/tour.php?id=<?=$edit?>">▶ ПРОСМОТРЕТЬ</a><?php endif;?></header>
+</style></head><body class="tours-admin"><?php require __DIR__.'/../../src/admin-menu.php'; ?><main><header><div><small>TOUR BUILDER</small><h1><?=$tourRow?htmlspecialchars($tourRow['title']):'Экскурсии'?></h1></div><?php if($tourRow&&$scenes):?><a class="btn" target="_blank" href="/tour.php?id=<?=$edit?>">▶ ПРОСМОТРЕТЬ</a><?php endif;?></header>
 <?php if(!$edit || $tab !== 'testing'):?>
 <section class="editor tour-archive-panel" style="margin:12px 0;padding:12px">
  <h3>Архив экскурсии ZIP</h3>
