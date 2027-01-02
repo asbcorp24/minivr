@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../../src/auth.php';authStart();authCurrent();
 if(empty($_SESSION['admin'])){header('Location: /admin/');exit;}
-session_write_close();
+authCsrf();session_write_close();
 require_once __DIR__.'/../../src/storage-statistics.php';
 header('Cache-Control: no-store');
 $s=storageInventory(db());
