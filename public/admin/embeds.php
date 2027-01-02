@@ -76,7 +76,7 @@ $escape = static fn($value): string => htmlspecialchars((string)$value, ENT_QUOT
 <link rel="stylesheet" href="/assets/admin.css?v=<?=filemtime(__DIR__.'/../assets/admin.css')?>">
 <link rel="stylesheet" href="/assets/embed-admin.css?v=<?=filemtime(__DIR__.'/../assets/embed-admin.css')?>">
 </head><body>
-<aside><div class="logo">MINI<span>VR</span></div><a href="/admin/">◉ Панорамы</a><a href="/admin/tours.php">◇ Экскурсии</a><a class="active">⇧ Встраивание</a><a href="/">↗ Сайт</a></aside>
+<?php require __DIR__.'/../../src/admin-menu.php'; ?>
 <main class="embed-admin"><header><div><small>EMBED / SHARING</small><h1>Встраивание на другие сайты</h1></div></header>
 <p><a href="/admin/embed-test.php">▶ Открыть страницу проверки iframe</a></p>
 <p class="embed-intro">Создайте отдельный токен для панорамы или экскурсии. Вставьте полученный HTML-код на другой сайт — посетители увидят интерактивный MiniVR прямо внутри страницы.</p>
